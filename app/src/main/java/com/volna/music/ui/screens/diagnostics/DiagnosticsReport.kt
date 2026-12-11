@@ -6,7 +6,8 @@ data class DiagTrack(val videoId: String, val title: String)
 
 data class ChunkResult(val ok: Boolean, val detail: String, val bytes: Long = 0, val timeMs: Long = 0)
 
-data class PlaybackResult(val ok: Boolean, val detail: String)
+/** [firstSoundMs] — от prepare() до первой позиции воспроизведения > 0. */
+data class PlaybackResult(val ok: Boolean, val detail: String, val firstSoundMs: Long? = null)
 
 /** Результат проверки одного трека. */
 data class TrackReport(
@@ -16,6 +17,10 @@ data class TrackReport(
     val resolvedClient: String? = null,
     val resolvedItag: Int? = null,
     val resolveError: String? = null,
+    /** Альтернативный videoId, по которому играем вместо заблокированного оригинала. */
+    val altVideoId: String? = null,
+    /** Время резолва цепочки (мс). */
+    val resolveMs: Long? = null,
     val chunks: ChunkResult? = null,
     val playback: PlaybackResult? = null,
 )
@@ -90,11 +95,12 @@ object DiagnosticsReport {
             appendLine("== ${i + 1}. ${r.track.title} (${r.track.videoId})")
             r.attempts.forEach { appendLine(attemptLine(it)) }
             appendLine(
-                if (r.resolvedClient != null) "  Цепочка: ${r.resolvedClient}, itag=${r.resolvedItag}"
+                if (r.resolvedClient != null) "  Цепочка: ${r.resolvedClient}, itag=${r.resolvedItag}${r.resolveMs?.let { ", резолв $it мс" } ?: ""}"
                 else "  Цепочка: не удалось${r.resolveError?.let { " — $it" } ?: ""}",
             )
+            r.altVideoId?.let { appendLine("  Заблокирован, играет альтернатива: $it") }
             r.chunks?.let { appendLine("  Загрузка 2 чанков: ${if (it.ok) "OK" else "ОШИБКА"} ${it.detail}") }
-            r.playback?.let { appendLine("  Воспроизведение 5 с: ${if (it.ok) "OK" else "ОШИБКА"} ${it.detail}") }
+            r.playback?.let { appendLine("  Воспроизведение 5 с: ${if (it.ok) "OK" else "ОШИБКА"} ${it.detail}${it.firstSoundMs?.let { t -> ", до первого звука $t мс" } ?: ""}") }
         }
     }
 

@@ -17,6 +17,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import com.volna.music.ui.components.GlassCapsule
+import com.volna.music.ui.components.PillChip
+import com.volna.music.ui.components.brandBrush
+import com.volna.music.ui.components.glass
+import com.volna.music.ui.components.fadeEdge
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -97,6 +111,11 @@ fun HomeScreen(
             }
         },
         onProfile = { nav.selectTab(Tab.Profile) },
+        onSettings = { nav.selectTab(Tab.Profile) },
+        onNewPlaylist = {
+            actionsVm.coordinator.requestCollection(CollectionTab.Playlists)
+            nav.selectTab(Tab.Collection)
+        },
         onMood = { m -> nav.push(Route.Browse(m.endpoint.browseId, m.endpoint.params, m.title)) },
     )
     if (sheet) {
@@ -141,6 +160,9 @@ fun HomeContent(
     onProfile: () -> Unit,
     onMood: (com.volna.music.domain.model.MoodCategory) -> Unit,
     modifier: Modifier = Modifier,
+    onSettings: () -> Unit = {},
+    onNewPlaylist: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER")
     hour: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
 ) {
     val listState = rememberLazyListState()
@@ -152,14 +174,11 @@ fun HomeContent(
     PullToRefreshBox(isRefreshing = ui.refreshing, onRefresh = onRefresh, modifier = modifier) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = top, bottom = bottom + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            contentPadding = PaddingValues(top = top, bottom = bottom + 24.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             item(key = "top") {
-                HomeTopBar(greetingFor(hour), ui.userName, ui.isGuest, onProfile)
-            }
-            item(key = "tabs") {
-                HomeTabs(ui.tab, onTab, Modifier.padding(horizontal = 16.dp))
+                HomeTopBar(ui.userName, ui.isGuest, ui.tab, onTab, onProfile, onNewPlaylist, onSettings)
             }
             item(key = "hero") {
                 WaveHero(
@@ -171,7 +190,8 @@ fun HomeContent(
 
             when (ui.tab) {
                 HomeTab.ForYou -> forYouItems(ui.forYou, actions, onRetry)
-                HomeTab.Trends -> trendsItems(ui.trends, actions, onRetry, onMood)
+                HomeTab.Mood -> moodItems(ui.trends, onRetry, onMood)
+                HomeTab.Trends -> trendsItems(ui.trends, actions, onRetry)
             }
         }
     }
@@ -195,23 +215,34 @@ private fun androidx.compose.foundation.lazy.LazyListScope.forYouItems(
     }
 }
 
+private fun androidx.compose.foundation.lazy.LazyListScope.moodItems(
+    load: Load<TrendsData>, onRetry: () -> Unit,
+    onMood: (com.volna.music.domain.model.MoodCategory) -> Unit,
+) {
+    when (load) {
+        Load.Loading -> items(2) { ShelfSkeleton() }
+        is Load.Error -> item { ErrorState(load.message, onRetry) }
+        is Load.Ready -> {
+            if (load.data.moods.isNotEmpty()) item(key = "moods") {
+                Column {
+                    SectionHeader("Настроения и жанры", subtitle = "Выберите по вкусу")
+                    Spacer(Modifier.height(14.dp))
+                    MoodGrid(load.data.moods.take(12), onMood, Modifier.padding(horizontal = 16.dp))
+                }
+            } else item { EmptyState(Icons.Rounded.LibraryMusic, "Пока пусто", "Настроений нет — загляните позже") }
+        }
+    }
+}
+
 private fun androidx.compose.foundation.lazy.LazyListScope.trendsItems(
     load: Load<TrendsData>, actions: ItemActions, onRetry: () -> Unit,
-    onMood: (com.volna.music.domain.model.MoodCategory) -> Unit,
 ) {
     when (load) {
         Load.Loading -> items(3) { ShelfSkeleton() }
         is Load.Error -> item { ErrorState(load.message, onRetry) }
         is Load.Ready -> {
-            if (load.data.moods.isNotEmpty()) item(key = "moods") {
-                Column {
-                    SectionHeader("Настроения и жанры")
-                    Spacer(Modifier.height(12.dp))
-                    MoodGrid(load.data.moods.take(8), onMood, Modifier.padding(horizontal = 16.dp))
-                }
-            }
             items(load.data.sections, key = { "t_" + it.title }) { Shelf(it, actions) }
-            if (load.data.moods.isEmpty() && load.data.sections.isEmpty()) {
+            if (load.data.sections.isEmpty()) {
                 item { EmptyState(Icons.Rounded.LibraryMusic, "Пока пусто", "Трендов нет — загляните позже") }
             }
         }
@@ -235,73 +266,61 @@ fun MoodGrid(moods: List<com.volna.music.domain.model.MoodCategory>, onClick: (c
 }
 
 @Composable
-private fun HomeTopBar(greeting: String, name: String?, guest: Boolean, onProfile: () -> Unit) {
+private fun HomeTopBar(
+    name: String?, guest: Boolean, tab: HomeTab, onTab: (HomeTab) -> Unit,
+    onProfile: () -> Unit, onNewPlaylist: () -> Unit, onSettings: () -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                if (name != null) "$greeting," else greeting,
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                name ?: if (guest) "Lyra ждёт вас" else "Здравствуйте",
-                style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
         Box(
-            Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable(onClick = onProfile),
+            Modifier.size(44.dp).clip(CircleShape).background(brandBrush())
+                .semantics { contentDescription = "Профиль" }.clickable(onClick = onProfile),
             contentAlignment = Alignment.Center,
         ) {
-            if (name != null) Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            else Icon(Icons.Rounded.Person, "Профиль", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (name != null) Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = Color(0xFF06141A))
+            else Icon(Icons.Rounded.Person, null, tint = Color(0xFF06141A))
         }
-    }
-}
-
-@Composable
-private fun HomeTabs(selected: HomeTab, onSelect: (HomeTab) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp),
-    ) {
-        HomeTab.entries.forEach { tab ->
-            val on = tab == selected
-            val bg by animateColorAsState(if (on) MaterialTheme.colorScheme.surfaceContainerHighest else androidx.compose.ui.graphics.Color.Transparent, label = "tabBg")
-            Box(
-                Modifier.weight(1f).height(40.dp).clip(CircleShape).background(bg).clickable { onSelect(tab) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    tab.title, style = MaterialTheme.typography.labelLarge,
-                    color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Spacer(Modifier.width(8.dp))
+        Row(
+            Modifier.weight(1f).fadeEdge(end = 36.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            HomeTab.entries.forEach { t -> PillChip(t.title, t == tab, { onTab(t) }, height = 40.dp) }
+        }
+        Spacer(Modifier.width(8.dp))
+        GlassCapsule(Modifier.height(44.dp)) {
+            Icon(
+                Icons.Rounded.Add, "Новый плейлист", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onNewPlaylist).padding(9.dp),
+                tint = Color.White,
+            )
+            Icon(
+                Icons.Rounded.Settings, "Настройки", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onSettings).padding(9.dp),
+                tint = Color.White,
+            )
         }
     }
 }
 
 @Composable
 private fun QuickAccess(onClick: (QuickTarget) -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuickTarget.entries.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { t ->
-                    Row(
-                        Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickableScale { onClick(t) }.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            t.icon, null, Modifier.size(22.dp),
-                            tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(t.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+    LazyRow(
+        Modifier.fadeEdge(end = 32.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(QuickTarget.entries.toList()) { t ->
+            Row(
+                Modifier.height(52.dp).glass(CircleShape, density = 0.45f).clickableScale { onClick(t) }.padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    t.icon, null, Modifier.size(20.dp),
+                    tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(t.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
             }
         }
     }

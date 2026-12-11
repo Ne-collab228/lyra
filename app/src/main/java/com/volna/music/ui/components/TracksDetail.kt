@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import com.volna.music.domain.DownloadItem
 import com.volna.music.domain.model.Track
 import com.volna.music.ui.theme.volna
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 
 /** Пункт выпадающего меню в верхней панели. */
 class OverflowAction(val label: String, val onClick: () -> Unit)
@@ -62,9 +64,9 @@ class OverflowAction(val label: String, val onClick: () -> Unit)
 @Composable
 fun FloatingIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
-        modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.38f)),
+        modifier.size(46.dp).glass(CircleShape, density = 0.5f),
         contentAlignment = Alignment.Center,
-    ) { IconButton(onClick = onClick, Modifier.size(44.dp)) { content() } }
+    ) { IconButton(onClick = onClick, Modifier.size(46.dp)) { content() } }
 }
 
 @Composable
@@ -98,7 +100,7 @@ fun FadingTopBar(
     }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(
-        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface.copy(alpha = alpha)).padding(top = top),
+        modifier.fillMaxWidth().background(com.volna.music.ui.theme.Aura.Base.copy(alpha = alpha * 0.92f)).padding(top = top),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onBack)
@@ -113,7 +115,7 @@ fun FadingTopBar(
     }
 }
 
-/** Заголовок экрана альбома/плейлиста/«Мне нравится». */
+/** Заголовок экрана альбома/плейлиста/«Мне нравится»: крупная обложка со свечением, название, действия. */
 @Composable
 fun TracksHeader(
     title: String,
@@ -125,39 +127,33 @@ fun TracksHeader(
     onDownload: (() -> Unit)?,
     modifier: Modifier = Modifier,
     extraActions: @Composable () -> Unit = {},
-    coverIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.MusicNote,
+    coverIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     val palette = rememberCoverPalette(coverUrl, title)
-    val top = palette.dominant.toBackgroundTone(0.28f, 0.6f)
-    val bg = MaterialTheme.colorScheme.background
+    val glow = palette.dominant.aura(0.4f, 0.7f)
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(
         modifier.fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(top, bg)))
+            .drawBehind {
+                val c = androidx.compose.ui.geometry.Offset(size.width / 2, statusTop.toPx() + 56.dp.toPx() + 130.dp.toPx())
+                val r = size.width * 0.95f
+                drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.75f), Color.Transparent), c, r), r, c)
+            }
             .padding(top = statusTop + 56.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Cover(
-            coverUrl, title, Modifier.size(240.dp).drawBehind {
-                drawRoundRect(
-                    palette.dominant.copy(alpha = 0.35f),
-                    topLeft = androidx.compose.ui.geometry.Offset(12.dp.toPx(), 20.dp.toPx()),
-                    size = this.size.copy(width = this.size.width - 24.dp.toPx()),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(20.dp.toPx()),
-                )
-            },
-            RoundedCornerShape(20.dp), icon = coverIcon,
-        )
-        Spacer(Modifier.height(20.dp))
+        Cover(coverUrl, title, Modifier.size(264.dp), RoundedCornerShape(34.dp), icon = coverIcon)
+        Spacer(Modifier.height(24.dp))
         Text(
-            title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, maxLines = 3,
+            title, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold),
+            textAlign = TextAlign.Center, maxLines = 3,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp),
         )
         if (!subtitle.isNullOrBlank()) {
             Text(
-                subtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                subtitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.volna.onMediaVariant,
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
             )
         }
         if (!meta.isNullOrBlank()) {
@@ -166,22 +162,21 @@ fun TracksHeader(
                 textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp),
             )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(20.dp))
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (onDownload != null) {
-                IconButton(onClick = onDownload) { Icon(Icons.Rounded.Download, "Скачать", Modifier.size(26.dp)) }
-            }
+            if (onDownload != null) GlassIconButton(Icons.Rounded.Download, "Скачать", onDownload)
             extraActions()
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onShuffle) { Icon(Icons.Rounded.Shuffle, "Перемешать и играть", Modifier.size(26.dp)) }
+            GlassIconButton(Icons.Rounded.Shuffle, "Перемешать и играть", onShuffle)
             Box(
-                Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickableScale(onClick = onPlay),
+                Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickableScale(onClick = onPlay),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.PlayArrow, "Играть", Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+            ) { Icon(Icons.Rounded.PlayArrow, "Играть", Modifier.size(36.dp), tint = Color(0xFF0A0A0C)) }
         }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -208,7 +203,7 @@ fun TracksDetailScreen(
     numbered: Boolean = true,
     extraActions: @Composable () -> Unit = {},
     onNearEnd: (() -> Unit)? = null,
-    coverIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.MusicNote,
+    coverIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     footer: LazyListScope.() -> Unit = {},
 ) {
     val state = rememberLazyListState()

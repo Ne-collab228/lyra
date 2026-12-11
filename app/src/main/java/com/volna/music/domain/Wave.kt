@@ -103,6 +103,19 @@ interface PlaybackEventBus {
 
 enum class RepeatMode { OFF, ALL, ONE }
 
+/** Техническая информация о текущем потоке (из формата ExoPlayer). Любое поле может быть неизвестно. */
+data class StreamTech(
+    /** Короткое имя кодека: «opus», «aac», «mp3»… */
+    val codec: String? = null,
+    val bitrateKbps: Int? = null,
+    val sampleRateHz: Int? = null,
+)
+
+enum class AudioOutputKind { SPEAKER, WIRED, BLUETOOTH, USB, OTHER }
+
+/** Активное устройство вывода звука. */
+data class AudioOutput(val name: String, val kind: AudioOutputKind = AudioOutputKind.SPEAKER)
+
 data class PlayerState(
     val current: Track? = null,
     val isPlaying: Boolean = false,
@@ -118,6 +131,10 @@ data class PlayerState(
     /** Играет ли из скачанного файла. */
     val isOffline: Boolean = false,
     val error: String? = null,
+    /** Кодек, битрейт и частота текущего потока (null — пока неизвестно). */
+    val streamTech: StreamTech? = null,
+    /** Активное устройство вывода (наушники, динамик). */
+    val audioOutput: AudioOutput? = null,
 )
 
 interface PlayerController {

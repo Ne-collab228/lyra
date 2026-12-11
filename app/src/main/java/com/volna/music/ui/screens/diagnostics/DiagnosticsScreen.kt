@@ -133,9 +133,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     Text("${ui.reports.indexOf(r) + 1}. ${r.track.title}", style = MaterialTheme.typography.titleSmall)
                     Text(
                         buildString {
-                            appendLine(if (r.resolvedClient != null) "поток: ${r.resolvedClient}, itag ${r.resolvedItag}" else "поток: нет (${r.resolveError ?: "?"})")
+                            appendLine(if (r.resolvedClient != null) "поток: ${r.resolvedClient}, itag ${r.resolvedItag}, ${r.resolveMs ?: 0} мс" else "поток: нет (${r.resolveError ?: "?"})")
+                            r.altVideoId?.let { appendLine("заблокирован → альтернатива $it") }
                             r.chunks?.let { appendLine("2 чанка: ${if (it.ok) "OK" else "ОШИБКА"} ${it.detail}") }
-                            r.playback?.let { appendLine("5 секунд: ${if (it.ok) "OK" else "ОШИБКА"} ${it.detail}") }
+                            r.playback?.let { appendLine("5 секунд: ${if (it.ok) "OK" else "ОШИБКА"} ${it.detail}${it.firstSoundMs?.let { t -> ", звук через $t мс" } ?: ""}") }
                         }.trim(),
                         style = MaterialTheme.typography.bodySmall,
                     )

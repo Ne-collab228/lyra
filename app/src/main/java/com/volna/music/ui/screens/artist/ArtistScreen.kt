@@ -40,6 +40,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.font.FontWeight
+import com.volna.music.ui.components.glass
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,15 +182,22 @@ fun ArtistContent(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Button(onClick = { onPlay(artist) }, enabled = popular.isNotEmpty(), modifier = Modifier.height(48.dp)) {
-                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(22.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Слушать")
+                            Button(
+                                onClick = { onPlay(artist) }, enabled = popular.isNotEmpty(), modifier = Modifier.height(52.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0A0C)),
+                                contentPadding = PaddingValues(horizontal = 24.dp),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(24.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Слушать", style = MaterialTheme.typography.labelLarge)
                             }
-                            FilledTonalButton(onClick = { onWave(artist) }, modifier = Modifier.height(48.dp)) {
-                                Icon(com.volna.music.ui.components.WaveIcon, null, Modifier.size(20.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Волна артиста")
+                            Row(
+                                Modifier.height(52.dp).glass(CircleShape, density = 0.45f).clickable { onWave(artist) }.padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(com.volna.music.ui.components.WaveIcon, null, Modifier.size(22.dp), tint = Color.White)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Волна артиста", style = MaterialTheme.typography.labelLarge, color = Color.White)
                             }
                             if (artist.isSubscribed) {
                                 androidx.compose.material3.OutlinedButton(onClick = onSubscribe, modifier = Modifier.height(48.dp)) { Text("Вы подписаны") }
@@ -227,32 +238,35 @@ fun ArtistContent(
 
 @Composable
 private fun ArtistHero(artist: Artist, listState: LazyListState) {
-    val palette = rememberCoverPalette(artist.thumbnailUrl, artist.name)
-    val bg = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxWidth().height(360.dp)) {
-        Cover(
-            artist.thumbnailUrl, artist.name,
-            Modifier.fillMaxSize().graphicsLayer {
-                val offset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 2000
-                translationY = offset * 0.5f
-            },
-            shape = androidx.compose.ui.graphics.RectangleShape, icon = Icons.Rounded.Person,
-        )
+    Box(Modifier.fillMaxWidth().height(380.dp)) {
+        // фото растворяется в фон снизу
         Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.35f), 0.35f to Color.Transparent,
-                    0.75f to palette.dominant.toBackgroundTone(0.12f).copy(alpha = 0.7f), 1f to bg,
-                ),
-            ),
-        )
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black, 1f to Color.Transparent),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                },
+        ) {
+            Cover(
+                artist.thumbnailUrl, artist.name,
+                Modifier.fillMaxSize().graphicsLayer {
+                    val offset = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 2000
+                    translationY = offset * 0.5f
+                },
+                shape = androidx.compose.ui.graphics.RectangleShape,
+            )
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 4.dp)) {
             Text(
-                artist.name, style = MaterialTheme.typography.displayMedium, color = Color.White,
+                artist.name, style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold), color = Color.White,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             artist.subscribersText?.let {
-                Text(it, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.8f))
+                Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.78f))
             }
         }
     }
@@ -275,7 +289,7 @@ private fun AboutBlock(text: String) {
 @Composable
 private fun ArtistSkeleton(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().height(360.dp)) {
+        Box(Modifier.fillMaxWidth().height(380.dp)) {
             SkeletonBox(Modifier.fillMaxSize(), androidx.compose.ui.graphics.RectangleShape)
             BackButton(onBack, Modifier.statusBarsPadding().padding(8.dp))
         }

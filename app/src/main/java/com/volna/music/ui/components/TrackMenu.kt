@@ -24,6 +24,13 @@ import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.Color
+import com.volna.music.domain.SettingsRepository
+import com.volna.music.domain.model.AudioQuality
+import com.volna.music.ui.theme.SheetShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -72,6 +79,7 @@ class TrackMenuViewModel @Inject constructor(
     private val player: PlayerController,
     private val music: MusicRepository,
     private val bus: PlaybackEventBus,
+    private val settingsRepo: SettingsRepository,
 ) : ViewModel() {
     private val _playlists = MutableStateFlow<Load<List<PlaylistSummary>>>(Load.Loading)
     val playlists: StateFlow<Load<List<PlaylistSummary>>> = _playlists
@@ -81,6 +89,17 @@ class TrackMenuViewModel @Inject constructor(
     fun wave(t: Track) = player.playWave(WaveSeed.ByTrack(t))
     fun download(t: Track) = coordinator.download(listOf(t), t.title)
     fun toggleLike(t: Track) = coordinator.toggleLike(t)
+    fun dislike(t: Track) {
+        coordinator.rate(t, LikeStatus.DISLIKE)
+        coordinator.message("Трек скрыт, такие реже", "Отменить") { coordinator.rate(t, LikeStatus.NONE) }
+    }
+
+    val settings = settingsRepo.settings
+    fun setStreamQuality(wifi: Boolean, q: AudioQuality) {
+        viewModelScope.launch {
+            settingsRepo.update { if (wifi) it.copy(streamQualityWifi = q) else it.copy(streamQualityMobile = q) }
+        }
+    }
 
     fun loadPlaylists() {
         _playlists.value = Load.Loading
@@ -123,20 +142,22 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
     val addTo by coordinator.addToPlaylist.collectAsStateWithLifecycle()
     val likes by coordinator.likes.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var streamQuality by remember { mutableStateOf(false) }
+    if (streamQuality) StreamQualityDialog(vm) { streamQuality = false }
 
     track?.let { t ->
         val liked = coordinator.effectiveLike(t, likes) == LikeStatus.LIKE
         ModalBottomSheet(
             onDismissRequest = coordinator::dismissTrackMenu,
             sheetState = rememberModalBottomSheetState(),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = Color(0xFF141418), shape = SheetShape,
         ) {
             Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(t.thumbnailUrl, t.title, Modifier.size(56.dp), RoundedCornerShape(12.dp))
+                    Cover(t.thumbnailUrl, t.title, Modifier.size(60.dp), RoundedCornerShape(16.dp))
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(t.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(t.artistsText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -153,6 +174,8 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                 t.album?.let { al ->
                     MenuItem(Icons.Rounded.Album, "К альбому: ${al.title}") { close(); coordinator.navigate(Route.Album(al.id)) }
                 }
+                MenuItem(Icons.Rounded.ThumbDown, "Не нравится") { vm.dislike(t); close() }
+                MenuItem(Icons.Rounded.GraphicEq, "Качество потока") { close(); streamQuality = true }
                 MenuItem(Icons.Rounded.Share, "Поделиться") {
                     close()
                     val send = Intent(Intent.ACTION_SEND).apply {
@@ -189,7 +212,7 @@ private fun AddToPlaylistSheet(track: Track, vm: TrackMenuViewModel) {
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = Color(0xFF141418), shape = SheetShape,
     ) {
         Column(Modifier.navigationBarsPadding()) {
             Text("Добавить в плейлист", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
@@ -216,5 +239,33 @@ private fun AddToPlaylistSheet(track: Track, vm: TrackMenuViewModel) {
             },
             dismissButton = { TextButton(onClick = { creating = false }) { Text("Отмена") } },
         )
+    }
+}
+
+/** Качество потока: отдельно для Wi-Fi и мобильной сети (то же, что в настройках). */
+@Composable
+private fun StreamQualityDialog(vm: TrackMenuViewModel, onDismiss: () -> Unit) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Качество потока") },
+        text = {
+            Column {
+                QualityGroup("По Wi-Fi", settings.streamQualityWifi) { vm.setStreamQuality(true, it) }
+                Spacer(Modifier.height(12.dp))
+                QualityGroup("По мобильной сети", settings.streamQualityMobile) { vm.setStreamQuality(false, it) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } },
+    )
+}
+
+@Composable
+private fun QualityGroup(title: String, selected: AudioQuality, onSelect: (AudioQuality) -> Unit) {
+    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+        AudioQuality.entries.forEach { q ->
+            PillChip(q.title, q == selected, { onSelect(q) }, Modifier, height = 36.dp)
+        }
     }
 }

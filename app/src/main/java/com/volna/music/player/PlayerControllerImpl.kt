@@ -77,6 +77,7 @@ class PlayerControllerImpl @Inject constructor(
     private val network: NetworkMonitor,
     private val settings: SettingsRepository,
     reporter: PlaybackReporter,
+    private val resolver: com.volna.music.domain.StreamResolver,
     val sleepTimer: SleepTimer,
     json: Json,
 ) : PlayerController {
@@ -104,6 +105,8 @@ class PlayerControllerImpl @Inject constructor(
 
     /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
     val sessionPlayer: Player = SessionPlayer(player)
+
+    private val audioRoute = AudioRouteMonitor(context) { publish() }
 
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -155,6 +158,7 @@ class PlayerControllerImpl @Inject constructor(
 
     init {
         player.addListener(PlayerListener())
+        audioRoute.start()
         scope.launch { downloads.downloads.collect { list ->
             downloadedIds = list.filter { it.status == DownloadStatus.DONE }.mapTo(HashSet()) { it.track.videoId }
             publish()
@@ -365,8 +369,17 @@ class PlayerControllerImpl @Inject constructor(
         tracks.addAll(more)
         player.addMediaItems(more.map(TrackMapper::toMediaItem))
         trimWaveHistory()
+        prefetchNext()
         persist()
         publish()
+    }
+
+    /** Заранее резолвим поток следующего трека (качество по текущей сети), чтобы переход был без паузы. */
+    private fun prefetchNext() {
+        val next = tracks.getOrNull(player.currentMediaItemIndex + 1) ?: return
+        if (next.videoId in downloadedIds || !network.isOnline.value) return
+        val quality = StreamQualityPolicy.pick(settings.settings.value, network.isWifi.value)
+        appScope.launch { runCatching { resolver.prefetch(next.videoId, quality) } }
     }
 
     /** Храним ограниченную историю волны для «Назад». */
@@ -478,6 +491,7 @@ class PlayerControllerImpl @Inject constructor(
                 feeder.refill()
                 trimWaveHistory()
             }
+            prefetchNext()
             persist()
         }
 
@@ -598,6 +612,8 @@ class PlayerControllerImpl @Inject constructor(
             source = source,
             isOffline = raw != null && raw.videoId in downloadedIds,
             error = errorMessage,
+            streamTech = readStreamTech(player),
+            audioOutput = audioRoute.current(),
         )
         updateButtons()
     }

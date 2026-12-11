@@ -53,7 +53,7 @@ class AuthRepositoryImpl(
     init {
         guestVisitor = prefs.getString("visitorData", null)
         store.load()?.let { s ->
-            session = s
+            session = s.copy(visitorData = s.visitorData?.let(WebRemix::normalizeVisitor))
             _state.value = AuthState.LoggedIn(s.account.toAccount())
         }
     }
@@ -64,7 +64,7 @@ class AuthRepositoryImpl(
     suspend fun completeLogin(cookies: String, visitorData: String?, dataSyncId: String?) {
         val map = parseCookies(cookies)
         require(SapisidAuth.hasSigningCookie(map)) { "В cookie нет SAPISID — вход не завершён" }
-        var s = StoredSession(cookies = cookies, visitorData = visitorData?.takeIf { it.isNotBlank() }, dataSyncId = dataSyncId?.takeIf { it.isNotBlank() })
+        var s = StoredSession(cookies = cookies, visitorData = visitorData?.takeIf { it.isNotBlank() }?.let(WebRemix::normalizeVisitor), dataSyncId = dataSyncId?.takeIf { it.isNotBlank() })
         session = s
         if (s.visitorData == null) {
             s = s.copy(visitorData = runCatching { fetchVisitorData(authed = true) }.getOrNull())

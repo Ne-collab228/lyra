@@ -2,7 +2,6 @@ package com.volna.music.ui.screens.player
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -28,7 +28,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -51,7 +50,12 @@ import androidx.compose.ui.unit.IntOffset
 import com.volna.music.ui.components.Cover
 import com.volna.music.ui.components.LikeButton
 import com.volna.music.ui.components.rememberCoverPalette
-import com.volna.music.ui.components.toBackgroundTone
+import com.volna.music.ui.components.aura
+import com.volna.music.ui.components.glass
+import com.volna.music.ui.theme.Aura
+import com.volna.music.ui.theme.Dimens
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
 import com.volna.music.ui.theme.volna
 import com.volna.music.domain.model.LikeStatus
 import kotlinx.coroutines.launch
@@ -71,20 +75,21 @@ fun MiniPlayer(
 ) {
     val track = ui.track ?: return
     val palette = rememberCoverPalette(track.thumbnailUrl, track.title)
-    val bg = palette.dominant.toBackgroundTone(0.2f, 0.55f)
+    val tint = palette.dominant.aura(0.6f, 0.7f)
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
     val density = LocalDensity.current
     val widthState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
 
-    Surface(
+    Box(
         modifier
             .fillMaxWidth()
-            .height(64.dp)
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 12.dp)
+            .height(Dimens.MiniPlayerHeight)
             .onSizeChanged { widthState.floatValue = it.width.toFloat() }
             .offset { IntOffset(offsetX.value.roundToInt(), 0) }
             .graphicsLayer { alpha = 1f - (abs(offsetX.value) / (widthState.floatValue.coerceAtLeast(1f))).coerceIn(0f, 0.6f) }
+            .glass(RoundedCornerShape(30.dp), density = 0.95f, tint = tint)
             .draggable(
                 orientation = Orientation.Horizontal,
                 state = rememberDraggableState { d -> scope.launch { offsetX.snapTo(offsetX.value + d) } },
@@ -112,55 +117,47 @@ fun MiniPlayer(
             )
             .clickable(onClick = onExpand)
             .semantics { contentDescription = "Мини-плеер: ${track.title}, ${track.artistsText}. Нажмите, чтобы открыть плеер" },
-        shape = RoundedCornerShape(20.dp),
-        color = bg.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        shadowElevation = 0.dp,
     ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-            Row(
-                Modifier.fillMaxWidth().fillMaxHeight().padding(start = 8.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Cover(track.thumbnailUrl, track.title, Modifier.size(48.dp), RoundedCornerShape(12.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        track.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.volna.onMedia,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Row(
+            Modifier.fillMaxSize().padding(start = 10.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Cover(track.thumbnailUrl, track.title, Modifier.size(48.dp), RoundedCornerShape(15.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.volna.onMedia,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (ui.isWave) "Моя волна · ${track.artistsText}" else track.artistsText,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.volna.onMediaVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            LikeButton(
+                liked = ui.like == LikeStatus.LIKE, onClick = onLike, size = 44.dp, iconSize = 24.dp,
+                idleTint = MaterialTheme.volna.onMedia,
+            )
+            IconButton(onClick = onPlayPause, modifier = Modifier.size(48.dp)) {
+                if (ui.isBuffering && !ui.isPlaying) {
+                    CircularProgressIndicator(Modifier.size(24.dp), color = MaterialTheme.volna.onMedia, strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        if (ui.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (ui.isPlaying) "Пауза" else "Играть",
+                        Modifier.size(30.dp), tint = MaterialTheme.volna.onMedia,
                     )
-                    Text(
-                        if (ui.isWave) "Моя волна · ${track.artistsText}" else track.artistsText,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.volna.onMediaVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (ui.isWave) {
-                    LikeButton(
-                        liked = ui.like == LikeStatus.LIKE, onClick = onLike, size = 44.dp, iconSize = 24.dp,
-                        idleTint = MaterialTheme.volna.onMedia,
-                    )
-                }
-                IconButton(onClick = onPlayPause, modifier = Modifier.size(48.dp)) {
-                    if (ui.isBuffering && !ui.isPlaying) {
-                        CircularProgressIndicator(Modifier.size(24.dp), color = MaterialTheme.volna.onMedia, strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            if (ui.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if (ui.isPlaying) "Пауза" else "Играть",
-                            Modifier.size(32.dp), tint = MaterialTheme.volna.onMedia,
-                        )
-                    }
                 }
             }
-            // линия прогресса 2 dp внизу
-            Box(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).drawBehind {
-                    drawRect(Color.White.copy(alpha = 0.12f))
-                    drawRect(Color(0xFF2EE6C5), size = Size(size.width * ui.progress, size.height))
-                },
-            )
         }
+        // тонкая линия прогресса внутри капсулы
+        Box(
+            Modifier.align(Alignment.BottomStart).padding(horizontal = 26.dp).padding(bottom = 5.dp).fillMaxWidth().height(2.dp)
+                .clip(CircleShape).drawBehind {
+                    drawRect(Color.White.copy(alpha = 0.14f))
+                    drawRect(Brush.horizontalGradient(Aura.Brand), size = Size(size.width * ui.progress, size.height))
+                },
+        )
     }
 }
-

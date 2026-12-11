@@ -49,7 +49,16 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.model.ArtistSummary
+import com.volna.music.ui.components.AuraBackground
+import com.volna.music.ui.components.BrandAura
 import com.volna.music.ui.components.Cover
+import com.volna.music.ui.components.brandBrush
+import com.volna.music.ui.components.glass
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.volna.music.ui.components.ErrorState
 import com.volna.music.ui.components.Load
 import com.volna.music.ui.components.SkeletonBox
@@ -86,24 +95,24 @@ fun OnboardingContent(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), MaterialTheme.colorScheme.background), endY = 900f),
-        ),
-    ) {
+    AuraBackground(BrandAura, modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Добро пожаловать", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-                TextButton(onClick = onSkip) { Text("Пропустить") }
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "ДОБРО ПОЖАЛОВАТЬ", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onSkip) { Text("Пропустить", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Text(
-                "Кого вы любите слушать?", style = MaterialTheme.typography.displaySmall,
-                modifier = Modifier.padding(horizontal = 20.dp),
+                "Кого вы любите слушать?",
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold),
+                modifier = Modifier.padding(horizontal = 24.dp),
             )
             Text(
                 "Выберите хотя бы 5 артистов — «Моя волна» сразу подстроится под ваш вкус.",
                 style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
             )
             SearchField(ui.query, onQuery, onSubmit = {}, onClear = { onQuery("") }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             Box(Modifier.weight(1f)) {
@@ -120,8 +129,8 @@ fun OnboardingContent(
                     ui.artists is Load.Error && ui.searchResults == null -> ErrorState((ui.artists as Load.Error).message, onRetry, Modifier.align(Alignment.Center))
                     else -> LazyVerticalGrid(
                         GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 168.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(ui.shown, key = { it.id }) { a ->
@@ -130,24 +139,28 @@ fun OnboardingContent(
                     }
                 }
                 Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(140.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))),
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(190.dp)
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f), 1f to MaterialTheme.colorScheme.background)),
                 )
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Button(
-                        onClick = onNext, enabled = ui.canContinue && !ui.saving,
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    val enabled = ui.canContinue && !ui.saving
+                    Box(
+                        Modifier.fillMaxWidth().height(56.dp).clip(CircleShape)
+                            .then(if (enabled) Modifier.background(brandBrush()) else Modifier.glass(CircleShape, density = 0.5f))
+                            .clickable(enabled = enabled, onClick = onNext),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (ui.saving) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        if (ui.saving) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Color(0xFF06141A))
                         else Text(
                             if (ui.canContinue) "Продолжить · ${ui.selected.size}" else "Выбрано ${ui.selected.size} из ${OnboardingViewModel.MIN_ARTISTS}",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (enabled) Color(0xFF06141A) else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (!ui.loggedIn) TextButton(onClick = onLogin) { Text("Уже есть аккаунт YouTube? Войти и импортировать") }
+                    if (!ui.loggedIn) TextButton(onClick = onLogin) { Text("Уже есть аккаунт YouTube? Войти и импортировать", textAlign = TextAlign.Center) }
                 }
             }
         }
@@ -162,19 +175,25 @@ private fun ArtistChoice(artist: ArtistSummary, selected: Boolean, onClick: () -
             .semantics { contentDescription = artist.name; stateDescription = if (selected) "Выбрано" else "Не выбрано" },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Cover(artist.thumbnailUrl, artist.name, Modifier.fillMaxWidth().aspectRatioOne().padding((if (selected) 4 else 0).dp), CircleShape, icon = Icons.Rounded.Person)
+        Box(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }, contentAlignment = Alignment.BottomEnd) {
+            Cover(
+                artist.thumbnailUrl, artist.name,
+                Modifier.fillMaxWidth().aspectRatioOne().then(
+                    if (selected) Modifier.border(3.dp, brandBrush(), CircleShape).padding(5.dp) else Modifier,
+                ),
+                CircleShape,
+            )
             if (selected) {
                 Box(
-                    Modifier.fillMaxWidth().aspectRatioOne().clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    Modifier.size(28.dp).clip(CircleShape).background(brandBrush()),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Check, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+                ) { Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = Color(0xFF06141A)) }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             artist.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

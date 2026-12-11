@@ -27,14 +27,14 @@ object QualityMapper {
      * затем любой прямой аудио-формат с ближайшим к целевому битрейтом, затем muxed itag 18. null — ничего нет.
      */
     fun pick(formats: List<PlayerFormat>, q: AudioQuality): PlayerFormat? {
-        val audio = formats.filter { it.isAudio && it.url != null && !it.muxed }
+        val audio = formats.filter { it.isAudio && it.isUsable && !it.muxed }
         val clean = audio.filter { !it.isDrc && it.isDefaultTrack }.ifEmpty { audio.filter { it.isDefaultTrack }.ifEmpty { audio } }
         for (itag in priority(q)) {
             clean.firstOrNull { it.itag == itag }?.let { return it }
         }
         val target = targetBitrate(q)
         clean.minByOrNull { abs(it.effectiveBitrate - target) }?.let { return it }
-        return formats.firstOrNull { it.itag == MUXED_FALLBACK_ITAG && it.url != null }
-            ?: formats.firstOrNull { it.muxed && it.url != null && it.mimeType.startsWith("video/mp4") }
+        return formats.firstOrNull { it.itag == MUXED_FALLBACK_ITAG && it.isUsable }
+            ?: formats.firstOrNull { it.muxed && it.isUsable && it.mimeType.startsWith("video/mp4") }
     }
 }

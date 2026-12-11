@@ -16,6 +16,8 @@ data class PlayerFormat(
     /** Прямой URL; null — формат с signatureCipher или без ссылки. */
     val url: String?,
     val hasCipher: Boolean = false,
+    /** Сырой signatureCipher ("s=…&sp=sig&url=…") — расшифровывается через [JsPlayer]. */
+    val cipher: String? = null,
     val bitrate: Int = 0,
     val averageBitrate: Int? = null,
     val contentLength: Long? = null,
@@ -30,6 +32,8 @@ data class PlayerFormat(
     val loudnessDb: Float? = null,
 ) {
     val isAudio: Boolean get() = mimeType.startsWith("audio/")
+    /** Есть прямой URL или шифр, который можно расшифровать. */
+    val isUsable: Boolean get() = url != null || cipher != null
     val effectiveBitrate: Int get() = averageBitrate ?: bitrate
 }
 
@@ -95,6 +99,7 @@ object PlayerResponseParser {
             mimeType = mime,
             url = url,
             hasCipher = url == null && (o["signatureCipher"] != null || o["cipher"] != null),
+            cipher = if (url == null) (o.str("signatureCipher") ?: o.str("cipher")) else null,
             bitrate = (o["bitrate"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0,
             averageBitrate = (o["averageBitrate"] as? JsonPrimitive)?.longOrNull?.toInt(),
             contentLength = o.str("contentLength")?.toLongOrNull(),

@@ -3,14 +3,11 @@ package com.volna.music.ui.components
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -21,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toArgb
@@ -45,11 +41,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.absoluteValue
 
-/** Два цвета, детерминированно выбираемые по строке, — запасной вариант без обложки. */
+/** Два цвета (акцент и второй акцент) для свечения, детерминированно по строке — когда обложки нет. */
 fun seedColors(seed: String): Pair<Color, Color> {
-    val h = seed.hashCode().absoluteValue
-    val hue = (h % 360).toFloat()
-    return Color.hsv(hue, 0.55f, 0.62f) to Color.hsv((hue + 48f) % 360f, 0.62f, 0.34f)
+    val p = artPalette(seed)
+    // у светлой палитры «bg» не подходит для свечения — берём акценты
+    return p.a to p.b
 }
 
 @Composable
@@ -59,20 +55,18 @@ fun Cover(
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
     contentDescription: String? = null,
-    icon: ImageVector = Icons.Rounded.MusicNote,
+    icon: ImageVector? = null,
 ) {
-    val (a, b) = remember(seed) { seedColors(seed) }
     Box(
         modifier
             .clip(shape)
-            .background(Brush.linearGradient(listOf(a, b)))
             .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon, null, tint = Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.fillMaxSize(0.38f),
-        )
+        CoverArt(seed, Modifier.fillMaxSize())
+        if (icon != null) {
+            Icon(icon, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.fillMaxSize(0.42f))
+        }
         if (!url.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalPlatformContext.current).data(url).crossfade(300).build(),
@@ -80,6 +74,31 @@ fun Cover(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+    }
+}
+
+/** Обложка плейлиста: мозаика 2×2 из четырёх обложек (если своей обложки нет). */
+@Composable
+fun MosaicCover(
+    url: String?,
+    seed: String,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.medium,
+) {
+    if (!url.isNullOrBlank()) {
+        Cover(url, seed, modifier, shape)
+        return
+    }
+    Box(modifier.clip(shape)) {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            for (row in 0..1) {
+                androidx.compose.foundation.layout.Row(Modifier.weight(1f).fillMaxWidth()) {
+                    for (col in 0..1) {
+                        Box(Modifier.weight(1f).fillMaxSize()) { CoverArt("$seed#${row * 2 + col}", Modifier.fillMaxSize()) }
+                    }
+                }
+            }
         }
     }
 }

@@ -19,7 +19,11 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.volna.music.domain.*
 import com.volna.music.domain.model.*
+import androidx.compose.ui.graphics.Color
+import com.volna.music.ui.components.AuraBackground
+import com.volna.music.ui.components.BrandAura
 import com.volna.music.ui.components.ItemActions
+import com.volna.music.ui.theme.Dimens
 import com.volna.music.ui.components.Load
 import com.volna.music.ui.components.LocalChromeBottomPadding
 import com.volna.music.ui.components.LocalWaveFrozenTime
@@ -45,6 +49,12 @@ import com.volna.music.ui.screens.player.FullPlayerContent
 import com.volna.music.ui.screens.player.MiniPlayer
 import com.volna.music.ui.screens.player.PlayerCallbacks
 import com.volna.music.ui.screens.player.PlayerUi
+import com.volna.music.ui.screens.player.LyricsSheetContent
+import com.volna.music.ui.screens.player.LyricsUi
+import com.volna.music.ui.screens.player.QueueSheetContent
+import com.volna.music.ui.theme.SheetShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
 import com.volna.music.ui.screens.search.SearchContent
 import com.volna.music.ui.screens.search.SearchUi
 import com.volna.music.ui.screens.settings.SettingsContent
@@ -90,22 +100,38 @@ class ScreenshotsTest {
         Section("Похожие исполнители", null, DemoData.artists.take(8).map { BrowseItem.ArtistItem(it) }),
     )
 
+    private val queueTracks = listOf(tracks[8], tracks[15], tracks[19], tracks[10], tracks[5], tracks[22])
+
     private val playerUi = PlayerUi(
-        track = tracks[2], isPlaying = true, positionMs = 83_000, bufferedMs = 140_000, durationMs = 225_000,
-        queue = tracks.take(6), currentIndex = 2, source = QueueSource.Wave(WaveSeed.MyWave), like = LikeStatus.LIKE, isWave = true,
-        waveUpcoming = tracks.drop(6).take(4), wavePlayed = tracks.take(2),
+        track = tracks[19], isPlaying = true, positionMs = 83_000, bufferedMs = 140_000, durationMs = 225_000,
+        queue = queueTracks, currentIndex = 2, source = QueueSource.Wave(WaveSeed.MyWave), like = LikeStatus.LIKE, isWave = true,
+        waveUpcoming = listOf(tracks[10], tracks[5], tracks[22], tracks[1]), wavePlayed = listOf(tracks[8], tracks[15]),
+        streamTech = StreamTech("opus", 160, 48_000), audioOutput = AudioOutput("HOCO W35", AudioOutputKind.BLUETOOTH),
     )
 
-    /** Экран + мини-плеер + нижнее меню, как в приложении. */
+    /** Экран + мини-плеер + нижняя навигация, как в приложении (фон «Ауры» и стекло с blur). */
     @Composable
-    private fun Frame(tab: Tab, mini: Boolean, content: @Composable () -> Unit) {
-        val bottom = 64.dp + if (mini) 72.dp else 0.dp
+    private fun Frame(tab: Tab, mini: Boolean, glow: List<Color> = BrandAura, content: @Composable () -> Unit) {
+        val bottom = Dimens.NavBarHeight + if (mini) Dimens.MiniPlayerHeight + Dimens.MiniPlayerGap else 0.dp
+        // Robolectric (native graphics) не умеет RenderEffect-размытие: стекло рисуется запасной заливкой.
         Box(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalChromeBottomPadding provides bottom) { content() }
-            Column(Modifier.align(Alignment.BottomCenter)) {
-                if (mini) MiniPlayer(playerUi, {}, {}, {}, {}, {}, Modifier.padding(bottom = 8.dp))
-                VolnaNavigationBar(tab, {})
+            CompositionLocalProvider(LocalChromeBottomPadding provides bottom) {
+                AuraBackground(glow, Modifier.fillMaxSize())
+                content()
+                Column(Modifier.align(Alignment.BottomCenter)) {
+                    if (mini) MiniPlayer(playerUi, {}, {}, {}, {}, {}, Modifier.padding(bottom = Dimens.MiniPlayerGap))
+                    VolnaNavigationBar(tab, {}, waveActive = mini)
+                }
             }
+        }
+    }
+
+    /** Фон «Ауры» для экранов без нижней навигации (детали, онбординг). */
+    @Composable
+    private fun AuraScreen(content: @Composable () -> Unit) {
+        Box(Modifier.fillMaxSize()) {
+            AuraBackground(BrandAura, Modifier.fillMaxSize())
+            content()
         }
     }
 
@@ -150,22 +176,58 @@ class ScreenshotsTest {
 
     @Test fun playerAlbum() = shot("player_album") {
         FullPlayerContent(
-            playerUi.copy(isWave = false, source = QueueSource.Album("al1"), track = tracks[7], currentIndex = 3, like = LikeStatus.NONE, shuffle = true, repeat = RepeatMode.ALL, sleepRemainingMs = 600_000),
+            playerUi.copy(
+                isWave = false, source = QueueSource.Album("al1"), track = tracks[10], currentIndex = 3, like = LikeStatus.NONE, shuffle = true,
+                repeat = RepeatMode.ALL, sleepRemainingMs = 600_000, positionMs = 41_000, durationMs = 204_000,
+                streamTech = StreamTech("aac", 128, 44_100), audioOutput = AudioOutput("Динамик телефона", AudioOutputKind.SPEAKER),
+            ),
             PlayerCallbacks(),
         )
     }
 
-    @Test fun waveSettings() = shot("wave_settings") {
-        Box(Modifier.fillMaxSize().padding(top = 120.dp), contentAlignment = Alignment.BottomCenter) {
-            Surface(
-                Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            ) {
-                WaveSettingsContent(
-                    WaveSettings(WaveActivity.ROAD, WaveCharacter.DISCOVER, WaveMood.CALM, null), {}, {}, {},
-                    Modifier.padding(top = 12.dp),
-                )
+    /** Шторка поверх затемнённого экрана — как ModalBottomSheet в приложении. */
+    @Composable
+    private fun SheetFrame(topGap: androidx.compose.ui.unit.Dp, color: Color = Color(0xFF141418), background: @Composable () -> Unit, content: @Composable () -> Unit) {
+        Box(Modifier.fillMaxSize()) {
+            background()
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+            Box(Modifier.fillMaxSize().padding(top = topGap), contentAlignment = Alignment.BottomCenter) {
+                Surface(Modifier.fillMaxWidth(), color = color, shape = SheetShape) {
+                    Column {
+                        Box(Modifier.padding(top = 10.dp, bottom = 6.dp).align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.3f)))
+                        content()
+                    }
+                }
             }
+        }
+    }
+
+    @Test fun waveSettings() = shot("wave_settings") {
+        SheetFrame(topGap = 28.dp, background = { Frame(Tab.Home, mini = true) { Home(WaveUi(settings = WaveSettings(WaveActivity.ROAD, mood = WaveMood.CALM))) } }) {
+            WaveSettingsContent(
+                WaveSettings(WaveActivity.ROAD, WaveCharacter.DISCOVER, WaveMood.CALM, null), {}, {}, {},
+                Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+
+    @Test fun queue() = shot("queue") {
+        SheetFrame(topGap = 70.dp, background = { FullPlayerContent(playerUi, PlayerCallbacks()) }) {
+            QueueSheetContent(playerUi, {}, {}, { _, _ -> }, {})
+        }
+    }
+
+    @Test fun lyrics() = shot("lyrics") {
+        val lines = listOf(
+            "Город засыпает у воды", "Свет фонарей плывёт по волне", "Ты говоришь: «Останься здесь»", "Я слушаю, как дышит море",
+            "Пусть эта ночь не кончится", "Пусть тянется, как прилив", "Мы — только отражение огней", "На тёмной глади, на тёмной глади",
+        )
+        val ui = playerUi.copy(positionMs = 14_000)
+        SheetFrame(
+            topGap = 70.dp, color = Color(0xFF1B1024),
+            background = { FullPlayerContent(playerUi, PlayerCallbacks()) },
+        ) {
+            LyricsSheetContent(ui, LyricsUi.Ready(Lyrics(lines.joinToString("\n"), "LRCLIB", lines.mapIndexed { i, t -> LyricLine(i * 5_000L, t) })), {}, {})
         }
     }
 
@@ -246,6 +308,7 @@ class ScreenshotsTest {
     }
 
     @Test fun album() = shot("album") {
+        AuraScreen {
         TracksDetailScreen(
             title = "Приливы и отливы", topBarTitle = "Приливы и отливы", coverUrl = null,
             subtitle = "Северный Берег", meta = "Альбом · 2019 · 9 треков · 31 мин",
@@ -254,9 +317,11 @@ class ScreenshotsTest {
             downloads = mapOf(tracks[1].videoId to DownloadItem(tracks[1], DownloadStatus.DONE, 1f, 1, AudioQuality.HIGH)),
             overflow = listOf(OverflowAction("Поделиться") {}),
         )
+        }
     }
 
     @Test fun artist() = shot("artist") {
+        AuraScreen {
         ArtistContent(
             state = Load.Ready(
                 Artist(
@@ -270,5 +335,6 @@ class ScreenshotsTest {
             currentVideoId = null, isPlaying = false, onBack = {}, onRetry = {}, onPlay = {}, onWave = {},
             onTrack = { _, _ -> }, onTrackMenu = {}, itemActions = ItemActions.None,
         )
+        }
     }
 }

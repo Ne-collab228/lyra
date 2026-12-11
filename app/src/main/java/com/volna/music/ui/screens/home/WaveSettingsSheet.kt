@@ -32,6 +32,12 @@ import com.volna.music.domain.WaveLanguage
 import com.volna.music.domain.WaveMood
 import com.volna.music.domain.WaveSettings
 import com.volna.music.ui.components.PillChip
+import com.volna.music.ui.components.brandBrush
+import com.volna.music.ui.theme.SheetShape
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.volna.music.ui.theme.Lagoon
 
 /** Шторка «Настроить волну». Изменения применяются сразу (debounce — в WaveViewModel). */
@@ -48,8 +54,8 @@ fun WaveSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.extraLarge.copy(bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp), bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp)),
+        containerColor = Color(0xFF141418),
+        shape = SheetShape,
     ) {
         WaveSettingsContent(settings, onChange, onReset, onApply, Modifier.fillMaxWidth())
     }
@@ -66,15 +72,18 @@ fun WaveSettingsContent(
 ) {
     Box(
         modifier.background(
-            Brush.verticalGradient(listOf(Lagoon.Aqua.copy(alpha = 0.14f), Color.Transparent), endY = 700f),
+            Brush.verticalGradient(listOf(Lagoon.Violet.copy(alpha = 0.22f), Lagoon.Aqua.copy(alpha = 0.06f), Color.Transparent), endY = 900f),
         ),
     ) {
         Column(Modifier.navigationBarsPadding()) {
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Настроить волну", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("МОЯ ВОЛНА", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Настроить волну", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold))
+                    }
                     TextButton(onClick = onReset, enabled = !settings.isDefault) { Text("Сбросить") }
                 }
                 Section("Занятие") {
@@ -107,11 +116,11 @@ fun WaveSettingsContent(
                 }
                 Box(Modifier.height(12.dp))
             }
-            Button(
-                onClick = onApply,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(52.dp),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
-            ) { Text("Применить и слушать", style = MaterialTheme.typography.titleMedium) }
+            Box(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp).height(56.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape).background(brandBrush()).clickable(onClick = onApply),
+                contentAlignment = Alignment.Center,
+            ) { Text("Применить и слушать", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color(0xFF06141A)) }
         }
     }
 }
@@ -122,7 +131,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
     Text(
         title, style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 16.dp, bottom = 10.dp),
+        modifier = Modifier.padding(top = 20.dp, bottom = 12.dp),
     )
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),

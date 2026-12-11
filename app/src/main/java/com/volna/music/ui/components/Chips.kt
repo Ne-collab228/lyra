@@ -4,6 +4,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
@@ -14,20 +16,27 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.volna.music.ui.theme.Aura
+import com.volna.music.ui.theme.volna
 
-/** Чип-пилюля: выбран — залит акцентом, лёгкий scale 1.04 и тик. */
+/** Фирменный градиент Lyra: #2EE6C5 → #4FB2F5 → #8B7CFF. */
+fun brandBrush(): Brush = Brush.linearGradient(Aura.Brand)
+
+/** Чип-пилюля: выбран — заливка фирменным градиентом, иначе стеклянная обводка. */
 @Composable
 fun PillChip(
     label: String,
@@ -38,37 +47,33 @@ fun PillChip(
     height: androidx.compose.ui.unit.Dp = 44.dp,
 ) {
     val haptic = LocalHapticFeedback.current
-    val container by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
-        tween(150), label = "chipBg",
-    )
     val content by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        tween(150), label = "chipFg",
+        if (selected) Color(0xFF06141A) else MaterialTheme.colorScheme.onSurface, tween(150), label = "chipFg",
     )
-    val scale by animateFloatAsState(if (selected) 1.04f else 1f, tween(150), label = "chipScale")
-    Surface(
-        modifier = modifier
+    val scale by animateFloatAsState(if (selected) 1.03f else 1f, tween(150), label = "chipScale")
+    val light = !MaterialTheme.volna.isDark
+    Row(
+        modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .heightIn(min = height)
+            .clip(CircleShape)
+            .then(
+                if (selected) Modifier.background(brandBrush())
+                else Modifier.background(if (light) Color(0x0F000000) else Color(0x14FFFFFF)).border(
+                    BorderStroke(1.dp, if (light) Color(0x22000000) else Color(0x24FFFFFF)), CircleShape,
+                ),
+            )
             .selectable(selected = selected, role = Role.Button, onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()
-            }),
-        shape = CircleShape,
-        color = container,
-        contentColor = content,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            })
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.padding(horizontal = 16.dp).heightIn(min = height),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(label, style = MaterialTheme.typography.labelLarge)
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(18.dp), tint = content)
+            Spacer(Modifier.width(8.dp))
         }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = content)
     }
 }

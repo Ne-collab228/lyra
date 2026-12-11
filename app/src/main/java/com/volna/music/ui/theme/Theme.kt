@@ -17,20 +17,25 @@ import androidx.core.view.WindowCompat
 import com.volna.music.domain.ThemeMode
 
 val VolnaShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp),
 )
+
+/** Скругление верхних углов шторок. */
+val SheetShape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
 
 /** Шкала отступов (docs/research/ui.md, 2.3). */
 object Dimens {
     val ScreenPadding = 16.dp
     val SectionGap = 28.dp
     val ItemGap = 12.dp
-    val NavBarHeight = 64.dp
-    val MiniPlayerHeight = 64.dp
+    /** Плавающая навигация-капсула: высота + отступ снизу. */
+    val NavBarHeight = 72.dp
+    val NavBarMargin = 8.dp
+    val MiniPlayerHeight = 68.dp
     val MiniPlayerGap = 8.dp
     val TopBarHeight = 56.dp
     val MinTouch = 48.dp

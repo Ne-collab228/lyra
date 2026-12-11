@@ -7,10 +7,19 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+/** Базовые тона «Ауры»: почти чёрный фон и стекло. */
+object Aura {
+    val Base = Color(0xFF0A0A0C)
+    /** Фирменный градиент Lyra #2EE6C5 → #4FB2F5 → #8B7CFF. */
+    val Brand = listOf(Color(0xFF2EE6C5), Color(0xFF4FB2F5), Color(0xFF8B7CFF))
+    val GlassFill = Color(0x14FFFFFF)
+    val GlassRim = Color(0x33FFFFFF)
+}
+
 /** Акцент «Лагуна» и остальные токены из docs/research/ui.md (2.3). */
 object Lagoon {
     val Aqua = Color(0xFF2EE6C5)
-    val Blue = Color(0xFF5B8CFF)
+    val Blue = Color(0xFF4FB2F5)
     val Violet = Color(0xFF8B7CFF)
     val Coral = Color(0xFFFF6F91)
 }
@@ -28,20 +37,20 @@ internal val DarkScheme: ColorScheme = darkColorScheme(
     onTertiary = Color(0xFF3F0016),
     tertiaryContainer = Color(0xFF5E1A32),
     onTertiaryContainer = Color(0xFFFFD9E1),
-    background = Color(0xFF0B0D12),
-    onBackground = Color(0xFFF2F4F8),
-    surface = Color(0xFF12151C),
-    onSurface = Color(0xFFF2F4F8),
-    surfaceVariant = Color(0xFF222733),
-    onSurfaceVariant = Color(0xFFA3AABB),
+    background = Aura.Base,
+    onBackground = Color(0xFFF4F5F8),
+    surface = Color(0xFF111114),
+    onSurface = Color(0xFFF4F5F8),
+    surfaceVariant = Color(0xFF26262E),
+    onSurfaceVariant = Color(0xFFA6A8B4),
     surfaceTint = Color(0xFF2EE6C5),
-    surfaceContainerLowest = Color(0xFF0B0D12),
-    surfaceContainerLow = Color(0xFF12151C),
-    surfaceContainer = Color(0xFF191D26),
-    surfaceContainerHigh = Color(0xFF222733),
-    surfaceContainerHighest = Color(0xFF2C3241),
-    outline = Color(0xFF3A4152),
-    outlineVariant = Color(0xFF262B38),
+    surfaceContainerLowest = Aura.Base,
+    surfaceContainerLow = Color(0xFF121216),
+    surfaceContainer = Color(0xFF18181D),
+    surfaceContainerHigh = Color(0xFF202026),
+    surfaceContainerHighest = Color(0xFF2A2A32),
+    outline = Color(0xFF45454F),
+    outlineVariant = Color(0x1FFFFFFF),
     error = Color(0xFFFF5A5F),
     onError = Color(0xFF410004),
     scrim = Color(0xFF000000),

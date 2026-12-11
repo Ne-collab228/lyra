@@ -120,6 +120,10 @@ interface StreamResolver {
     fun invalidate(videoId: String)
     /** Прогнать все клиенты для диагностики (экран «Проверка воспроизведения»). */
     suspend fun diagnose(videoId: String): List<StreamAttempt>
+    /** Заранее резолвит трек (следующий в очереди); ошибки глотаются. Плеер вызывает для следующего трека. */
+    suspend fun prefetch(videoId: String, quality: AudioQuality) {}
+    /** Альтернативный videoId, который реально играет вместо заблокированного в регионе [videoId]. */
+    fun alternativeOf(videoId: String): String? = null
 }
 
 /** Отправка прослушиваний в историю YouTube (videostatsPlaybackUrl). Владелец: auth/stream. */

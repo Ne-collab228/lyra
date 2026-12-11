@@ -3,7 +3,9 @@ package com.volna.music.ui.screens.player
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.volna.music.domain.AudioOutput
 import com.volna.music.domain.DownloadRepository
+import com.volna.music.domain.StreamTech
 import com.volna.music.domain.DownloadStatus
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.PlayerController
@@ -53,6 +55,8 @@ data class PlayerUi(
     val downloadProgress: Float = 0f,
     val sleepRemainingMs: Long? = null,
     val sleepEndOfTrack: Boolean = false,
+    val streamTech: StreamTech? = null,
+    val audioOutput: AudioOutput? = null,
 ) {
     val hasTrack: Boolean get() = track != null
     val progress: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -95,12 +99,18 @@ class PlayerViewModel @Inject constructor(
             downloadStatus = item?.status, downloadProgress = item?.progress ?: 0f,
             sleepRemainingMs = (sleep as? SleepTimerState.Countdown)?.remainingMs,
             sleepEndOfTrack = sleep is SleepTimerState.EndOfTrack,
+            streamTech = p.streamTech, audioOutput = p.audioOutput,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUi())
 
     /** Есть ли текущий трек (для показа мини-плеера без обновлений каждые 500 мс). */
     val hasTrack: StateFlow<Boolean> = player.state.map { it.current != null }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), player.state.value.current != null)
+
+    /** Текущий трек (обновляется только при смене трека) — для цветов фона приложения. */
+    val currentTrack: StateFlow<Track?> = player.state.map { it.current }
+        .distinctUntilChanged { a, b -> a?.videoId == b?.videoId }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), player.state.value.current)
 
     private val _lyrics = MutableStateFlow<LyricsUi>(LyricsUi.Idle)
     val lyrics: StateFlow<LyricsUi> = _lyrics
