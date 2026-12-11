@@ -81,3 +81,12 @@ Room и Hilt поставляют consumer-правила в своих AAR. П�
 `data/{innertube,auth,db}`, `player`, `wave`, `di`, `ui/theme`,
 `ui/screens/{home,search,collection,player,settings,login}` — пока заглушки `Placeholder.kt`;
 рабочий код: `MainActivity`, `VolnaApp` (Hilt), `ui/theme/Theme.kt`, `ui/screens/home/WaveHomeScreen.kt`.
+
+## Проверка release APK (R8)
+```bash
+./gradlew assembleRelease
+./scripts/check-release-apk.sh      # классы Hilt/Room/serialization/Media3/NewPipe/OkHttp не вырезаны и есть в dex
+```
+Скрипт сверяется с `app/build/outputs/mapping/release/mapping.txt` и `apkanalyzer dex packages`.
+Без keystore (worktree) release получается неподписанным: `app-release-unsigned.apk`.
+Тест запуска с настоящим графом Hilt: `./gradlew testDebugUnitTest --tests '*StartupHiltTest*'`.

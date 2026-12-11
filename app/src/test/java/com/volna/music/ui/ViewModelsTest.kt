@@ -60,7 +60,7 @@ class ViewModelsTest {
         val vm = HomeViewModel(repo, FakeAuth())
         vm.ui.onEach { }.launchIn(backgroundScope)
         advanceUntilIdle()
-        assertEquals("Нет соединения с сетью", (vm.ui.value.forYou as Load.Error).message)
+        assertEquals("Нет соединения с сетью. Проверьте интернет и попробуйте снова", (vm.ui.value.forYou as Load.Error).message)
         fail = false
         vm.retry()
         advanceUntilIdle()

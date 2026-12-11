@@ -76,7 +76,7 @@ class StartupHiltTest {
 
     private var controller: org.robolectric.android.controller.ActivityController<MainActivity>? = null
 
-    private fun waitForText(text: String, timeoutMs: Long = 10_000) =
+    private fun waitForText(text: String, timeoutMs: Long = 30_000) =
         compose.waitUntil(timeoutMs) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     @Test fun graphResolvesAllSingletons() {

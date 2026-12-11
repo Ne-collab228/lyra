@@ -56,8 +56,9 @@ class UiCoordinator @Inject constructor(
     private val _downloadPrompt = MutableStateFlow<DownloadPrompt?>(null)
     val downloadPrompt: StateFlow<DownloadPrompt?> = _downloadPrompt.asStateFlow()
 
-    private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
-    val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
+    // Канал: сообщение, отправленное до первой композиции (ошибка ссылки при холодном старте), не теряется.
+    private val _messages = kotlinx.coroutines.channels.Channel<UiMessage>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val messages: kotlinx.coroutines.flow.Flow<UiMessage> = _messages.receiveAsFlow()
 
     // Канал, а не SharedFlow: команда, отправленная до первой композиции (ссылка при холодном старте), не теряется.
     private val _navCommands = kotlinx.coroutines.channels.Channel<Route>(kotlinx.coroutines.channels.Channel.BUFFERED)
@@ -93,7 +94,7 @@ class UiCoordinator @Inject constructor(
     fun resetLikes() { _likes.value = emptyMap() }
 
     fun message(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-        _messages.tryEmit(UiMessage(text, actionLabel, onAction))
+        _messages.trySend(UiMessage(text, actionLabel, onAction))
     }
     fun navigate(route: Route) { _navCommands.trySend(route) }
 
