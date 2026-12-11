@@ -1,0 +1,177 @@
+package com.volna.music.domain
+
+import com.volna.music.domain.model.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+
+/*
+ * Контракты между модулями. Каждый интерфейс реализует ровно один модуль
+ * (владелец указан в KDoc и в docs/ARCHITECTURE.md). Менять сигнатуры — только через координатора.
+ */
+
+// ───────────── Вход (владелец: модуль auth/stream) ─────────────
+
+sealed interface AuthState {
+    data object Guest : AuthState
+    data class LoggedIn(val account: Account) : AuthState
+}
+
+interface AuthRepository {
+    val state: StateFlow<AuthState>
+
+    /** Вызывается экраном входа, когда WebView получил cookie music.youtube.com. */
+    suspend fun completeLogin(cookies: String)
+    suspend fun logout()
+
+    /** Основной и бренд-аккаунты текущего входа. */
+    suspend fun availableAccounts(): List<Account>
+    suspend fun selectAccount(account: Account)
+
+    /**
+     * Заголовки для запросов InnerTube к [origin]: Cookie, Authorization (SAPISIDHASH),
+     * X-Goog-AuthUser, X-Goog-PageId, X-Goog-Visitor-Id, Origin. Для гостя — только visitor-заголовки.
+     */
+    suspend fun authHeaders(origin: String = "https://music.youtube.com"): Map<String, String>
+
+    /** visitorData (получается и кэшируется автоматически, в т.ч. для гостя). */
+    suspend fun visitorData(): String
+}
+
+// ───────────── Метаданные YouTube Music (владелец: модуль innertube) ─────────────
+
+interface MusicRepository {
+    suspend fun home(continuation: String? = null): Page<Section>
+    suspend fun search(query: String, filter: SearchFilter = SearchFilter.ALL, continuation: String? = null): SearchResults
+    suspend fun searchSuggestions(query: String): List<String>
+
+    suspend fun artist(id: String): Artist
+    suspend fun album(id: String): Album
+    suspend fun playlist(id: String, continuation: String? = null): Playlist
+    /** Страница «Ещё» у полки. */
+    suspend fun browse(endpoint: BrowseEndpoint): List<Section>
+
+    /** Радио: next с playlistId (RDAMVM<videoId>, радио артиста и т.п.). Основа кандидатов «Моей волны». */
+    suspend fun radio(videoId: String? = null, playlistId: String? = null, continuation: String? = null): Page<Track>
+    /** Вкладка «Похожее» у трека. */
+    suspend fun related(videoId: String): List<Section>
+    suspend fun lyrics(videoId: String): Lyrics?
+    /** Метаданные одного трека/видео (по ссылке или id). */
+    suspend fun track(videoId: String): Track
+
+    suspend fun moodsAndGenres(): List<MoodCategory>
+    suspend fun newReleases(): List<Section>
+    suspend fun charts(): List<Section>
+
+    // Библиотека — требуют входа; гостю бросают NotLoggedInException.
+    suspend fun likedSongs(continuation: String? = null): Page<Track>
+    suspend fun history(): List<Section>
+    suspend fun libraryPlaylists(): List<PlaylistSummary>
+    suspend fun libraryAlbums(): List<AlbumSummary>
+    suspend fun libraryArtists(): List<ArtistSummary>
+    suspend fun rate(videoId: String, status: LikeStatus)
+    suspend fun createPlaylist(title: String): String
+    suspend fun addToPlaylist(playlistId: String, videoIds: List<String>)
+    suspend fun removeFromPlaylist(playlistId: String, track: Track)
+}
+
+class NotLoggedInException : Exception("Требуется вход в аккаунт")
+
+// ───────────── Аудиопоток (владелец: модуль auth/stream) ─────────────
+
+data class StreamInfo(
+    val videoId: String,
+    val url: String,
+    val itag: Int,
+    val mimeType: String,
+    val bitrate: Int,
+    val contentLength: Long?,
+    val durationMs: Long?,
+    /** Момент (System.currentTimeMillis), после которого url недействителен. */
+    val expiresAtMs: Long,
+    /** Каким клиентом InnerTube получен (для диагностики). */
+    val client: String,
+    /** Заголовки, обязательные при загрузке url (User-Agent и т.п.). */
+    val requestHeaders: Map<String, String> = emptyMap(),
+    /** Range-запросы кусками (байт). Загрузка одним GET у YouTube ограничена скоростью воспроизведения. */
+    val chunkSize: Long = 10L * 1024 * 1024,
+    val loudnessDb: Float? = null,
+)
+
+class StreamUnavailableException(val attempts: List<StreamAttempt>) :
+    Exception("Не удалось получить поток: " + attempts.joinToString { "${it.client}: ${it.error}" })
+
+data class StreamAttempt(val client: String, val ok: Boolean, val error: String? = null, val itags: List<Int> = emptyList(), val rangeCheckOk: Boolean? = null, val timeMs: Long = 0)
+
+interface StreamResolver {
+    /** Цепочка клиентов с фолбэками; кэширует до expiresAtMs. */
+    suspend fun resolve(videoId: String, quality: AudioQuality, forDownload: Boolean = false): StreamInfo
+    /** Сбросить кэш (после 403 при загрузке). */
+    fun invalidate(videoId: String)
+    /** Прогнать все клиенты для диагностики (экран «Проверка воспроизведения»). */
+    suspend fun diagnose(videoId: String): List<StreamAttempt>
+}
+
+/** Отправка прослушиваний в историю YouTube (videostatsPlaybackUrl). Владелец: auth/stream. */
+interface PlaybackReporter {
+    suspend fun reportStart(videoId: String)
+    suspend fun reportProgress(videoId: String, positionMs: Long)
+    suspend fun reportEnd(videoId: String, positionMs: Long)
+}
+
+// ───────────── Сеть (владелец: модуль player) ─────────────
+
+interface NetworkMonitor {
+    val isOnline: StateFlow<Boolean>
+    val isWifi: StateFlow<Boolean>
+}
+
+// ───────────── Скачивание (владелец: модуль player) ─────────────
+
+enum class DownloadStatus { QUEUED, DOWNLOADING, DONE, FAILED, PAUSED }
+
+data class DownloadItem(
+    val track: Track,
+    val status: DownloadStatus,
+    val progress: Float = 0f,
+    val bytes: Long = 0,
+    val quality: AudioQuality,
+    val error: String? = null,
+)
+
+interface DownloadRepository {
+    val downloads: StateFlow<List<DownloadItem>>
+    fun status(videoId: String): Flow<DownloadStatus?>
+    /** quality == null — взять из настроек (если там ASK, UI спрашивает до вызова). */
+    suspend fun download(tracks: List<Track>, quality: AudioQuality? = null)
+    suspend fun remove(videoIds: List<String>)
+    suspend fun usedBytes(): Long
+    /** Готовый файл трека или null. Используется плеером офлайн. */
+    suspend fun localFile(videoId: String): File?
+    /** Все скачанные треки (для офлайн-волны). */
+    suspend fun downloadedTracks(): List<Track>
+}
+
+// ───────────── Настройки (владелец: модуль ui/settings) ─────────────
+
+enum class ThemeMode { DARK, LIGHT, SYSTEM }
+
+data class AppSettings(
+    val streamQualityWifi: AudioQuality = AudioQuality.HIGH,
+    val streamQualityMobile: AudioQuality = AudioQuality.NORMAL,
+    /** null — «Спрашивать каждый раз». */
+    val downloadQuality: AudioQuality? = AudioQuality.HIGH,
+    val downloadWifiOnly: Boolean = true,
+    /** 0 — без лимита. */
+    val storageLimitMb: Int = 0,
+    val autoDownloadLiked: Boolean = false,
+    val sendHistoryToYoutube: Boolean = true,
+    val theme: ThemeMode = ThemeMode.DARK,
+    val wave: WaveSettings = WaveSettings(),
+    val onboardingDone: Boolean = false,
+)
+
+interface SettingsRepository {
+    val settings: StateFlow<AppSettings>
+    suspend fun update(transform: (AppSettings) -> AppSettings)
+}

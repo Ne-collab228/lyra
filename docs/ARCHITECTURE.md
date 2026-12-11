@@ -1,0 +1,40 @@
+# Архитектура «Волны»
+
+Kotlin, Jetpack Compose, Hilt, Media3/ExoPlayer, Room, DataStore, OkHttp, kotlinx.serialization.
+Исследования, на которых всё построено: `docs/research/wave.md`, `docs/research/ui.md`, `docs/research/youtube.md`.
+
+## Контракты
+
+Все модули общаются **только** через интерфейсы и модели из пакета `com.volna.music.domain`:
+
+| Файл | Что внутри |
+|---|---|
+| `domain/model/Models.kt` | Track, Album, Artist, Playlist, Section, BrowseItem, AudioQuality, Account… |
+| `domain/Repositories.kt` | AuthRepository, MusicRepository, StreamResolver, PlaybackReporter, NetworkMonitor, DownloadRepository, SettingsRepository |
+| `domain/Wave.kt` | WaveEngine, WaveSettings, WaveSeed, PlaybackEvent, PlaybackEventBus, PlayerController, PlayerState, QueueSource |
+| `di/AppModule.kt` | общий OkHttpClient, Json, `@AppScope` CoroutineScope, PlaybackEventBus |
+
+Эти файлы меняет только координатор. Если контракт мешает — напиши запрос координатору (SendMessage `main`)
+и пока обойдись адаптером внутри своего пакета.
+
+## Модули и владельцы
+
+| Модуль | Пакеты | Реализует |
+|---|---|---|
+| **auth/stream** | `data/auth`, `data/stream`, `ui/screens/login`, `ui/screens/diagnostics` | AuthRepository, StreamResolver, PlaybackReporter |
+| **innertube** | `data/innertube` | MusicRepository |
+| **player** | `player`, `data/download`, `data/network` | PlayerController, DownloadRepository, NetworkMonitor, MediaSessionService |
+| **wave** | `wave` | WaveEngine |
+| **ui** | `ui/theme`, `ui/navigation`, `ui/components`, `ui/screens/{home,search,collection,player,settings,artist,album,playlist,onboarding}`, `data/settings`, `MainActivity.kt` | весь интерфейс, SettingsRepository |
+
+Правила:
+1. Пиши только в своих пакетах. Hilt-привязки — в своём модуле `<твой пакет>/di/*Module.kt`.
+2. Room — своя база на модуль (`WaveDatabase`, `DownloadsDatabase`, …), общей базы нет.
+3. Новые зависимости — в `gradle/libs.versions.toml` и `app/build.gradle.kts` с комментарием `// модуль <имя>`.
+4. `AndroidManifest.xml`: сервисы и receivers добавляет только модуль player; Activity для входа — auth/stream.
+5. Тексты интерфейса — на русском, в `strings.xml` или прямо в Compose (допустимо).
+6. Тесты обязательны: JVM unit-тесты (`app/src/test`) для логики, парсеров и алгоритмов.
+7. Сборка: `export ANDROID_HOME=/opt/android-sdk; ./gradlew assembleDebug testDebugUnitTest --max-workers=2`.
+   Параллельно собирают несколько агентов: **никогда** не запускай `./gradlew --stop` и не убивай java-процессы.
+   При 429 от Maven Central — повтори с `--no-parallel`.
+8. Сеть из контейнера идёт через прокси (`/root/.ccr/README.md`); проверку TLS не отключать.
