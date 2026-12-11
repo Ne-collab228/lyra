@@ -63,7 +63,7 @@ class StreamResolverImpl(
         for (k in cache.keys.filter { it.startsWith(prefix) }) {
             val info = cache.remove(k) ?: continue
             // кэшированный URL отдал 403 — клиент «виноват»
-            health.record(info.client, false)
+            health.recordLateFailure(info.client)
             badForVideo.getOrPut(videoId) { ConcurrentHashMap() }[info.client] = clock()
         }
     }

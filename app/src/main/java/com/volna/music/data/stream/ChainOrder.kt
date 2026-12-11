@@ -3,36 +3,47 @@ package com.volna.music.data.stream
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+private const val MAX_SAMPLES = 40
+
 /** Статистика здоровья одного варианта клиента (ключ — например "VISIONOS" или "VISIONOS+auth"). */
 @Serializable
 data class ClientStats(
     val ok: Int = 0,
     val fail: Int = 0,
     val consecutiveFails: Int = 0,
+    /** Отказы УЖЕ выданного URL (403 при воспроизведении/загрузке): resolve их не видит, поэтому считаются отдельно. */
+    val lateFails: Int = 0,
     val lastOkAtMs: Long = 0,
     val lastFailAtMs: Long = 0,
 ) {
+    /** URL, ранее принятый как успешный, отдал 403: успех отзывается, отказ записывается. */
+    fun recordLateFailure(nowMs: Long): ClientStats =
+        copy(ok = maxOf(0, ok - 1), fail = fail + 1, lateFails = lateFails + 1, lastFailAtMs = nowMs)
+
     fun record(success: Boolean, nowMs: Long): ClientStats {
-        var n = if (success) copy(ok = ok + 1, consecutiveFails = 0, lastOkAtMs = nowMs)
+        var n = if (success) copy(
+            ok = ok + 1, consecutiveFails = 0, lastOkAtMs = nowMs,
+            lateFails = if (nowMs - lastFailAtMs > ChainOrder.DEMOTE_WINDOW_MS) 0 else lateFails,
+        )
         else copy(fail = fail + 1, consecutiveFails = consecutiveFails + 1, lastFailAtMs = nowMs)
         // старые данные постепенно «забываются»
         if (n.ok + n.fail > MAX_SAMPLES) n = n.copy(ok = n.ok / 2, fail = n.fail / 2)
         return n
     }
 
-    private companion object { const val MAX_SAMPLES = 40 }
 }
 
 object ChainOrder {
     /** Клиент, получивший подряд столько неудач, временно уходит в конец цепочки. */
     const val DEMOTE_AFTER = 3
+    const val LATE_DEMOTE_AFTER = 2
     const val DEMOTE_WINDOW_MS = 30 * 60 * 1000L
 
     fun score(index: Int, st: ClientStats?, nowMs: Long): Double {
         val s = st ?: ClientStats()
         // сглаженная доля успехов: без данных = 0.5; порядок по умолчанию разрешает ничьи
         var v = (s.ok + 1.0) / (s.ok + s.fail + 2.0)
-        if (s.consecutiveFails >= DEMOTE_AFTER && nowMs - s.lastFailAtMs < DEMOTE_WINDOW_MS) v -= 1.0
+        if ((s.consecutiveFails >= DEMOTE_AFTER || s.lateFails >= LATE_DEMOTE_AFTER) && nowMs - s.lastFailAtMs < DEMOTE_WINDOW_MS) v -= 1.0
         return v - index * 0.001
     }
 
@@ -54,6 +65,11 @@ class ClientHealth(private val persistence: Persistence, private val clock: () -
 
     @Synchronized fun record(key: String, success: Boolean) {
         stats = stats + (key to (stats[key] ?: ClientStats()).record(success, clock()))
+        runCatching { persistence.save(json.encodeToString(stats)) }
+    }
+
+    @Synchronized fun recordLateFailure(key: String) {
+        stats = stats + (key to (stats[key] ?: ClientStats()).recordLateFailure(clock()))
         runCatching { persistence.save(json.encodeToString(stats)) }
     }
 
