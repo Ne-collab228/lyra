@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.volna.music.data.stream.StreamResolverExtras
 import com.volna.music.domain.StreamInfo
 import com.volna.music.domain.StreamResolver
 import com.volna.music.domain.StreamUnavailableException
@@ -22,6 +23,7 @@ import okhttp3.Request
 class DiagnosticsRunner(
     private val context: Context,
     private val resolver: StreamResolver,
+    private val extras: StreamResolverExtras? = null,
     private val http: OkHttpClient,
 ) {
     suspend fun run(track: DiagTrack, playback: Boolean, onStep: (String) -> Unit): TrackReport {
@@ -34,6 +36,7 @@ class DiagnosticsRunner(
             emptyList()
         }
         onStep("${track.title}: цепочка…")
+        val tResolve = System.currentTimeMillis()
         val info: StreamInfo? = try {
             resolver.resolve(track.videoId, AudioQuality.HIGH, forDownload = true)
         } catch (e: CancellationException) {
@@ -44,6 +47,8 @@ class DiagnosticsRunner(
             return TrackReport(track, attempts, resolveError = e.javaClass.simpleName + ": " + e.message)
         }
         info!!
+        val resolveMs = System.currentTimeMillis() - tResolve
+        val alt = extras?.alternativeOf(track.videoId)
         onStep("${track.title}: загрузка чанков…")
         val chunks = downloadChunks(info)
         var pb: PlaybackResult? = null
@@ -51,7 +56,7 @@ class DiagnosticsRunner(
             onStep("${track.title}: воспроизведение 5 с…")
             pb = playFiveSeconds(info)
         }
-        return TrackReport(track, attempts, info.client, info.itag, null, chunks, pb)
+        return TrackReport(track, attempts, info.client, info.itag, null, alt, resolveMs, chunks, pb)
     }
 
     /** Два последовательных Range-чанка по 512 КБ — как будет качать загрузчик. */
@@ -90,10 +95,12 @@ class DiagnosticsRunner(
             player.prepare()
             player.playWhenReady = true
             val t0 = System.currentTimeMillis()
+            var firstSound: Long? = null
             while (System.currentTimeMillis() - t0 < 25_000) {
-                error?.let { return@withContext PlaybackResult(false, "${it.errorCodeName}: ${it.cause?.message ?: it.message}") }
-                if (player.currentPosition >= 5_000) return@withContext PlaybackResult(true, "дошло до ${player.currentPosition} мс")
-                delay(200)
+                error?.let { return@withContext PlaybackResult(false, "${it.errorCodeName}: ${it.cause?.message ?: it.message}", firstSound) }
+                if (firstSound == null && player.isPlaying && player.currentPosition > 0) firstSound = System.currentTimeMillis() - t0
+                if (player.currentPosition >= 5_000) return@withContext PlaybackResult(true, "дошло до ${player.currentPosition} мс", firstSound)
+                delay(50)
             }
             PlaybackResult(false, "таймаут: позиция ${player.currentPosition} мс, состояние ${player.playbackState}")
         } finally {

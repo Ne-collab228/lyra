@@ -21,6 +21,8 @@ data class ClientSpec(
     val needsSecondRangeCheck: Boolean = false,
     /** Умеет принимать PO Token (WEB_REMIX). */
     val acceptsPoToken: Boolean = false,
+    /** Без signatureTimestamp в playbackContext отвечает «Необходимо перезагрузить страницу». */
+    val needsSts: Boolean = false,
 ) {
     val origin: String get() = "https://$host"
 
@@ -50,7 +52,7 @@ object Clients {
 
     val WEB_REMIX = ClientSpec(
         key = "WEB_REMIX", clientName = "WEB_REMIX", clientId = WebRemix.CLIENT_ID, version = WebRemix.VERSION,
-        host = "music.youtube.com", userAgent = UA_WEB, supportsAuth = true, acceptsPoToken = true,
+        host = "music.youtube.com", userAgent = UA_WEB, supportsAuth = true, acceptsPoToken = true, needsSts = true,
     )
     val VISIONOS = ClientSpec(
         key = "VISIONOS", clientName = "VISIONOS", clientId = 101, version = "1.02", host = "www.youtube.com",
@@ -61,13 +63,13 @@ object Clients {
     val TVHTML5 = ClientSpec(
         key = "TVHTML5", clientName = "TVHTML5", clientId = 7, version = "7.20260707.07.00", host = "www.youtube.com",
         userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
-        supportsAuth = true,
+        supportsAuth = true, needsSts = true,
     )
     val TV_SAMSUNG = ClientSpec(
         key = "TV_SAMSUNG", clientName = "TVHTML5", clientId = 7, version = "5.20260707", host = "www.youtube.com",
         userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
         extra = mapOf("deviceMake" to "Samsung", "deviceModel" to "UKS9800", "osName" to "Tizen", "osVersion" to "2.4.0"),
-        supportsAuth = true,
+        supportsAuth = true, needsSts = true,
     )
     val ANDROID_VR = ClientSpec(
         key = "ANDROID_VR", clientName = "ANDROID_VR", clientId = 28, version = "1.65.10", host = "www.youtube.com",
@@ -86,21 +88,25 @@ object Clients {
         extra = mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.3.2.22D82"),
     )
 
-    /**
-     * Порядок по умолчанию (по docs/research/youtube.md §3.6): при входе — WEB_REMIX с cookie, затем клиенты с cookie
-     * (Premium-форматы), затем гостевые. Статистика здоровья переставляет этот список на лету.
-     */
-    fun defaultVariants(loggedIn: Boolean): List<ClientVariant> = buildList {
-        if (loggedIn) {
-            add(ClientVariant(WEB_REMIX, true))
-            add(ClientVariant(VISIONOS, true))
-            add(ClientVariant(TVHTML5, true))
-        }
-        add(ClientVariant(VISIONOS, false))
-        add(ClientVariant(TVHTML5, false))
-        add(ClientVariant(TV_SAMSUNG, false))
-        add(ClientVariant(ANDROID_VR, false))
-        add(ClientVariant(IOS_PRODUCER, false))
-        add(ClientVariant(IOS, false))
-    }
+    /** Ключ NewPipeExtractor в цепочке. */
+    const val NEWPIPE = "NEWPIPE"
+
+    /** Основная ступень: то, что на устройстве работает (отчёт 2026-12-11: VISIONOS 8/10, IOS_PRODUCER 8/10, NewPipe 5–6/10). */
+    val MAIN: List<String> = listOf("VISIONOS", "IOS_PRODUCER", NEWPIPE)
+
+    /** Запасная ступень: пробуется только после основной (TV_SAMSUNG работает только с signatureTimestamp + расшифровкой). */
+    val TAIL: List<String> = listOf("TV_SAMSUNG", "ANDROID_VR", "TVHTML5", "IOS")
+
+    /** Клиенты с cookie: только при LOGIN_REQUIRED (возраст) или для качества MAX у вошедшего пользователя. */
+    val AUTH: List<String> = listOf("TV_SAMSUNG+auth", "VISIONOS+auth", "WEB_REMIX+auth")
+
+    private val ALL: Map<String, ClientVariant> =
+        listOf(VISIONOS, IOS_PRODUCER, TV_SAMSUNG, ANDROID_VR, TVHTML5, IOS).associate { it.key to ClientVariant(it, false) } +
+            listOf(TV_SAMSUNG, VISIONOS, WEB_REMIX).associate { it.key + "+auth" to ClientVariant(it, true) }
+
+    fun variant(key: String): ClientVariant? = ALL[key]
+
+    /** Все варианты для диагностики (с auth — только если вошли). */
+    fun defaultVariants(loggedIn: Boolean): List<ClientVariant> =
+        (MAIN + TAIL + (if (loggedIn) AUTH else emptyList())).mapNotNull { variant(it) }
 }
