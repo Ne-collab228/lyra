@@ -54,6 +54,7 @@ class PlayerResponseParserTest {
         assertEquals(1, p.cipherAudioCount)
         assertTrue(p.formats.first { it.itag == 251 }.isDrc)
         assertTrue(p.formats.first { it.itag == 18 }.muxed)
-        assertEquals(18, QualityMapper.pick(p.formats.filter { it.itag != 251 }, AudioQuality.HIGH)!!.itag)
+        assertEquals(140, QualityMapper.pick(p.formats.filter { it.itag != 251 }, AudioQuality.HIGH)!!.itag) // шифр теперь считается пригодным
+        assertEquals(18, QualityMapper.pick(p.formats.filter { it.itag == 18 }, AudioQuality.HIGH)!!.itag)
     }
 }

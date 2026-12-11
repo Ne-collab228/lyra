@@ -22,20 +22,9 @@ fun interface NewPipeFetcher {
 
 /** Запасной источник: NewPipeExtractor (независимая реализация выбора клиентов YouTube). */
 class NewPipeSource(private val http: OkHttpClient) : NewPipeFetcher {
-    @Volatile private var initialized = false
-
-    private fun ensureInit() {
-        if (initialized) return
-        synchronized(this) {
-            if (!initialized) {
-                NewPipe.init(OkDownloader(http), Localization("en", "US"), ContentCountry("US"))
-                initialized = true
-            }
-        }
-    }
 
     override suspend fun fetch(videoId: String): NewPipeResult = withContext(Dispatchers.IO) {
-        ensureInit()
+        NewPipeRuntime.ensure(http)
         val info = StreamInfo.getInfo("https://www.youtube.com/watch?v=$videoId")
         val formats = info.audioStreams
             .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && !it.content.isNullOrEmpty() && it.isUrl }
@@ -56,7 +45,7 @@ class NewPipeSource(private val http: OkHttpClient) : NewPipeFetcher {
         NewPipeResult(formats, info.duration.takeIf { it > 0 }?.times(1000), UA)
     }
 
-    private class OkDownloader(private val client: OkHttpClient) : Downloader() {
+    internal class OkDownloader(private val client: OkHttpClient) : Downloader() {
         override fun execute(request: Request): Response {
             val body = request.dataToSend()?.toRequestBody()
             val b = okhttp3.Request.Builder().url(request.url()).method(request.httpMethod(), body ?: if (request.httpMethod() == "POST") ByteArray(0).toRequestBody() else null)
@@ -76,5 +65,20 @@ class NewPipeSource(private val http: OkHttpClient) : NewPipeFetcher {
         internal fun normalizeBitrate(v: Int): Int? = if (v <= 0) null else if (v < 2000) v * 1000 else v
 
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+    }
+}
+
+/** Единая инициализация NewPipeExtractor (общая для [NewPipeSource] и [NewPipeJsPlayer]). */
+object NewPipeRuntime {
+    @Volatile private var initialized = false
+
+    fun ensure(http: OkHttpClient) {
+        if (initialized) return
+        synchronized(this) {
+            if (!initialized) {
+                NewPipe.init(NewPipeSource.OkDownloader(http), Localization("en", "US"), ContentCountry("US"))
+                initialized = true
+            }
+        }
     }
 }

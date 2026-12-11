@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private const val MAX_SAMPLES = 40
+private const val TRUST_MIN_OK = 5
 
 /** Статистика здоровья одного варианта клиента (ключ — например "VISIONOS" или "VISIONOS+auth"). */
 @Serializable
@@ -16,6 +17,9 @@ data class ClientStats(
     val lastOkAtMs: Long = 0,
     val lastFailAtMs: Long = 0,
 ) {
+    /** Стабильно хороший клиент: Range-проверку можно пропустить (и сделать фоном). */
+    fun trusted(): Boolean = ok >= TRUST_MIN_OK && fail * 10 <= ok && consecutiveFails == 0 && lateFails == 0
+
     /** URL, ранее принятый как успешный, отдал 403: успех отзывается, отказ записывается. */
     fun recordLateFailure(nowMs: Long): ClientStats =
         copy(ok = maxOf(0, ok - 1), fail = fail + 1, lateFails = lateFails + 1, lastFailAtMs = nowMs)

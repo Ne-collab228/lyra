@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.volna.music.data.stream.StreamResolverExtras
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
 import com.volna.music.domain.StreamResolver
@@ -53,9 +54,10 @@ class DiagnosticsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val auth: AuthRepository,
     resolver: StreamResolver,
+    extras: StreamResolverExtras,
     http: OkHttpClient,
 ) : ViewModel() {
-    private val runner = DiagnosticsRunner(context, resolver, http)
+    private val runner = DiagnosticsRunner(context, resolver, extras, http)
     private val _ui = MutableStateFlow(DiagUiState(auth = auth.state.value))
     val ui: StateFlow<DiagUiState> = _ui.asStateFlow()
     private var job: Job? = null

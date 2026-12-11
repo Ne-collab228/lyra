@@ -49,5 +49,12 @@ class DiagnosticsReportTest {
         assertTrue(text.contains("Вход в аккаунт: да"))
         assertTrue(text.contains("IOS: ОШИБКА"))
         assertTrue(text.contains("== 1. Rick (dQw4w9WgXcQ)"))
+        val withAlt = DiagnosticsReport.build(
+            env,
+            listOf(TrackReport(t, listOf(ok("VISIONOS")), "VISIONOS", 251, altVideoId = "ALT12345678", resolveMs = 900, playback = PlaybackResult(true, "ok", 450))),
+        )
+        assertTrue(withAlt.contains("альтернатива: ALT12345678"))
+        assertTrue(withAlt.contains("до первого звука 450 мс"))
+        assertTrue(withAlt.contains("резолв 900 мс"))
     }
 }

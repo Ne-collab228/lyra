@@ -8,13 +8,31 @@ import com.volna.music.domain.StreamResolver
 import com.volna.music.domain.StreamUnavailableException
 import com.volna.music.domain.model.AudioQuality
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
+/** Что умеет резолвер сверх контракта (для диагностики и плеера). */
+interface StreamResolverExtras {
+    /** Заранее резолвит трек (например, следующий в очереди), ошибки глотаются. */
+    suspend fun prefetch(videoId: String, quality: AudioQuality)
+
+    /** Альтернативный videoId, по которому реально играем вместо заблокированного [videoId]. */
+    fun alternativeOf(videoId: String): String?
+}
+
+/** Постоянное хранилище соответствий «заблокированный videoId → альтернативный». */
+interface AlternativeStore {
+    fun load(): Map<String, String>
+    fun save(map: Map<String, String>)
+}
+
 /**
- * Цепочка клиентов с фолбэками (см. [Clients.defaultVariants]) + NewPipeExtractor как последний источник.
- * Порядок меняется автоматически по статистике [ClientHealth]. Каждый URL проверяется реальным Range-запросом.
+ * Цепочка: основная ступень (VISIONOS → IOS_PRODUCER → NewPipe) → [клиенты с cookie — только при LOGIN_REQUIRED или MAX у вошедшего]
+ * → запасная ступень. Внутри ступени порядок задаёт статистика [ClientHealth]. Если не сыграл никто — ищем альтернативный
+ * videoId того же трека ([AlternativeFinder]). Range-проверка пропускается для «доверенных» клиентов и делается фоном.
  */
 class StreamResolverImpl(
     private val player: PlayerFetcher,
@@ -23,15 +41,31 @@ class StreamResolverImpl(
     private val auth: AuthRepository,
     private val health: ClientHealth,
     private val poTokens: PoTokenProvider = NoPoTokenProvider,
+    private val js: JsPlayer = NoJsPlayer,
+    private val alternatives: AlternativeFinder = NoAlternativeFinder,
+    private val altStore: AlternativeStore? = null,
+    private val scope: CoroutineScope? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
-) : StreamResolver {
+) : StreamResolver, StreamResolverExtras {
 
     private val cache = ConcurrentHashMap<String, StreamInfo>()
     private val locks = ConcurrentHashMap<String, Mutex>()
-    /** videoId → (ключ клиента → когда получил 403). Такие клиенты идут в конец цепочки для этого видео. */
+    /** videoId → (ключ клиента → когда получил 403). Такие клиенты идут в конец цепочки и всегда проверяются. */
     private val badForVideo = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
+    private val altMap = ConcurrentHashMap<String, String>().also { m -> altStore?.let { m.putAll(runCatching { it.load() }.getOrDefault(emptyMap())) } }
 
-    private class Outcome(val attempt: StreamAttempt, val info: StreamInfo?)
+    private class Outcome(val attempt: StreamAttempt, val info: StreamInfo?, val loginRequired: Boolean = false)
+
+    override fun alternativeOf(videoId: String): String? = altMap[videoId]
+
+    override suspend fun prefetch(videoId: String, quality: AudioQuality) {
+        try {
+            resolve(videoId, quality, false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
 
     override suspend fun resolve(videoId: String, quality: AudioQuality, forDownload: Boolean): StreamInfo {
         val key = "$videoId|$quality|$forDownload"
@@ -39,23 +73,63 @@ class StreamResolverImpl(
         val lock = locks.getOrPut(key) { Mutex() }
         lock.withLock {
             cache[key]?.let { if (it.expiresAtMs > clock()) return it else cache.remove(key) }
-            val attempts = mutableListOf<StreamAttempt>()
-            for (v in orderedVariants(videoId)) {
-                val o = attemptVariant(v, videoId, quality, secondRange = forDownload)
-                attempts += o.attempt
-                if (o.info != null) {
-                    cache[key] = o.info
-                    return o.info
+            val info = resolveWithAlternatives(videoId, quality, forDownload)
+            cache[key] = info
+            return info
+        }
+    }
+
+    private suspend fun resolveWithAlternatives(videoId: String, quality: AudioQuality, forDownload: Boolean): StreamInfo {
+        // уже знаем, что оригинал заблокирован, — сначала альтернатива
+        altMap[videoId]?.let { alt ->
+            runCatching { return chain(alt, quality, forDownload, mutableListOf()).copy(videoId = videoId) }
+                .onFailure { if (it is CancellationException) throw it }
+        }
+        val attempts = mutableListOf<StreamAttempt>()
+        try {
+            return chain(videoId, quality, forDownload, attempts)
+        } catch (e: StreamUnavailableException) {
+            val alt = try {
+                alternatives.find(videoId)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                null
+            }
+            if (alt != null && alt != videoId) {
+                val altAttempts = mutableListOf<StreamAttempt>()
+                try {
+                    val info = chain(alt, quality, forDownload, altAttempts).copy(videoId = videoId)
+                    altMap[videoId] = alt
+                    altStore?.let { runCatching { it.save(altMap.toMap()) } }
+                    return info
+                } catch (e2: StreamUnavailableException) {
+                    throw StreamUnavailableException(e.attempts + e2.attempts.map { it.copy(client = "alt:${alt}:${it.client}") })
                 }
             }
-            val np = attemptNewPipe(videoId, quality, secondRange = forDownload)
-            attempts += np.attempt
-            if (np.info != null) {
-                cache[key] = np.info
-                return np.info
-            }
-            throw StreamUnavailableException(attempts)
+            throw e
         }
+    }
+
+    private suspend fun chain(videoId: String, quality: AudioQuality, forDownload: Boolean, attempts: MutableList<StreamAttempt>): StreamInfo {
+        val loggedIn = auth.state.value is AuthState.LoggedIn
+        var needAuth = false
+        suspend fun run(keys: List<String>): StreamInfo? {
+            for (k in orderedKeys(videoId, keys)) {
+                val o = if (k == Clients.NEWPIPE) attemptNewPipe(videoId, quality, forDownload)
+                else attemptVariant(Clients.variant(k) ?: continue, videoId, quality, forDownload)
+                attempts += o.attempt
+                if (o.info != null) return o.info
+                if (o.loginRequired) needAuth = true
+            }
+            return null
+        }
+        val authFirst = loggedIn && quality == AudioQuality.MAX
+        if (authFirst) run(Clients.AUTH)?.let { return it }
+        run(Clients.MAIN)?.let { return it }
+        if (loggedIn && !authFirst && needAuth) run(Clients.AUTH)?.let { return it }
+        run(Clients.TAIL)?.let { return it }
+        throw StreamUnavailableException(attempts)
     }
 
     override fun invalidate(videoId: String) {
@@ -70,28 +144,26 @@ class StreamResolverImpl(
 
     override suspend fun diagnose(videoId: String): List<StreamAttempt> {
         val out = mutableListOf<StreamAttempt>()
-        for (v in variantsFor()) out += attemptVariant(v, videoId, AudioQuality.HIGH, secondRange = true, forDiagnose = true).attempt
-        out += attemptNewPipe(videoId, AudioQuality.HIGH, secondRange = true).attempt
+        for (k in Clients.MAIN + Clients.TAIL + (if (auth.state.value is AuthState.LoggedIn) Clients.AUTH else emptyList())) {
+            out += if (k == Clients.NEWPIPE) attemptNewPipe(videoId, AudioQuality.HIGH, true).attempt
+            else attemptVariant(Clients.variant(k) ?: continue, videoId, AudioQuality.HIGH, secondRange = true, forceVerify = true).attempt
+        }
         return out
     }
 
-    private fun variantsFor(): List<ClientVariant> = Clients.defaultVariants(auth.state.value is AuthState.LoggedIn)
-
-    private fun orderedVariants(videoId: String): List<ClientVariant> {
-        val defaults = variantsFor()
-        val byKey = defaults.associateBy { it.key }
-        val ordered = ChainOrder.order(defaults.map { it.key }, health.snapshot(), clock()).map { byKey.getValue(it) }
+    private fun orderedKeys(videoId: String, keys: List<String>): List<String> {
+        val ordered = ChainOrder.order(keys, health.snapshot(), clock())
         val bad = badForVideo[videoId]?.filterValues { clock() - it < BAD_TTL_MS }?.keys.orEmpty()
-        return ordered.filter { it.key !in bad } + ordered.filter { it.key in bad }
+        return ordered.filter { it !in bad } + ordered.filter { it in bad }
     }
 
     private suspend fun attemptVariant(
-        v: ClientVariant, videoId: String, quality: AudioQuality, secondRange: Boolean, forDiagnose: Boolean = false,
+        v: ClientVariant, videoId: String, quality: AudioQuality, secondRange: Boolean, forceVerify: Boolean = false,
     ): Outcome {
         val t0 = clock()
-        fun fail(error: String, itags: List<Int> = emptyList(), range: Boolean? = null, count: Boolean = true): Outcome {
+        fun fail(error: String, itags: List<Int> = emptyList(), range: Boolean? = null, count: Boolean = true, login: Boolean = false): Outcome {
             if (count) health.record(v.key, false)
-            return Outcome(StreamAttempt(v.key, false, error, itags, range, clock() - t0), null)
+            return Outcome(StreamAttempt(v.key, false, error, itags, range, clock() - t0), null, login)
         }
         val call = try {
             player.fetch(v, videoId)
@@ -102,17 +174,18 @@ class StreamResolverImpl(
         }
         val p = call.parsed ?: return fail(call.error ?: "нет ответа")
         if (!p.isOk) {
-            // ERROR = «видео недоступно» — не вина клиента
-            return fail("${p.status}: ${p.reason ?: ""}".trim().trimEnd(':'), count = p.status != "ERROR")
+            val login = p.status == "LOGIN_REQUIRED" || p.status == "AGE_VERIFICATION_REQUIRED"
+            // ERROR / UNPLAYABLE (права, регион) — свойство видео, а не клиента; «перезагрузить страницу» — вина клиента
+            val clientFault = p.status != "ERROR" &&
+                (p.status != "UNPLAYABLE" || (p.reason ?: "").let { it.contains("reload", true) || it.contains("перезагруз", true) })
+            return fail("${p.status}: ${p.reason ?: ""}".trim().trimEnd(':'), count = clientFault, login = login)
         }
-        val usable = p.formats.filter { it.url != null && !N_PARAM.containsMatchIn(it.url) }
-        val itags = usable.filter { it.isAudio }.map { it.itag }
-        val fmt = QualityMapper.pick(usable, quality)
-            ?: return fail(
-                "нет прямых аудио-URL (SABR=${p.hasSabr}, HLS=${p.hasHls}, шифр/n=${p.cipherAudioCount + p.directAudio.size - itags.size})",
-                itags,
-            )
-        return verify(v.key, v.spec.userAgent, fmt, p, v.spec.needsSecondRangeCheck || secondRange, v.spec.acceptsPoToken, videoId, t0, itags)
+        val itags = p.formats.filter { it.isAudio && it.isUsable }.map { it.itag }
+        val fmt = QualityMapper.pick(p.formats, quality)
+            ?: return fail("нет прямых аудио-URL (SABR=${p.hasSabr}, HLS=${p.hasHls}, itag=$itags)", itags)
+        val url = js.materialize(videoId, fmt)
+            ?: return fail("не удалось получить/расшифровать URL itag ${fmt.itag}", itags)
+        return verify(v.key, v.spec.userAgent, fmt.copy(url = url), p, v.spec.needsSecondRangeCheck || secondRange, v.spec.acceptsPoToken, videoId, t0, itags, forceVerify)
     }
 
     private suspend fun attemptNewPipe(videoId: String, quality: AudioQuality, secondRange: Boolean): Outcome {
@@ -122,18 +195,21 @@ class StreamResolverImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            return Outcome(StreamAttempt(NEWPIPE, false, e.javaClass.simpleName + ": " + (e.message ?: "").lineSequence().first(), emptyList(), null, clock() - t0), null)
+            val msg = e.javaClass.simpleName + ": " + (e.message ?: "").lineSequence().first()
+            val login = msg.contains("sign in", true) || msg.contains("age", true) && msg.contains("restrict", true)
+            health.record(Clients.NEWPIPE, false)
+            return Outcome(StreamAttempt(Clients.NEWPIPE, false, msg, emptyList(), null, clock() - t0), null, login)
         }
         val itags = r.formats.map { it.itag }
         val fmt = QualityMapper.pick(r.formats, quality)
-            ?: return Outcome(StreamAttempt(NEWPIPE, false, "нет прямых аудио-URL", itags, null, clock() - t0).also { health.record(NEWPIPE, false) }, null)
+            ?: return Outcome(StreamAttempt(Clients.NEWPIPE, false, "нет прямых аудио-URL", itags, null, clock() - t0).also { health.record(Clients.NEWPIPE, false) }, null)
         val synth = ParsedPlayer("OK", null, r.formats, null, r.durationMs, null, null, null, false, false, null)
-        return verify(NEWPIPE, r.userAgent, fmt, synth, secondRange, false, videoId, t0, itags)
+        return verify(Clients.NEWPIPE, r.userAgent, fmt, synth, secondRange, false, videoId, t0, itags, forceVerify = secondRange)
     }
 
     private suspend fun verify(
         key: String, ua: String, fmt: PlayerFormat, p: ParsedPlayer, second: Boolean, pot: Boolean,
-        videoId: String, t0: Long, itags: List<Int>,
+        videoId: String, t0: Long, itags: List<Int>, forceVerify: Boolean,
     ): Outcome {
         var url = fmt.url!!
         if (pot) {
@@ -141,25 +217,31 @@ class StreamResolverImpl(
             if (vd != null) runCatching { poTokens.gvsToken(videoId, vd) }.getOrNull()?.let { url += "&pot=" + it }
         }
         val headers = mapOf("User-Agent" to ua)
+        val info = StreamInfo(
+            videoId = videoId, url = url, itag = fmt.itag, mimeType = fmt.mimeType, bitrate = fmt.effectiveBitrate,
+            contentLength = fmt.contentLength, durationMs = p.durationMs ?: fmt.durationMs,
+            expiresAtMs = expiryOf(url, p.expiresInSeconds), client = key, requestHeaders = headers,
+            loudnessDb = p.loudnessDb ?: fmt.loudnessDb,
+        )
+        val trusted = !forceVerify && !second && !badForVideo.containsKey(videoId) && health.snapshot()[key]?.trusted() == true
+        if (trusted && scope != null) {
+            // быстрый путь: отдаём сразу, проверяем фоном; провал → отзываем кэш и понижаем клиента
+            scope.launch {
+                val bg = ranges.check(url, headers, fmt.contentLength, false)
+                if (!bg.ok) {
+                    health.recordLateFailure(key)
+                    badForVideo.getOrPut(videoId) { ConcurrentHashMap() }[key] = clock()
+                    cache.keys.filter { it.startsWith("$videoId|") }.forEach { k -> if (cache[k]?.client == key) cache.remove(k) }
+                } else health.record(key, true)
+            }
+            return Outcome(StreamAttempt(key, true, null, itags, null, clock() - t0), info)
+        }
         val rc = ranges.check(url, headers, fmt.contentLength, second)
         if (!rc.ok) {
             health.record(key, false)
             return Outcome(StreamAttempt(key, false, rc.detail, itags, false, clock() - t0), null)
         }
         health.record(key, true)
-        val info = StreamInfo(
-            videoId = videoId,
-            url = url,
-            itag = fmt.itag,
-            mimeType = fmt.mimeType,
-            bitrate = fmt.effectiveBitrate,
-            contentLength = fmt.contentLength,
-            durationMs = p.durationMs ?: fmt.durationMs,
-            expiresAtMs = expiryOf(url, p.expiresInSeconds),
-            client = key,
-            requestHeaders = headers,
-            loudnessDb = p.loudnessDb ?: fmt.loudnessDb,
-        )
         return Outcome(StreamAttempt(key, true, null, itags, if (second) true else null, clock() - t0), info)
     }
 
@@ -173,8 +255,7 @@ class StreamResolverImpl(
     }
 
     companion object {
-        const val NEWPIPE = "NEWPIPE"
-        private val N_PARAM = Regex("[?&]n=")
+        const val NEWPIPE = Clients.NEWPIPE
         private val EXPIRE_PARAM = Regex("[?&]expire=(\\d+)")
         private const val SAFETY_MS = 5 * 60_000L
         private const val DEFAULT_TTL_MS = 3 * 3600_000L
