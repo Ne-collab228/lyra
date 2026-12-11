@@ -60,6 +60,9 @@ class WaveViewModel @Inject constructor(
 
     private var applyJob: Job? = null
 
+    /** Последние параметры, включая ещё не сохранённые: быстрые тапы по чипам не должны терять друг друга. */
+    private var latest: WaveSettings = settings.settings.value.wave
+
     /** Кнопка play/pause в hero: запускает волну или переключает паузу. */
     fun playPause() {
         val u = ui.value
@@ -68,21 +71,29 @@ class WaveViewModel @Inject constructor(
 
     /** Применяется сразу: сохраняем и, если волна играет, перезапускаем с задержкой 400 мс (debounce). */
     fun update(transform: (WaveSettings) -> WaveSettings) {
-        val next = transform(ui.value.settings)
+        val next = transform(latest)
+        latest = next
         viewModelScope.launch { settings.update { it.copy(wave = next) } }
         applyJob?.cancel()
         applyJob = viewModelScope.launch {
             delay(APPLY_DEBOUNCE_MS)
-            if (ui.value.active) wave.updateSettings(next)
+            if (ui.value.active) wave.updateSettings(latest)
         }
     }
 
     fun reset() = update { WaveSettings() }
 
+    init {
+        // Внешние изменения (например, другим экраном) подхватываем, пока нет своих незавершённых правок.
+        viewModelScope.launch {
+            settings.settings.collect { if (applyJob?.isActive != true) latest = it.wave }
+        }
+    }
+
     /** «Применить и слушать»: перезапустить волну с текущими параметрами. */
     fun applyAndListen() {
         applyJob?.cancel()
-        player.playWave(WaveSeed.MyWave, ui.value.settings)
+        player.playWave(WaveSeed.MyWave, latest)
     }
 
     fun shake() {

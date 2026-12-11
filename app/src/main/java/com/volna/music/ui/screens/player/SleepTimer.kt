@@ -2,10 +2,6 @@ package com.volna.music.ui.screens.player
 
 import com.volna.music.di.AppScope
 import com.volna.music.domain.PlayerController
-import dagger.Binds
-import dagger.Module
-import dagger.hilt.InstallIn
-import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -57,10 +53,4 @@ class UiSleepTimer @Inject constructor(
         job?.cancel()
         _remaining.value = null
     }
-}
-
-@Module
-@InstallIn(SingletonComponent::class)
-abstract class SleepTimerModule {
-    @Binds abstract fun sleepTimer(impl: UiSleepTimer): SleepTimer
 }
