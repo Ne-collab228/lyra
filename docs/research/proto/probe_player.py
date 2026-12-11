@@ -20,6 +20,19 @@ CLIENTS = {
  'web_embedded': dict(host='www.youtube.com', ctx={'clientName':'WEB_EMBEDDED_PLAYER','clientVersion':'1.20261207.00.00','userAgent':UA_WEB}, cn=56, third={'embedUrl':'https://www.youtube.com/'}),
 }
 
+VISITOR = None
+def get_visitor_data():
+    """visitorData is REQUIRED now: without it every /player call from a datacenter IP gets
+    'Sign in to confirm you're not a bot'. Source: responseContext.visitorData of any InnerTube call."""
+    global VISITOR
+    if VISITOR: return VISITOR
+    st, j = post('https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false',
+                 {'context': {'client': {'clientName': 'WEB_REMIX', 'clientVersion': '1.20261207.01.00', 'hl': 'en', 'gl': 'US'}}},
+                 {'Content-Type': 'application/json', 'User-Agent': UA_WEB, 'Origin': 'https://music.youtube.com'})
+    import urllib.parse
+    VISITOR = urllib.parse.unquote((j.get('responseContext') or {}).get('visitorData') or '')
+    return VISITOR
+
 def post(url, body, headers):
     req = urllib.request.Request(url, json.dumps(body).encode(), headers, method='POST')
     try:
@@ -45,12 +58,12 @@ def fetch_range(url, ua, n=500*1024, extra=None):
 
 def probe(name, vid):
     c = CLIENTS[name]
-    ctx = dict(c['ctx'], hl='en', gl='US')
+    ctx = dict(c['ctx'], hl='en', gl='US', visitorData=get_visitor_data())
     body = {'context': {'client': ctx}, 'videoId': vid, 'contentCheckOk': True, 'racyCheckOk': True,
             'playbackContext': {'contentPlaybackContext': {'html5Preference': 'HTML5_PREF_WANTS'}}}
     if 'third' in c: body['context']['thirdParty'] = c['third']
     h = {'Content-Type':'application/json','User-Agent':ctx['userAgent'],'Origin':'https://'+c['host'],
-         'X-YouTube-Client-Name':str(c['cn']),'X-YouTube-Client-Version':ctx['clientVersion']}
+         'X-YouTube-Client-Name':str(c['cn']),'X-YouTube-Client-Version':ctx['clientVersion'],'X-Goog-Visitor-Id':ctx['visitorData']}
     st, j = post(f"https://{c['host']}/youtubei/v1/player?prettyPrint=false", body, h)
     ps = j.get('playabilityStatus', {})
     sd = j.get('streamingData', {})

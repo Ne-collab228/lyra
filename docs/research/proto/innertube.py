@@ -25,8 +25,11 @@ class YTM:
              'X-YouTube-Client-Name': '67', 'X-YouTube-Client-Version': WEB_REMIX_VER}
         if not self.visitor: h.pop('X-Goog-Visitor-Id')
         req = urllib.request.Request(BASE + ep + '?prettyPrint=false', json.dumps(body).encode(), h, method='POST')
-        with urllib.request.urlopen(req, timeout=25) as r:
-            j = json.load(r)
+        try:
+            with urllib.request.urlopen(req, timeout=25) as r:
+                j = json.load(r)
+        except urllib.error.HTTPError as e:
+            j = {'_http_error': e.code, '_body': e.read()[:300].decode('utf8', 'replace')}
         self.visitor = self.visitor or j.get('responseContext', {}).get('visitorData')
         return j
 
