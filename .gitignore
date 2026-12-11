@@ -13,3 +13,5 @@ local.properties
 .DS_Store
 
 # NB: keystore/ намеренно НЕ игнорируется (по решению владельца проекта).
+__pycache__/
+*.pyc
