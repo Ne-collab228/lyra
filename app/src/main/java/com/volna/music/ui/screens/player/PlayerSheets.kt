@@ -67,6 +67,10 @@ import com.volna.music.ui.components.TrackRow
 import com.volna.music.ui.components.rememberCoverPalette
 import com.volna.music.ui.components.toBackgroundTone
 import com.volna.music.ui.theme.LyricsStyle
+import com.volna.music.ui.theme.SheetShape
+import com.volna.music.ui.components.glass
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.font.FontWeight
 import com.volna.music.ui.theme.volna
 
 // ───────────── Очередь ─────────────
@@ -84,11 +88,24 @@ fun QueueSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = Color(0xFF141418), shape = SheetShape,
     ) {
-        Box(Modifier.fillMaxHeight(0.9f).navigationBarsPadding()) {
-            if (ui.isWave) WaveQueue(ui, onShake) else PlainQueue(ui, onPlay, onRemove, onMove)
-        }
+        QueueSheetContent(ui, onPlay, onRemove, onMove, onShake)
+    }
+}
+
+/** Содержимое шторки очереди (отдельно от окна — для скриншотных тестов). */
+@Composable
+fun QueueSheetContent(
+    ui: PlayerUi,
+    onPlay: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onShake: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxHeight(0.9f).navigationBarsPadding()) {
+        if (ui.isWave) WaveQueue(ui, onShake) else PlainQueue(ui, onPlay, onRemove, onMove)
     }
 }
 
@@ -97,11 +114,17 @@ private fun WaveQueue(ui: PlayerUi, onShake: () -> Unit) {
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Моя волна", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                FilledTonalButton(onClick = onShake) {
-                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("ДАЛЬШЕ", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Моя волна", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold))
+                }
+                Row(
+                    Modifier.height(44.dp).glass(CircleShape, density = 0.5f).clickable(onClick = onShake).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp), tint = Color.White)
                     Spacer(Modifier.width(8.dp))
-                    Text("Встряхнуть")
+                    Text("Встряхнуть", style = MaterialTheme.typography.labelLarge, color = Color.White)
                 }
             }
         }
@@ -132,8 +155,8 @@ private fun WaveQueue(ui: PlayerUi, onShake: () -> Unit) {
 @Composable
 private fun QueueHeader(text: String) {
     Text(
-        text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        text.uppercase(), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
     )
 }
 
@@ -156,8 +179,8 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
     }
     Column {
         Text(
-            "Очередь · ${queue.size}", style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            "Очередь · ${queue.size}", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold),
+            modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 8.dp),
         )
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
             itemsIndexed(queue, key = { i, _ -> keys[i] }) { i, t ->
@@ -179,7 +202,7 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
                     modifier = Modifier.height(64.dp)
                         .graphicsLayer { if (dragging == i) translationY = dragOffset },
                 ) {
-                    Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    Box(Modifier.background(Color(0xFF141418))) {
                         TrackRow(
                             t, onClick = { onPlay(i) },
                             isCurrent = i == ui.currentIndex, isPlaying = ui.isPlaying,
@@ -226,15 +249,29 @@ fun LyricsSheet(
     onDismiss: () -> Unit,
 ) {
     val palette = rememberCoverPalette(ui.track?.thumbnailUrl, ui.track?.title ?: "volna")
-    val bg = palette.dominant.toBackgroundTone(0.18f, 0.55f)
+    val bg = palette.dominant.toBackgroundTone(0.13f, 0.5f)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = bg,
+        containerColor = bg, shape = SheetShape,
     ) {
-        Column(Modifier.fillMaxHeight(0.92f).navigationBarsPadding()) {
+        LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+    }
+}
+
+/** Содержимое шторки текста (отдельно от окна — для скриншотных тестов). */
+@Composable
+fun LyricsSheetContent(
+    ui: PlayerUi,
+    lyrics: LyricsUi,
+    onSeek: (Long) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    run {
+        Column(modifier.fillMaxHeight(0.92f).navigationBarsPadding()) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-                Text(ui.track?.title ?: "", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.volna.onMedia, maxLines = 1)
+                Text(ui.track?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.volna.onMedia, maxLines = 1)
                 Text(ui.track?.artistsText ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.volna.onMediaVariant, maxLines = 1)
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {

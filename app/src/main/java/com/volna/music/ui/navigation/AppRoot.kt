@@ -36,7 +36,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import com.volna.music.ui.theme.Aura
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -77,11 +87,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.AppSettings
 import com.volna.music.domain.SettingsRepository
+import com.volna.music.ui.components.AuraBackground
+import com.volna.music.ui.components.BrandAura
 import com.volna.music.ui.components.DownloadQualityDialog
+import com.volna.music.ui.components.LocalBackdrop
+import com.volna.music.ui.components.aura
+import com.volna.music.ui.components.backdropSource
+import com.volna.music.ui.components.glass
+import com.volna.music.ui.components.rememberBackdrop
+import com.volna.music.ui.components.rememberCoverPalette
+import com.volna.music.ui.screens.home.WaveViewModel
+import com.volna.music.ui.theme.volna
 import com.volna.music.ui.components.LocalChromeBottomPadding
 import com.volna.music.ui.components.LocalReselectTick
 import com.volna.music.ui.components.TrackMenuHost
-import com.volna.music.ui.components.WaveIcon
 import com.volna.music.ui.screens.album.AlbumScreen
 import com.volna.music.ui.screens.artist.ArtistScreen
 import com.volna.music.ui.screens.browse.BrowseScreen
@@ -131,7 +150,11 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val nav = rememberAppNavState()
     val coordinator = vm.coordinator
     val playerVm: PlayerViewModel = hiltViewModel()
+    val waveVm: WaveViewModel = hiltViewModel()
+    val wave by waveVm.ui.collectAsStateWithLifecycle()
     val hasTrack by playerVm.hasTrack.collectAsStateWithLifecycle()
+    val currentTrack by playerVm.currentTrack.collectAsStateWithLifecycle()
+    val backdrop = rememberBackdrop()
     val scope = rememberCoroutineScope()
     val expansion = remember { Animatable(0f) }
     val snackbar = remember { SnackbarHostState() }
@@ -165,6 +188,9 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val navInset = WindowInsets.navigationBars.asPaddingValuesBottom()
     val bottomPadding = (if (chromeVisible) Dimens.NavBarHeight + navInset else navInset) +
         (if (miniVisible) Dimens.MiniPlayerHeight + Dimens.MiniPlayerGap else 0.dp)
+    val palette = rememberCoverPalette(currentTrack?.thumbnailUrl, currentTrack?.title ?: "lyra")
+    val auraColors = if (currentTrack == null) BrandAura else listOf(palette.dominant.aura(), palette.vibrant.aura(), BrandAura[2])
+    val isDark = MaterialTheme.volna.isDark
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val heightPx = with(density) { maxHeight.toPx() }
@@ -174,8 +200,14 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             LocalChromeBottomPadding provides bottomPadding,
             LocalReselectTick provides nav.reselectTick,
         ) {
-            NavContent(nav, Modifier.fillMaxSize())
+            // Источник для размытия под стеклом навигации и мини-плеера: фон + контент экрана.
+            // Стекло внутри самого контента слой не читает (иначе слой рисовался бы сам в себя).
+            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
+                NavContent(nav, Modifier.fillMaxSize())
+            }
 
+            CompositionLocalProvider(LocalBackdrop provides backdrop) {
             Column(Modifier.align(Alignment.BottomCenter)) {
                 AnimatedVisibility(
                     visible = miniVisible && expansion.value < 0.98f,
@@ -188,8 +220,13 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
                     visible = chromeVisible,
                     enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(),
                 ) {
-                    VolnaNavigationBar(nav.tab, nav::select)
+                    VolnaNavigationBar(
+                        nav.tab, nav::select,
+                        onWave = { if (wave.active) expand() else waveVm.playPause() },
+                        waveActive = wave.active,
+                    )
                 }
+            }
             }
         }
 
@@ -284,7 +321,7 @@ private fun NavContent(nav: AppNavState, modifier: Modifier = Modifier) {
         label = "nav",
     ) { k ->
         holder.SaveableStateProvider(k.id) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { Screen(k, nav) }
+            Box(Modifier.fillMaxSize()) { Screen(k, nav) }
         }
     }
 }
@@ -310,46 +347,63 @@ private fun Screen(k: ScreenKey, nav: AppNavState) {
 
 // ───────────── Нижнее меню ─────────────
 
-private val Tab.icon: ImageVector
-    get() = when (this) {
-        Tab.Home -> WaveIcon
-        Tab.Search -> Icons.Rounded.Search
-        Tab.Collection -> Icons.Rounded.LibraryMusic
-        Tab.Profile -> Icons.Rounded.Person
+/**
+ * Плавающая нижняя навигация: стеклянная капсула (Главная, Волна, Коллекция) и отдельная круглая
+ * кнопка поиска справа.
+ */
+@Composable
+fun VolnaNavigationBar(
+    selected: Tab,
+    onSelect: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
+    onWave: () -> Unit = {},
+    waveActive: Boolean = false,
+) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = Dimens.NavBarMargin)
+            .windowInsetsPadding(WindowInsets.navigationBars),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).height(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp).glass(CircleShape, density = 0.95f).padding(5.dp),
+        ) {
+            NavItem(WaveIconHome, "Главная", selected == Tab.Home, Modifier.weight(1f)) { onSelect(Tab.Home) }
+            NavItem(Icons.Rounded.Sensors, "Волна", waveActive, Modifier.weight(1f), onWave)
+            NavItem(Icons.Rounded.LibraryMusic, "Коллекция", selected == Tab.Collection, Modifier.weight(1f)) { onSelect(Tab.Collection) }
+        }
+        Spacer(Modifier.width(10.dp))
+        val searchOn = selected == Tab.Search
+        Box(
+            Modifier.size(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp).glass(CircleShape, density = 0.95f)
+                .then(if (searchOn) Modifier.background(Brush.linearGradient(Aura.Brand.map { c -> c.copy(alpha = 0.30f) }), CircleShape) else Modifier)
+                .selectable(searchOn, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(Tab.Search) }
+                .semantics { contentDescription = "Поиск" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Search, null, Modifier.size(26.dp), tint = if (searchOn) Color.White else MaterialTheme.volna.onMedia)
+        }
     }
+}
+
+private val WaveIconHome: ImageVector get() = Icons.Rounded.Home
 
 @Composable
-fun VolnaNavigationBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
-        Column {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
-            Row(Modifier.fillMaxWidth().height(Dimens.NavBarHeight - 1.dp)) {
-                Tab.entries.forEach { tab ->
-                    val on = tab == selected
-                    Column(
-                        Modifier.weight(1f).fillMaxSize()
-                            .selectable(on, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(tab) }
-                            .semantics { contentDescription = tab.title },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                    ) {
-                        Box(
-                            Modifier.height(32.dp).size(width = 56.dp, height = 32.dp).clip(CircleShape)
-                                .background(if (on) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                tab.icon, null, Modifier.size(24.dp),
-                                tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            tab.title, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars))
-        }
+private fun NavItem(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.fillMaxSize().clip(CircleShape)
+            .then(
+                if (on) Modifier.background(Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.30f) }), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                else Modifier,
+            )
+            .selectable(on, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .semantics { contentDescription = label },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, Modifier.size(24.dp), tint = if (on) Color.White else MaterialTheme.volna.onMediaVariant)
+        Text(
+            label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), maxLines = 1,
+            color = if (on) Color.White else MaterialTheme.volna.onMediaVariant,
+        )
     }
 }

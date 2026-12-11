@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-enum class HomeTab(val title: String) { ForYou("Для вас"), Trends("Тренды") }
+enum class HomeTab(val title: String) { ForYou("Все"), Mood("Настроение"), Trends("Тренды") }
 
 @Immutable
 data class TrendsData(val moods: List<MoodCategory>, val sections: List<Section>)
@@ -57,7 +57,7 @@ class HomeViewModel @Inject constructor(
 
     fun selectTab(tab: HomeTab) {
         data.update { it.copy(tab = tab) }
-        if (tab == HomeTab.Trends && !trendsRequested) loadTrends()
+        if (tab != HomeTab.ForYou && !trendsRequested) loadTrends()
     }
 
     fun refresh() {

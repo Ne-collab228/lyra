@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.model.BrowseItem
@@ -79,6 +80,7 @@ import com.volna.music.ui.components.SectionHeader
 import com.volna.music.ui.components.SkeletonBox
 import com.volna.music.ui.components.TrackRow
 import com.volna.music.ui.components.clickableScale
+import com.volna.music.ui.components.glass
 import com.volna.music.ui.navigation.LocalNavigator
 import com.volna.music.domain.QueueSource
 import com.volna.music.ui.navigation.Route
@@ -137,14 +139,14 @@ fun SearchContent(
     BackHandler(enabled = ui.query.isNotEmpty()) { onClear(); focus.clearFocus() }
 
     Column(modifier.fillMaxSize().padding(top = top)) {
-        Text("Поиск", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp))
+        com.volna.music.ui.components.ScreenTitle("Поиск")
         SearchField(
             ui.query, onQuery,
             onSubmit = { onSubmit(ui.query); keyboard?.hide(); focus.clearFocus() },
             onClear = { onClear() },
             modifier = Modifier.padding(horizontal = 16.dp),
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
 
         val link = ui.link
         when {
@@ -162,7 +164,7 @@ fun SearchField(
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().height(52.dp).clip(CircleShape).background(colors.surfaceContainerHighest).padding(horizontal = 16.dp),
+        modifier.fillMaxWidth().height(56.dp).clip(CircleShape).glass(CircleShape, density = 0.5f).padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Search, null, tint = colors.onSurfaceVariant)
@@ -194,14 +196,14 @@ private fun IdleView(
     LazyColumn(state = state, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
         if (ui.history.isNotEmpty()) {
             item(key = "hist_h") {
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Недавние запросы", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Недавние запросы", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), modifier = Modifier.weight(1f))
                     TextButton(onClick = onClearHistory) { Text("Очистить") }
                 }
             }
             items(ui.history, key = { "h_$it" }) { q ->
                 Row(
-                    Modifier.fillMaxWidth().height(48.dp).clickable { onSubmit(q) }.padding(start = 16.dp),
+                    Modifier.fillMaxWidth().height(52.dp).clickable { onSubmit(q) }.padding(start = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -250,7 +252,7 @@ private fun SuggestionsView(suggestions: List<String>, onSubmit: (String) -> Uni
     LazyColumn(contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
         items(suggestions, key = { "s_$it" }) { s ->
             Row(
-                Modifier.fillMaxWidth().height(52.dp).clickable { onSubmit(s) }.padding(start = 16.dp),
+                Modifier.fillMaxWidth().height(52.dp).clickable { onSubmit(s) }.padding(start = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -298,13 +300,13 @@ private fun TopResult(item: BrowseItem, queue: List<Track>, actions: ItemActions
         is BrowseItem.PlaylistItem -> TopData(item.playlist.thumbnailUrl, item.playlist.title, item.playlist.subtitle ?: "Плейлист", false) { actions.openPlaylist(item.playlist.id) }
     }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Лучший результат", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp))
+        Text("Лучший результат", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), modifier = Modifier.padding(bottom = 12.dp, start = 4.dp))
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-                .clickableScale(onClick = onClick).padding(12.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass(RoundedCornerShape(28.dp), density = 0.45f)
+                .clickableScale(onClick = onClick).padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(url, title, Modifier.size(84.dp), if (circle) CircleShape else RoundedCornerShape(16.dp))
+            Cover(url, title, Modifier.size(88.dp), if (circle) CircleShape else RoundedCornerShape(20.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -325,7 +327,7 @@ private fun LinkResult(link: LinkUi, onPlay: (Track) -> Unit, onOpen: (LinkUi) -
             Text("Ссылка YouTube", style = MaterialTheme.typography.titleMedium)
         }
         when (link) {
-            LinkUi.LoadingVideo -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp)) {
+            LinkUi.LoadingVideo -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass(RoundedCornerShape(28.dp), density = 0.45f).padding(14.dp)) {
                 SkeletonBox(Modifier.size(84.dp), RoundedCornerShape(16.dp))
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f).padding(top = 8.dp)) {
@@ -333,8 +335,8 @@ private fun LinkResult(link: LinkUi, onPlay: (Track) -> Unit, onOpen: (LinkUi) -
                 }
             }
             is LinkUi.Video -> Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-                    .clickableScale { onPlay(link.track) }.padding(12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass(RoundedCornerShape(28.dp), density = 0.45f)
+                    .clickableScale { onPlay(link.track) }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Cover(link.track.thumbnailUrl, link.track.title, Modifier.size(84.dp), RoundedCornerShape(16.dp))
@@ -358,7 +360,7 @@ private fun LinkResult(link: LinkUi, onPlay: (Track) -> Unit, onOpen: (LinkUi) -
 @Composable
 private fun LinkRow(text: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass(RoundedCornerShape(28.dp), density = 0.45f)
             .clickableScale(onClick = onClick).padding(20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f)); Icon(Icons.Rounded.PlayArrow, null) }

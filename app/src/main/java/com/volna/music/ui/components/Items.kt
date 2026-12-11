@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import com.volna.music.domain.DownloadStatus
 import com.volna.music.domain.model.AlbumSummary
 import com.volna.music.domain.model.ArtistSummary
@@ -78,24 +80,27 @@ fun SectionHeader(
     title: String, modifier: Modifier = Modifier, subtitle: String? = null, onMore: (() -> Unit)? = null,
 ) {
     Row(
-        modifier.fillMaxWidth()
-            .then(if (onMore != null) Modifier.clickable(onClick = onMore) else Modifier)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.Bottom,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Text(
-                    subtitle, style = MaterialTheme.typography.bodySmall,
+                    subtitle.uppercase(), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(2.dp))
             }
+            Text(
+                title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
         if (onMore != null) {
-            Icon(
-                Icons.Rounded.ChevronRight, "Ещё: $title", Modifier.size(28.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(
+                "Ещё", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onMore).padding(horizontal = 12.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "Ещё: $title" },
             )
         }
     }
@@ -111,10 +116,10 @@ fun Shelf(section: Section, actions: ItemActions, modifier: Modifier = Modifier)
             section.title, subtitle = section.subtitle,
             onMore = if (section.more != null) ({ actions.openMore(section) }) else null,
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             items(section.items) { item -> BrowseCard(item, tracks, actions) }
         }
@@ -140,6 +145,7 @@ fun BrowseCard(item: BrowseItem, queue: List<Track>, actions: ItemActions) {
             url = item.playlist.thumbnailUrl, seed = item.playlist.title, title = item.playlist.title,
             subtitle = item.playlist.subtitle ?: "Плейлист",
             onClick = { actions.openPlaylist(item.playlist.id) },
+            mosaic = true,
         )
         is BrowseItem.ArtistItem -> ArtistCircle(
             url = item.artist.thumbnailUrl, name = item.artist.name,
@@ -151,16 +157,18 @@ fun BrowseCard(item: BrowseItem, queue: List<Track>, actions: ItemActions) {
 @Composable
 fun CoverCard(
     url: String?, seed: String, title: String, subtitle: String?,
-    onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = 140.dp,
+    onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = 164.dp,
     onLongClick: (() -> Unit)? = null,
+    mosaic: Boolean = false,
 ) {
     Column(modifier.width(width).clickableScale(onLongClick = onLongClick, onClick = onClick)) {
-        Cover(url, seed, Modifier.size(width), RoundedCornerShape(16.dp))
-        Spacer(Modifier.height(8.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (mosaic) MosaicCover(url, seed, Modifier.size(width), RoundedCornerShape(22.dp))
+        else Cover(url, seed, Modifier.size(width), RoundedCornerShape(22.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrBlank()) {
             Text(
-                subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -170,13 +178,13 @@ fun CoverCard(
 @Composable
 fun ArtistCircle(
     url: String?, name: String, subtitle: String?, onClick: () -> Unit,
-    modifier: Modifier = Modifier, size: Dp = 112.dp,
+    modifier: Modifier = Modifier, size: Dp = 128.dp,
 ) {
     Column(
         modifier.width(size).clickableScale(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Cover(url, name, Modifier.size(size), CircleShape, icon = Icons.Rounded.Person)
+        Cover(url, name, Modifier.size(size), CircleShape)
         Spacer(Modifier.height(8.dp))
         Text(
             name, style = MaterialTheme.typography.titleSmall, maxLines = 1,
@@ -249,7 +257,7 @@ fun TrackRow(
     Row(
         modifier.fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (index != null) {
@@ -262,10 +270,10 @@ fun TrackRow(
         }
         if (showCover) {
             Box(contentAlignment = Alignment.Center) {
-                Cover(track.thumbnailUrl, track.title, Modifier.size(52.dp), RoundedCornerShape(12.dp))
+                Cover(track.thumbnailUrl, track.title, Modifier.size(56.dp), RoundedCornerShape(14.dp))
                 if (isCurrent && index == null) {
                     Box(
-                        Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.45f)),
+                        Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.45f)),
                         contentAlignment = Alignment.Center,
                     ) { PlayingBars(isPlaying, color = Color.White) }
                 }
@@ -322,15 +330,15 @@ fun BrowseItemRow(item: BrowseItem, queue: List<Track>, actions: ItemActions, mo
         is BrowseItem.AlbumItem -> EntityRow(
             item.album.thumbnailUrl, item.album.title,
             listOfNotNull(item.album.type ?: "Альбом", item.album.artists.joinToString { it.name }.ifBlank { null }, item.album.year).joinToString(" · "),
-            RoundedCornerShape(12.dp), { actions.openAlbum(item.album.id) }, modifier,
+            RoundedCornerShape(14.dp), { actions.openAlbum(item.album.id) }, modifier,
         )
         is BrowseItem.PlaylistItem -> EntityRow(
             item.playlist.thumbnailUrl, item.playlist.title, item.playlist.subtitle ?: "Плейлист",
-            RoundedCornerShape(12.dp), { actions.openPlaylist(item.playlist.id) }, modifier,
+            RoundedCornerShape(14.dp), { actions.openPlaylist(item.playlist.id) }, modifier, mosaic = true,
         )
         is BrowseItem.ArtistItem -> EntityRow(
             item.artist.thumbnailUrl, item.artist.name, item.artist.subtitle ?: "Исполнитель",
-            CircleShape, { actions.openArtist(item.artist.id) }, modifier, icon = Icons.Rounded.Person,
+            CircleShape, { actions.openArtist(item.artist.id) }, modifier,
         )
     }
 }
@@ -339,15 +347,16 @@ fun BrowseItemRow(item: BrowseItem, queue: List<Track>, actions: ItemActions, mo
 fun EntityRow(
     url: String?, title: String, subtitle: String?, shape: androidx.compose.ui.graphics.Shape,
     onClick: () -> Unit, modifier: Modifier = Modifier,
-    icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.MusicNote,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    mosaic: Boolean = false,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
-        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(url, title, Modifier.size(52.dp), shape, icon = icon)
-        Spacer(Modifier.width(12.dp))
+        if (mosaic) MosaicCover(url, title, Modifier.size(56.dp), shape) else Cover(url, title, Modifier.size(56.dp), shape, icon = icon)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {

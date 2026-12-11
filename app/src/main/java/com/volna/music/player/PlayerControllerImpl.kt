@@ -105,6 +105,8 @@ class PlayerControllerImpl @Inject constructor(
     /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
     val sessionPlayer: Player = SessionPlayer(player)
 
+    private val audioRoute = AudioRouteMonitor(context) { publish() }
+
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -155,6 +157,7 @@ class PlayerControllerImpl @Inject constructor(
 
     init {
         player.addListener(PlayerListener())
+        audioRoute.start()
         scope.launch { downloads.downloads.collect { list ->
             downloadedIds = list.filter { it.status == DownloadStatus.DONE }.mapTo(HashSet()) { it.track.videoId }
             publish()
@@ -593,6 +596,8 @@ class PlayerControllerImpl @Inject constructor(
             source = source,
             isOffline = raw != null && raw.videoId in downloadedIds,
             error = errorMessage,
+            streamTech = readStreamTech(player),
+            audioOutput = audioRoute.current(),
         )
         updateButtons()
     }

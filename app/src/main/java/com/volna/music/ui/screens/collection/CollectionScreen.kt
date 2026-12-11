@@ -71,6 +71,10 @@ import com.volna.music.ui.components.LocalChromeBottomPadding
 import com.volna.music.ui.components.LocalReselectTick
 import com.volna.music.ui.components.PillChip
 import com.volna.music.ui.components.SectionHeader
+import com.volna.music.ui.components.ScreenTitle
+import com.volna.music.ui.components.GlassIconButton
+import com.volna.music.ui.components.glass
+import com.volna.music.ui.theme.Aura
 import com.volna.music.ui.components.TrackRow
 import com.volna.music.ui.components.WaveIcon
 import com.volna.music.ui.components.clickableScale
@@ -132,9 +136,8 @@ fun CollectionContent(
     var confirmClear by remember { mutableStateOf(false) }
 
     Column(modifier.fillMaxSize().padding(top = top)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Коллекция", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            if (!ui.guest) IconButton(onClick = { creating = true }) { Icon(Icons.Rounded.Add, "Создать плейлист") }
+        ScreenTitle("Коллекция") {
+            if (!ui.guest) GlassIconButton(Icons.Rounded.Add, "Создать плейлист", { creating = true })
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
             item(key = "liked") {
@@ -142,7 +145,7 @@ fun CollectionContent(
             }
             item(key = "chips") {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(CollectionTab.entries.toList()) { t -> PillChip(t.title, ui.tab == t, { onTab(t) }, height = 40.dp) }
@@ -178,15 +181,16 @@ fun CollectionContent(
 private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, onWave: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier) {
         Row(
-            Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(20.dp))
-                .background(Brush.linearGradient(listOf(Lagoon.Aqua.copy(alpha = 0.85f), Lagoon.Violet.copy(alpha = 0.9f))))
-                .clickableScale(onClick = onOpen).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(30.dp))
+                .glass(RoundedCornerShape(30.dp), density = 0.35f)
+                .background(Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.50f) }))
+                .clickableScale(onClick = onOpen).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.Favorite, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("Мне нравится", style = MaterialTheme.typography.titleMedium, color = androidx.compose.ui.graphics.Color.White)
+                Text("Мне нравится", style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = androidx.compose.ui.graphics.Color.White)
                 Text(
                     if (ui.guest) "Войдите, чтобы увидеть лайки" else ui.likedCount?.let { tracksCountText(it) } ?: "Загрузка…",
                     style = MaterialTheme.typography.bodyMedium, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
@@ -194,16 +198,16 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
             }
             if (!ui.guest) {
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color.White).clickableScale(onClick = onPlay),
+                    Modifier.size(56.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color.White).clickableScale(onClick = onPlay),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.PlayArrow, "Играть «Мне нравится»", tint = androidx.compose.ui.graphics.Color(0xFF04201B)) }
+                ) { Icon(Icons.Rounded.PlayArrow, "Играть «Мне нравится»", tint = androidx.compose.ui.graphics.Color(0xFF0A0A0C)) }
             }
         }
         if (!ui.guest) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Row(
-                Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickableScale(onClick = onWave)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                Modifier.glass(CircleShape, density = 0.45f).clickableScale(onClick = onWave)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(WaveIcon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
@@ -238,17 +242,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tabItems(
     when (tab) {
         CollectionTab.Playlists -> loadItems(ui.playlists, onRetry, Icons.Rounded.LibraryMusic, "Плейлистов пока нет", "Создайте первый кнопкой «+»") { list ->
             items(list, key = { "pl_" + it.id }) { p ->
-                EntityRow(p.thumbnailUrl, p.title, p.subtitle ?: "Плейлист", RoundedCornerShape(12.dp), { actions.openPlaylist(p.id) })
+                EntityRow(p.thumbnailUrl, p.title, p.subtitle ?: "Плейлист", RoundedCornerShape(14.dp), { actions.openPlaylist(p.id) }, mosaic = true)
             }
         }
         CollectionTab.Albums -> loadItems(ui.albums, onRetry, Icons.Rounded.Album, "Альбомов пока нет", "Сохраняйте альбомы, и они появятся здесь") { list ->
             items(list, key = { "al_" + it.id }) { a ->
-                EntityRow(a.thumbnailUrl, a.title, listOfNotNull(a.artists.joinToString { it.name }.ifBlank { null }, a.year).joinToString(" · "), RoundedCornerShape(12.dp), { actions.openAlbum(a.id) })
+                EntityRow(a.thumbnailUrl, a.title, listOfNotNull(a.artists.joinToString { it.name }.ifBlank { null }, a.year).joinToString(" · "), RoundedCornerShape(14.dp), { actions.openAlbum(a.id) })
             }
         }
         CollectionTab.Artists -> loadItems(ui.artists, onRetry, Icons.Rounded.Person, "Артистов пока нет", "Подписывайтесь на артистов, и они появятся здесь") { list ->
             items(list, key = { "ar_" + it.id }) { a ->
-                EntityRow(a.thumbnailUrl, a.name, a.subtitle ?: "Исполнитель", CircleShape, { actions.openArtist(a.id) }, icon = Icons.Rounded.Person)
+                EntityRow(a.thumbnailUrl, a.name, a.subtitle ?: "Исполнитель", CircleShape, { actions.openArtist(a.id) })
             }
         }
         CollectionTab.History -> loadItems(ui.history, onRetry, Icons.Rounded.History, "История пуста", "Здесь появятся прослушанные треки") { sections ->
@@ -291,12 +295,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.downloadsItems(
     item(key = "dl_actions") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickableScale { onPlayAll(false) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier.clip(CircleShape).background(androidx.compose.ui.graphics.Color.White).clickableScale { onPlayAll(false) }.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = androidx.compose.ui.graphics.Color(0xFF0A0A0C))
                 Spacer(Modifier.width(6.dp))
-                Text("Слушать", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+                Text("Слушать", style = MaterialTheme.typography.labelLarge, color = androidx.compose.ui.graphics.Color(0xFF0A0A0C))
             }
             IconButton(onClick = { onPlayAll(true) }) { Icon(Icons.Rounded.Shuffle, "Перемешать скачанное") }
             Spacer(Modifier.weight(1f))
@@ -310,7 +314,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.downloadsItems(
 private fun StorageSummary(ui: CollectionUi, modifier: Modifier = Modifier) {
     val limitBytes = ui.limitMb * 1024L * 1024L
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).glass(RoundedCornerShape(28.dp), density = 0.45f).padding(20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.primary)

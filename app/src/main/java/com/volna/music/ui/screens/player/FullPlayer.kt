@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,7 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
@@ -65,7 +65,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -87,10 +92,14 @@ import com.volna.music.domain.model.LikeStatus
 import com.volna.music.ui.components.Cover
 import com.volna.music.ui.components.HeartBurst
 import com.volna.music.ui.components.LikeButton
-import com.volna.music.ui.components.WaveBackground
+import com.volna.music.ui.components.AuraBackground
+import com.volna.music.ui.components.GlassCapsule
+import com.volna.music.ui.components.aura
+import com.volna.music.ui.components.icon
+import com.volna.music.ui.components.openOutputSwitcher
+import com.volna.music.domain.StreamTech
 import com.volna.music.ui.components.formatDuration
 import com.volna.music.ui.components.rememberCoverPalette
-import com.volna.music.ui.components.toBackgroundTone
 import com.volna.music.ui.navigation.Route
 import com.volna.music.ui.screens.home.WaveSettingsSheet
 import com.volna.music.ui.screens.home.WaveViewModel
@@ -197,80 +206,97 @@ fun FullPlayerContent(
     modifier: Modifier = Modifier,
 ) {
     val track = ui.track
-    val palette = rememberCoverPalette(track?.thumbnailUrl, track?.title ?: "volna")
-    val top = palette.dominant.toBackgroundTone(0.22f, 0.6f)
-    val bottom = palette.vibrant.toBackgroundTone(0.1f, 0.5f)
-    val colors = MaterialTheme.volna
+    val palette = rememberCoverPalette(track?.thumbnailUrl, track?.title ?: "lyra")
+    val auraColors = listOf(palette.dominant.aura(), palette.vibrant.aura(), palette.dominant.aura(0.26f, 0.5f))
     var heartTick by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
 
-    Box(
-        modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(top, bottom, Color(0xFF080A0F))))
-            .semantics { contentDescription = "Плеер" },
+    AuraBackground(
+        auraColors,
+        modifier.fillMaxSize().semantics { contentDescription = "Плеер" },
     ) {
-        if (ui.isWave) {
-            WaveBackground(
-                Modifier.fillMaxSize().graphicsLayer { alpha = 0.32f },
-                c1 = palette.vibrant.toBackgroundTone(0.55f, 0.8f), c2 = colors.waveMid, c3 = colors.waveEnd,
-                level = if (ui.isPlaying) 0.55f else 0.2f,
-                base = Color.Transparent,
-            )
-        }
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            PlayerHeader(ui, cb)
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val cover = minOf(maxWidth - 48.dp, maxHeight - 8.dp).coerceAtLeast(120.dp)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val coverH = (maxWidth + 64.dp).coerceAtMost((maxHeight - 400.dp).coerceAtLeast(260.dp))
+            // обложка во всю ширину, снизу растворяется в фон
+            Box(
+                Modifier.fillMaxWidth().height(coverH)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            Brush.verticalGradient(0f to Color.Black, 0.5f to Color.Black, 0.82f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
                 if (track == null) {
-                    Cover(null, "volna", Modifier.size(cover), RoundedCornerShape(24.dp))
+                    Cover(null, "lyra", Modifier.fillMaxSize(), RectangleShape)
                 } else {
                     CoverPager(
-                        ui = ui, cover = cover, glow = palette.dominant,
+                        ui = ui,
                         onSkipTo = cb.skipTo, onNext = cb.next,
                         onDoubleTap = { if (ui.like != LikeStatus.LIKE) cb.like(); heartTick++ },
                     )
-                    HeartBurst(heartTick, Modifier.align(Alignment.Center))
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            TrackInfo(ui, cb)
-            Column(Modifier.padding(horizontal = 24.dp)) {
-                SeekBar(ui.positionMs, ui.durationMs, ui.bufferedMs, cb.seekTo)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatDuration(ui.positionMs), style = TimeStyle, color = colors.onMediaVariant)
-                    Text(formatDuration(ui.durationMs), style = TimeStyle, color = colors.onMediaVariant)
+            if (track != null) HeartBurst(heartTick, Modifier.align(Alignment.TopCenter).padding(top = coverH / 2 - 48.dp))
+            // «хват»
+            Box(
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp)
+                    .size(width = 44.dp, height = 5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.45f))
+                    .clickable(onClick = cb.collapse).semantics { contentDescription = "Свернуть плеер" },
+            )
+
+            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                Spacer(Modifier.height(coverH - 44.dp))
+                TrackInfo(ui, cb)
+                Spacer(Modifier.height(14.dp))
+                Column(Modifier.padding(horizontal = 24.dp)) {
+                    SeekBar(ui.positionMs, ui.durationMs, ui.bufferedMs, cb.seekTo)
+                    TimeRow(ui)
                 }
+                Spacer(Modifier.weight(1f))
+                Transport(ui, cb)
+                Spacer(Modifier.weight(1f))
+                BottomActions(ui, cb, onOutput = { openOutputSwitcher(context) })
+                Spacer(Modifier.height(10.dp))
             }
-            Transport(ui, cb)
-            BottomActions(ui, cb)
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun PlayerHeader(ui: PlayerUi, cb: PlayerCallbacks) {
+private fun TimeRow(ui: PlayerUi) {
     val c = MaterialTheme.volna
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = cb.collapse) {
-            Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть плеер", Modifier.size(32.dp), tint = c.onMedia)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(formatDuration(ui.positionMs), style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant, modifier = Modifier.weight(1f))
+        val tech = ui.streamTech?.label()
+        if (tech != null) {
+            Icon(Icons.Rounded.Headphones, null, Modifier.size(14.dp), tint = c.onMediaVariant)
+            Spacer(Modifier.width(5.dp))
+            Text(tech, style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant, maxLines = 1)
         }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("ИГРАЕТ ИЗ", style = MaterialTheme.typography.labelSmall, color = c.onMediaVariant)
-            Text(
-                ui.source.label(), style = MaterialTheme.typography.titleSmall, color = c.onMedia,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (ui.isWave) {
-            IconButton(onClick = cb.openWaveSettings) { Icon(Icons.Rounded.Tune, "Настроить волну", tint = c.onMedia) }
-        }
-        IconButton(onClick = cb.openMenu) { Icon(Icons.Rounded.MoreVert, "Меню трека", tint = c.onMedia) }
+        Text(
+            "\u2212" + formatDuration((ui.durationMs - ui.positionMs).coerceAtLeast(0)),
+            style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant,
+            modifier = Modifier.weight(1f), textAlign = TextAlign.End,
+        )
     }
+}
+
+/** «opus · 160 kbps · 48 kHz»; неизвестные части пропускаются. */
+fun StreamTech.label(): String? {
+    val parts = listOfNotNull(
+        codec,
+        bitrateKbps?.let { "$it kbps" },
+        sampleRateHz?.let { hz -> if (hz % 1000 == 0) "${hz / 1000} kHz" else "${"%.1f".format(java.util.Locale.US, hz / 1000f).replace('.', ',')} kHz" },
+    )
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 @Composable
 private fun CoverPager(
-    ui: PlayerUi, cover: Dp, glow: Color,
+    ui: PlayerUi,
     onSkipTo: (Int) -> Unit, onNext: () -> Unit, onDoubleTap: () -> Unit,
 ) {
     val queue = ui.queue
@@ -291,44 +317,26 @@ private fun CoverPager(
             }
         }
     }
-    val sidePadding = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - cover) / 2).coerceAtLeast(0.dp)
-    Box(
-        Modifier.fillMaxWidth().height(cover).drawBehind {
-            val r = size.height * 0.62f
-            drawCircle(
-                Brush.radialGradient(listOf(glow.copy(alpha = 0.35f), Color.Transparent), center = Offset(size.width / 2, size.height / 2 + 16.dp.toPx()), radius = r),
-                radius = r, center = Offset(size.width / 2, size.height / 2 + 16.dp.toPx()),
-            )
-        },
-    ) {
-        HorizontalPager(
-            state = pager,
-            pageSize = PageSize.Fixed(cover),
-            contentPadding = PaddingValues(horizontal = sidePadding),
-            pageSpacing = 16.dp,
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            val t = queue.getOrNull(page) ?: ui.track?.takeIf { queue.isEmpty() }
-            val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-            Box(
-                Modifier.size(cover)
-                    .graphicsLayer {
-                        val s = 1f - 0.1f * offset
-                        scaleX = s; scaleY = s; alpha = 1f - 0.35f * offset
-                    }
-                    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onDoubleTap() }) },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (t != null) {
-                    Crossfade(t.thumbnailUrl to t.title, animationSpec = tween(300), label = "cover") { (url, title) ->
-                        Cover(url, title, Modifier.size(cover), RoundedCornerShape(24.dp), contentDescription = "Обложка: $title. Дважды нажмите, чтобы отметить")
-                    }
-                } else {
-                    Box(
-                        Modifier.size(cover).clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp) }
+    HorizontalPager(
+        state = pager,
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize(),
+    ) { page ->
+        val t = queue.getOrNull(page) ?: ui.track?.takeIf { queue.isEmpty() }
+        val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = 1f - 0.5f * offset }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onDoubleTap() }) },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (t != null) {
+                Crossfade(t.thumbnailUrl to t.title, animationSpec = tween(300), label = "cover") { (url, title) ->
+                    Cover(url, title, Modifier.fillMaxSize(), RectangleShape, contentDescription = "Обложка: $title. Дважды нажмите, чтобы отметить")
+                }
+            } else {
+                Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
                 }
             }
         }
@@ -341,31 +349,34 @@ private fun TrackInfo(ui: PlayerUi, cb: PlayerCallbacks) {
     val t = ui.track
     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
+            Text(
+                ui.source.label().uppercase(), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                color = c.onMediaVariant, maxLines = 1,
+            )
+            Spacer(Modifier.height(2.dp))
             AnimatedContent(
                 targetState = t?.title ?: "Ничего не играет",
                 transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "title",
             ) { title ->
                 Text(
-                    title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp),
+                    title, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold),
                     color = c.onMedia, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
                 t?.artistsText?.ifBlank { null } ?: if (t?.isVideo == true) "Видео YouTube" else " ",
-                style = MaterialTheme.typography.bodyLarge, color = c.onMediaVariant,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                color = c.onMediaVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clickable(enabled = t?.artists?.any { it.id != null } == true, onClick = cb.openArtist),
             )
         }
-        IconButton(onClick = cb.dislike, enabled = t != null) {
-            Icon(
-                Icons.Rounded.ThumbDown, "Не нравится",
-                tint = if (ui.like == LikeStatus.DISLIKE) MaterialTheme.colorScheme.error else c.onMediaVariant,
-            )
-        }
         LikeButton(
-            liked = ui.like == LikeStatus.LIKE, onClick = cb.like, size = 48.dp, iconSize = 30.dp, idleTint = c.onMedia,
+            liked = ui.like == LikeStatus.LIKE, onClick = cb.like, size = 48.dp, iconSize = 28.dp, idleTint = c.onMedia,
         )
+        IconButton(onClick = cb.openMenu, Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.MoreVert, "Меню трека", tint = c.onMedia)
+        }
     }
 }
 
@@ -373,32 +384,37 @@ private fun TrackInfo(ui: PlayerUi, cb: PlayerCallbacks) {
 private fun Transport(ui: PlayerUi, cb: PlayerCallbacks) {
     val c = MaterialTheme.volna
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
     ) {
         if (ui.isWave) {
-            IconButton(onClick = cb.openWaveSettings, Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Настроить волну", tint = c.onMedia) }
+            IconButton(onClick = cb.dislike, Modifier.size(48.dp), enabled = ui.track != null) {
+                Icon(
+                    Icons.Rounded.ThumbDown, "Не нравится", Modifier.size(26.dp),
+                    tint = if (ui.like == LikeStatus.DISLIKE) MaterialTheme.colorScheme.error else c.onMediaVariant,
+                )
+            }
         } else {
             IconButton(onClick = cb.shuffle, Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Shuffle, if (ui.shuffle) "Перемешивание включено" else "Перемешать", tint = if (ui.shuffle) MaterialTheme.colorScheme.primary else c.onMediaVariant)
             }
         }
-        IconButton(onClick = cb.previous, Modifier.size(56.dp)) { Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", Modifier.size(40.dp), tint = c.onMedia) }
+        IconButton(onClick = cb.previous, Modifier.size(64.dp)) { Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", Modifier.size(48.dp), tint = c.onMedia) }
         Box(
-            Modifier.size(72.dp).clip(CircleShape).background(Color.White)
+            Modifier.size(84.dp).clip(CircleShape)
                 .semantics { contentDescription = if (ui.isPlaying) "Пауза" else "Играть" }
                 .clickable(onClick = cb.playPause),
             contentAlignment = Alignment.Center,
         ) {
             if (ui.isBuffering && !ui.isPlaying) {
-                CircularProgressIndicator(Modifier.size(32.dp), color = Color(0xFF04201B), strokeWidth = 3.dp)
+                CircularProgressIndicator(Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
             } else {
-                Icon(if (ui.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.size(40.dp), tint = Color(0xFF04201B))
+                Icon(if (ui.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.size(76.dp), tint = Color.White)
             }
         }
-        IconButton(onClick = cb.next, Modifier.size(56.dp)) { Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(40.dp), tint = c.onMedia) }
+        IconButton(onClick = cb.next, Modifier.size(64.dp)) { Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(48.dp), tint = c.onMedia) }
         if (ui.isWave) {
-            IconButton(onClick = cb.openQueue, Modifier.size(48.dp)) { Icon(Icons.Rounded.History, "История волны", tint = c.onMedia) }
+            IconButton(onClick = cb.openWaveSettings, Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, "Настроить волну", tint = c.onMediaVariant) }
         } else {
             IconButton(onClick = cb.repeat, Modifier.size(48.dp)) {
                 Icon(
@@ -411,29 +427,55 @@ private fun Transport(ui: PlayerUi, cb: PlayerCallbacks) {
     }
 }
 
+/** Нижний ряд: «Текст» · стеклянная капсула (вывод, скачать, таймер сна) · «Очередь»; под капсулой — имя устройства. */
 @Composable
-private fun BottomActions(ui: PlayerUi, cb: PlayerCallbacks) {
+private fun BottomActions(ui: PlayerUi, cb: PlayerCallbacks, onOutput: () -> Unit) {
     val c = MaterialTheme.volna
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = cb.openQueue) { Icon(Icons.Rounded.QueueMusic, "Очередь", tint = c.onMedia) }
-        IconButton(onClick = cb.openLyrics) { Icon(Icons.Rounded.Lyrics, "Текст песни", tint = c.onMedia) }
-        IconButton(onClick = cb.download, enabled = ui.track != null && ui.downloadStatus != DownloadStatus.DONE) {
-            when (ui.downloadStatus) {
-                DownloadStatus.DONE -> Icon(Icons.Rounded.CheckCircle, "Скачано", tint = MaterialTheme.colorScheme.primary)
-                DownloadStatus.DOWNLOADING -> CircularProgressIndicator(
-                    progress = { ui.downloadProgress.coerceIn(0.03f, 1f) }, modifier = Modifier.size(24.dp), color = c.onMedia, strokeWidth = 2.dp,
-                )
-                else -> Icon(Icons.Rounded.Download, "Скачать", tint = c.onMedia)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                IconButton(onClick = cb.openLyrics, Modifier.size(52.dp)) { Icon(Icons.Rounded.Lyrics, "Текст песни", Modifier.size(26.dp), tint = c.onMediaVariant) }
+            }
+            GlassCapsule(Modifier.height(56.dp), density = 0.55f) {
+                CapsuleButton(onOutput, "Устройство вывода: ${ui.audioOutput?.name ?: "динамик"}") {
+                    Icon(ui.audioOutput.icon, null, Modifier.size(24.dp), tint = c.onMedia)
+                }
+                CapsuleDivider()
+                CapsuleButton(cb.download, if (ui.downloadStatus == DownloadStatus.DONE) "Скачано" else "Скачать", enabled = ui.track != null && ui.downloadStatus != DownloadStatus.DONE) {
+                    when (ui.downloadStatus) {
+                        DownloadStatus.DONE -> Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+                        DownloadStatus.DOWNLOADING -> CircularProgressIndicator(
+                            progress = { ui.downloadProgress.coerceIn(0.03f, 1f) }, modifier = Modifier.size(24.dp), color = c.onMedia, strokeWidth = 2.dp,
+                        )
+                        else -> Icon(Icons.Rounded.Download, null, tint = c.onMedia)
+                    }
+                }
+                CapsuleDivider()
+                CapsuleButton(cb.openSleep, if (ui.sleepRemainingMs != null) "Таймер сна включён" else "Таймер сна") {
+                    Icon(Icons.Rounded.Bedtime, null, tint = if (ui.sleepRemainingMs != null) MaterialTheme.colorScheme.primary else c.onMedia)
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                IconButton(onClick = cb.openQueue, Modifier.size(52.dp)) { Icon(Icons.Rounded.QueueMusic, "Очередь", Modifier.size(26.dp), tint = c.onMediaVariant) }
             }
         }
-        IconButton(onClick = cb.openSleep) {
-            Icon(
-                Icons.Rounded.Bedtime, if (ui.sleepRemainingMs != null) "Таймер сна включён" else "Таймер сна",
-                tint = if (ui.sleepRemainingMs != null) MaterialTheme.colorScheme.primary else c.onMedia,
-            )
-        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            ui.audioOutput?.name ?: "Динамик телефона", style = MaterialTheme.typography.bodySmall, color = c.onMediaVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clip(CircleShape).clickable(onClick = onOutput).padding(horizontal = 12.dp, vertical = 4.dp),
+        )
     }
+}
+
+@Composable
+private fun CapsuleButton(onClick: () -> Unit, description: String, enabled: Boolean = true, content: @Composable () -> Unit) {
+    Box(
+        Modifier.width(64.dp).fillMaxHeight().clickable(enabled = enabled, onClick = onClick).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun CapsuleDivider() {
+    Box(Modifier.width(1.dp).height(28.dp).background(Color.White.copy(alpha = 0.16f)))
 }

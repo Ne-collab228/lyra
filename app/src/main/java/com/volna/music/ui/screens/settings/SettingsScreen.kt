@@ -58,6 +58,12 @@ import com.volna.music.domain.ThemeMode
 import com.volna.music.domain.model.AudioQuality
 import com.volna.music.ui.components.Cover
 import com.volna.music.ui.components.LocalChromeBottomPadding
+import com.volna.music.ui.components.ScreenTitle
+import com.volna.music.ui.components.glass
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.volna.music.ui.components.LocalReselectTick
 import com.volna.music.ui.components.formatBytes
 import com.volna.music.ui.components.title
@@ -121,39 +127,51 @@ fun SettingsContent(
     var dialog by remember { mutableStateOf<Dlg?>(null) }
 
     LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = top, bottom = bottom + 24.dp)) {
-        item { Text("Профиль", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) }
+        item { ScreenTitle("Настройки") }
         item { AccountCard(ui.auth, onLogin, onSwitchAccount, { dialog = Dlg.Logout }) }
 
-        item { Group("Воспроизведение") }
-        item { ValueRow("Качество по Wi-Fi", s.streamQualityWifi.title) { dialog = Dlg.StreamWifi } }
-        item { ValueRow("Качество по мобильной сети", s.streamQualityMobile.title) { dialog = Dlg.StreamMobile } }
         item {
-            SwitchRow("Отправлять прослушивания в историю YouTube", "Рекомендации YouTube Music будут учитывать то, что вы слушаете здесь", s.sendHistoryToYoutube) {
-                onUpdate { a -> a.copy(sendHistoryToYoutube = it) }
+            SettingsGroup("Воспроизведение") {
+                ValueRow("Качество по Wi-Fi", s.streamQualityWifi.title) { dialog = Dlg.StreamWifi }
+                RowDivider()
+                ValueRow("Качество по мобильной сети", s.streamQualityMobile.title) { dialog = Dlg.StreamMobile }
+                RowDivider()
+                SwitchRow("Отправлять прослушивания в историю YouTube", "Рекомендации YouTube Music будут учитывать то, что вы слушаете здесь", s.sendHistoryToYoutube) {
+                    onUpdate { a -> a.copy(sendHistoryToYoutube = it) }
+                }
             }
         }
-
-        item { Group("Загрузки") }
-        item { ValueRow("Качество скачивания", s.downloadQuality?.title ?: "Спрашивать каждый раз") { dialog = Dlg.Download } }
-        item { SwitchRow("Только по Wi-Fi", null, s.downloadWifiOnly) { onUpdate { a -> a.copy(downloadWifiOnly = it) } } }
-        item { ValueRow("Лимит памяти", limitLabel(s.storageLimitMb)) { dialog = Dlg.Limit } }
-        item { SwitchRow("Автоскачивание «Мне нравится»", "Новые лайки будут скачиваться сами", s.autoDownloadLiked) { onUpdate { a -> a.copy(autoDownloadLiked = it) } } }
-        item { ValueRow("Скачанное", "Занято ${formatBytes(ui.usedBytes)}", onManageDownloads) }
-
-        item { Group("Внешний вид") }
-        item { ValueRow("Тема", s.theme.label) { dialog = Dlg.Theme } }
-
-        item { Group("Волна") }
-        item { ValueRow("Сбросить статистику волны", "Лайки, пропуски и вкусы будут забыты") { dialog = Dlg.ResetWave } }
-
-        item { Group("О приложении") }
-        item { ValueRow("Проверка воспроизведения", "Диагностика получения аудиопотоков", onDiagnostics) }
-        item { ValueRow("Версия", BuildConfig.VERSION_NAME, null) }
+        item {
+            SettingsGroup("Загрузки") {
+                ValueRow("Качество скачивания", s.downloadQuality?.title ?: "Спрашивать каждый раз") { dialog = Dlg.Download }
+                RowDivider()
+                SwitchRow("Только по Wi-Fi", null, s.downloadWifiOnly) { onUpdate { a -> a.copy(downloadWifiOnly = it) } }
+                RowDivider()
+                ValueRow("Лимит памяти", limitLabel(s.storageLimitMb)) { dialog = Dlg.Limit }
+                RowDivider()
+                SwitchRow("Автоскачивание «Мне нравится»", "Новые лайки будут скачиваться сами", s.autoDownloadLiked) { onUpdate { a -> a.copy(autoDownloadLiked = it) } }
+                RowDivider()
+                ValueRow("Скачанное", "Занято ${formatBytes(ui.usedBytes)}", onManageDownloads)
+            }
+        }
+        item {
+            SettingsGroup("Внешний вид") { ValueRow("Тема", s.theme.label) { dialog = Dlg.Theme } }
+        }
+        item {
+            SettingsGroup("Волна") { ValueRow("Сбросить статистику волны", "Лайки, пропуски и вкусы будут забыты") { dialog = Dlg.ResetWave } }
+        }
+        item {
+            SettingsGroup("О приложении") {
+                ValueRow("Проверка воспроизведения", "Диагностика получения аудиопотоков", onDiagnostics)
+                RowDivider()
+                ValueRow("Версия", BuildConfig.VERSION_NAME, null)
+            }
+        }
         item {
             Text(
                 "Шрифт Manrope — SIL Open Font License 1.1. «Волна» — неофициальный клиент YouTube Music.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
             )
         }
     }
@@ -179,22 +197,32 @@ fun SettingsContent(
 }
 
 @Composable
-private fun Group(title: String) {
-    Text(
-        title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp),
-    )
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.padding(top = 24.dp)) {
+        Text(
+            title.uppercase(), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 28.dp, end = 16.dp, bottom = 10.dp),
+        )
+        val shape = RoundedCornerShape(28.dp)
+        Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).glass(shape, density = 0.45f), content = content)
+    }
+}
+
+@Composable
+private fun RowDivider() {
+    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
 }
 
 @Composable
 private fun ValueRow(title: String, value: String?, onClick: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            .heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -205,11 +233,11 @@ private fun ValueRow(title: String, value: String?, onClick: (() -> Unit)?) {
 private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange)
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            .heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked, onCheckedChange = null)
@@ -219,15 +247,15 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChan
 @Composable
 private fun AccountCard(auth: AuthState, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit) {
     Column(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp))
+            .glass(RoundedCornerShape(32.dp), density = 0.45f).padding(20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val account = (auth as? AuthState.LoggedIn)?.account
-            Cover(account?.avatarUrl, account?.name ?: "guest", Modifier.size(72.dp), CircleShape, icon = Icons.Rounded.Person)
+            Cover(account?.avatarUrl, account?.name ?: "guest", Modifier.size(72.dp), CircleShape)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(account?.name ?: "Гость", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(account?.name ?: "Гость", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     account?.email ?: account?.handle ?: "Войдите, чтобы видеть лайки, плейлисты и историю",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -241,7 +269,7 @@ private fun AccountCard(auth: AuthState, onLogin: () -> Unit, onSwitch: () -> Un
                 OutlinedButton(onClick = onLogout, Modifier.weight(1f)) { Text("Выйти") }
             }
         } else {
-            Button(onClick = onLogin, Modifier.fillMaxWidth()) { Text("Войти через YouTube") }
+            Button(onClick = onLogin, Modifier.fillMaxWidth().height(52.dp)) { Text("Войти через YouTube") }
         }
     }
 }

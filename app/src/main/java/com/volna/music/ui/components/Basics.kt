@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Собственная иконка «Волна»: три синусоидальные ленты. */
 val WaveIcon: ImageVector by lazy {
@@ -224,6 +225,21 @@ fun Modifier.clickableScale(
             interactionSource = source, indication = null, enabled = enabled,
             onLongClick = onLongClick, onClick = onClick,
         )
+}
+
+/** Крупный заголовок корневого экрана. */
+@Composable
+fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
+    androidx.compose.foundation.layout.Row(
+        modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text, style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold),
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
+    }
 }
 
 @Composable
