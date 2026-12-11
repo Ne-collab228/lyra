@@ -1,0 +1,335 @@
+package com.volna.music.data.innertube
+
+import com.volna.music.data.innertube.parse.ItemParser
+import com.volna.music.data.innertube.parse.PageParsers
+import com.volna.music.data.innertube.parse.ShelfParser
+import com.volna.music.data.innertube.parse.get
+import com.volna.music.data.innertube.parse.str
+import com.volna.music.domain.AuthRepository
+import com.volna.music.domain.AuthState
+import com.volna.music.domain.MusicRepository
+import com.volna.music.domain.NotLoggedInException
+import com.volna.music.domain.model.Album
+import com.volna.music.domain.model.AlbumSummary
+import com.volna.music.domain.model.Artist
+import com.volna.music.domain.model.ArtistSummary
+import com.volna.music.domain.model.BrowseEndpoint
+import com.volna.music.domain.model.BrowseItem
+import com.volna.music.domain.model.LikeStatus
+import com.volna.music.domain.model.Lyrics
+import com.volna.music.domain.model.MoodCategory
+import com.volna.music.domain.model.Page
+import com.volna.music.domain.model.Playlist
+import com.volna.music.domain.model.PlaylistSummary
+import com.volna.music.domain.model.SearchFilter
+import com.volna.music.domain.model.SearchResults
+import com.volna.music.domain.model.Section
+import com.volna.music.domain.model.Track
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Реализация [MusicRepository] поверх InnerTube (WEB_REMIX).
+ * Сетевой слой — [InnertubeClient], разбор — `parse`. При сбое разбора возвращает то, что удалось разобрать.
+ */
+@Singleton
+class InnertubeMusicRepository @Inject constructor(
+    private val client: InnertubeClient,
+    private val auth: AuthRepository,
+) : MusicRepository {
+
+    // ───────── Главная / поиск ─────────
+
+    override suspend fun home(continuation: String?): Page<Section> {
+        val resp = if (continuation == null) client.post("browse", body { put("browseId", "FEmusic_home") })
+        else client.post("browse", JsonObject(emptyMap()), continuation)
+        return PageParsers.parseHome(resp)
+    }
+
+    private class ChipCache(val params: Map<SearchFilter, String>, val savedAtMs: Long)
+
+    @Volatile
+    private var chips: ChipCache? = null
+
+    private fun freshChips(): Map<SearchFilter, String>? =
+        chips?.takeIf { System.currentTimeMillis() - it.savedAtMs < CHIP_TTL_MS }?.params
+
+    override suspend fun search(query: String, filter: SearchFilter, continuation: String?): SearchResults {
+        if (continuation != null) {
+            return PageParsers.parseSearch(client.post("search", JsonObject(emptyMap()), continuation), firstPage = false)
+        }
+        val q = query.trim()
+        if (q.isEmpty()) return SearchResults(emptyList())
+        if (filter == SearchFilter.ALL) {
+            val resp = client.post("search", body { put("query", q) })
+            rememberChips(resp)
+            return PageParsers.parseSearch(resp)
+        }
+        var all: JsonElement? = null
+        var params = freshChips()?.get(filter)
+        if (params == null) {
+            all = client.post("search", body { put("query", q) })
+            rememberChips(all)
+            params = freshChips()?.get(filter)
+        }
+        if (params != null) {
+            val result = PageParsers.parseSearch(client.post("search", body { put("query", q); put("params", params) }))
+            if (result.sections.isNotEmpty()) return result
+            InnertubeLog.warn("Пустая выдача с params фильтра $filter; пробую обновить чипы")
+            chips = null
+        }
+        // Нет чипа (так бывает у гостя: Songs/Albums недоступны) или он устарел — фильтруем полную выдачу.
+        val resp = all ?: client.post("search", body { put("query", q) }).also { rememberChips(it) }
+        val retryParams = freshChips()?.get(filter)
+        if (params != null && retryParams != null && retryParams != params) {
+            val result = PageParsers.parseSearch(client.post("search", body { put("query", q); put("params", retryParams) }))
+            if (result.sections.isNotEmpty()) return result
+        }
+        return SearchResults(filterSections(PageParsers.parseSearch(resp).sections, filter), null)
+    }
+
+    private fun rememberChips(resp: JsonElement) {
+        val found = PageParsers.parseSearchChips(resp)
+        if (found.isNotEmpty()) chips = ChipCache(found, System.currentTimeMillis())
+    }
+
+    internal fun filterSections(sections: List<Section>, filter: SearchFilter): List<Section> {
+        val keep: (BrowseItem) -> Boolean = when (filter) {
+            SearchFilter.ALL -> { _ -> true }
+            SearchFilter.SONGS -> { i -> i is BrowseItem.TrackItem && !i.track.isVideo }
+            SearchFilter.VIDEOS -> { i -> i is BrowseItem.TrackItem && i.track.isVideo }
+            SearchFilter.ALBUMS -> { i -> i is BrowseItem.AlbumItem }
+            SearchFilter.ARTISTS -> { i -> i is BrowseItem.ArtistItem }
+            SearchFilter.PLAYLISTS -> { i -> i is BrowseItem.PlaylistItem }
+        }
+        return sections.mapNotNull { s ->
+            val items = s.items.filter(keep)
+            if (items.isEmpty()) null else s.copy(items = items)
+        }
+    }
+
+    override suspend fun searchSuggestions(query: String): List<String> {
+        if (query.isBlank()) return emptyList()
+        return PageParsers.parseSuggestions(client.post("music/get_search_suggestions", body { put("input", query) }))
+    }
+
+    // ───────── Страницы ─────────
+
+    override suspend fun artist(id: String): Artist =
+        PageParsers.parseArtist(id, client.post("browse", body { put("browseId", id) }))
+
+    override suspend fun album(id: String): Album =
+        PageParsers.parseAlbum(id, client.post("browse", body { put("browseId", id) }))
+
+    override suspend fun playlist(id: String, continuation: String?): Playlist {
+        if (continuation != null) {
+            return PageParsers.parsePlaylistContinuation(id, client.post("browse", JsonObject(emptyMap()), continuation))
+        }
+        return PageParsers.parsePlaylist(id, client.post("browse", body { put("browseId", browseIdForPlaylist(id)) }))
+    }
+
+    override suspend fun browse(endpoint: BrowseEndpoint): List<Section> =
+        PageParsers.pageSections(client.post("browse", body {
+            put("browseId", endpoint.browseId)
+            putIfNotNull("params", endpoint.params)
+        }))
+
+    // ───────── Радио / очередь / связанное ─────────
+
+    override suspend fun radio(videoId: String?, playlistId: String?, continuation: String?): Page<Track> {
+        if (continuation != null) {
+            return PageParsers.parseQueue(client.post("next", JsonObject(emptyMap()), continuation))
+        }
+        require(videoId != null || playlistId != null) { "Нужен videoId или playlistId" }
+        val pl = playlistId ?: ("RDAMVM" + videoId)
+        val resp = client.post("next", body {
+            putIfNotNull("videoId", videoId)
+            put("playlistId", pl)
+            // wAEB — режим «радио»; для обычных плейлистов (PL…/OLAK…) играем порядок плейлиста.
+            if (pl.startsWith("RD")) put("params", "wAEB")
+            put("isAudioOnly", true)
+            put("enablePersistentPlaylistPanel", true)
+            put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+        })
+        return PageParsers.parseQueue(resp)
+    }
+
+    private val tabsCache = object : LinkedHashMap<String, PageParsers.WatchTabs>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PageParsers.WatchTabs>?) = size > 24
+    }
+
+    private suspend fun watchTabs(videoId: String): PageParsers.WatchTabs {
+        synchronized(tabsCache) { tabsCache[videoId] }?.let { return it }
+        val resp = client.post("next", body { put("videoId", videoId); put("isAudioOnly", true) })
+        val tabs = PageParsers.parseWatchTabs(resp)
+        synchronized(tabsCache) { tabsCache[videoId] = tabs }
+        return tabs
+    }
+
+    override suspend fun related(videoId: String): List<Section> {
+        val id = YoutubeLinks.videoIdOrSelf(videoId)
+        val browseId = watchTabs(id).relatedBrowseId ?: return emptyList()
+        return PageParsers.pageSections(client.post("browse", body { put("browseId", browseId) }))
+    }
+
+    override suspend fun lyrics(videoId: String): Lyrics? {
+        val id = YoutubeLinks.videoIdOrSelf(videoId)
+        val browseId = watchTabs(id).lyricsBrowseId ?: return null
+        val plain = PageParsers.parseLyrics(client.post("browse", body { put("browseId", browseId) }))
+        if (auth.state.value !is AuthState.LoggedIn) return plain
+        // Синхронизированный текст отдаёт только клиент ANDROID_MUSIC и только с входом. Не проверено на живом аккаунте.
+        val synced = try {
+            PageParsers.parseSyncedLines(client.post("browse", body { put("browseId", browseId) }, kind = InnertubeClientKind.ANDROID_MUSIC))
+        } catch (e: InnertubeException) {
+            InnertubeLog.debug("Синхронизированный текст недоступен: ${e.message}")
+            null
+        }
+        if (synced.isNullOrEmpty()) return plain
+        return Lyrics(plain?.text ?: synced.joinToString("\n") { it.text }, plain?.source, synced)
+    }
+
+    override suspend fun track(videoId: String): Track {
+        val id = YoutubeLinks.videoIdOrSelf(videoId)
+        val resp = client.post("next", body { put("videoId", id); put("isAudioOnly", true) })
+        val tracks = PageParsers.parseQueue(resp).items
+        return tracks.firstOrNull { it.videoId == id }
+            ?: throw InnertubeParseException("в ответе нет трека $id")
+    }
+
+    // ───────── Обзор ─────────
+
+    override suspend fun moodsAndGenres(): List<MoodCategory> = try {
+        PageParsers.parseMoods(client.post("browse", body { put("browseId", "FEmusic_moods_and_genres") }))
+    } catch (e: InnertubeHttpException) {
+        // Для гостя страница отдаёт 404 (docs/research/youtube.md §1.4).
+        if (e.code == 404) emptyList() else throw e
+    }
+
+    override suspend fun newReleases(): List<Section> =
+        PageParsers.pageSections(client.post("browse", body { put("browseId", "FEmusic_new_releases") }))
+
+    override suspend fun charts(): List<Section> =
+        PageParsers.pageSections(client.post("browse", body { put("browseId", "FEmusic_charts") }))
+
+    // ───────── Библиотека ─────────
+
+    private fun requireLogin() {
+        if (auth.state.value !is AuthState.LoggedIn) throw NotLoggedInException()
+    }
+
+    override suspend fun likedSongs(continuation: String?): Page<Track> {
+        requireLogin()
+        if (continuation != null) {
+            return PageParsers.parseTrackPage(client.post("browse", JsonObject(emptyMap()), continuation), LikeStatus.LIKE)
+        }
+        val page = PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "FEmusic_liked_videos") }), LikeStatus.LIKE)
+        if (page.items.isNotEmpty() || page.continuation != null) return page
+        // Запасной путь: «VLLM» — тот же плейлист «Понравившиеся» в виде обычной страницы плейлиста.
+        return PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "VLLM") }), LikeStatus.LIKE)
+    }
+
+    override suspend fun history(): List<Section> {
+        requireLogin()
+        return PageParsers.pageSections(client.post("browse", body { put("browseId", "FEmusic_history") }))
+    }
+
+    /** Загружает все страницы списка библиотеки (с ограничением на число страниц). */
+    private suspend fun libraryRoots(browseId: String): List<JsonElement> {
+        requireLogin()
+        val roots = ArrayList<JsonElement>()
+        var resp = client.post("browse", body { put("browseId", browseId) })
+        roots += resp
+        var pages = 1
+        var token = shelfToken(resp)
+        while (token != null && pages < MAX_LIBRARY_PAGES) {
+            resp = client.post("browse", JsonObject(emptyMap()), token)
+            roots += resp
+            pages++
+            token = shelfToken(resp)
+        }
+        return roots
+    }
+
+    private fun shelfToken(resp: JsonElement): String? = ShelfParser.responseContinuation(resp)
+
+    override suspend fun libraryPlaylists(): List<PlaylistSummary> =
+        libraryRoots("FEmusic_liked_playlists").flatMap { PageParsers.libraryPlaylists(it) }.distinctBy { it.id }
+
+    override suspend fun libraryAlbums(): List<AlbumSummary> =
+        libraryRoots("FEmusic_liked_albums").flatMap { PageParsers.libraryAlbums(it) }.distinctBy { it.id }
+
+    override suspend fun libraryArtists(): List<ArtistSummary> =
+        libraryRoots("FEmusic_library_corpus_artists").flatMap { PageParsers.libraryArtists(it) }.distinctBy { it.id }
+
+    override suspend fun rate(videoId: String, status: LikeStatus) {
+        requireLogin()
+        val endpoint = when (status) {
+            LikeStatus.LIKE -> "like/like"
+            LikeStatus.DISLIKE -> "like/dislike"
+            LikeStatus.NONE -> "like/removelike"
+        }
+        client.post(endpoint, body { put("target", buildJsonObject { put("videoId", videoId) }) })
+    }
+
+    override suspend fun createPlaylist(title: String): String {
+        requireLogin()
+        val resp = client.post("playlist/create", body {
+            put("title", title)
+            put("description", "")
+            put("privacyStatus", "PRIVATE")
+        })
+        return resp["playlistId"].str ?: throw InnertubeOperationException("YouTube Music не вернул id созданного плейлиста")
+    }
+
+    override suspend fun addToPlaylist(playlistId: String, videoIds: List<String>) {
+        requireLogin()
+        if (videoIds.isEmpty()) return
+        val actions = buildJsonArray {
+            videoIds.forEach { id ->
+                add(buildJsonObject {
+                    put("action", "ACTION_ADD_VIDEO")
+                    put("addedVideoId", id)
+                    put("dedupeOption", "DEDUPE_OPTION_SKIP")
+                })
+            }
+        }
+        editPlaylist(playlistId, actions)
+    }
+
+    override suspend fun removeFromPlaylist(playlistId: String, track: Track) {
+        requireLogin()
+        val setVideoId = track.setVideoId ?: throw InnertubeOperationException("У трека нет setVideoId — удалить из плейлиста нельзя")
+        val actions = buildJsonArray {
+            add(buildJsonObject {
+                put("action", "ACTION_REMOVE_VIDEO")
+                put("removedVideoId", track.videoId)
+                put("setVideoId", setVideoId)
+            })
+        }
+        editPlaylist(playlistId, actions)
+    }
+
+    private suspend fun editPlaylist(playlistId: String, actions: JsonArray) {
+        val resp = client.post("browse/edit_playlist", body {
+            put("playlistId", ItemParser.playlistIdOf(playlistId))
+            put("actions", actions)
+        })
+        val status = resp["status"].str
+        if (status != null && status != "STATUS_SUCCEEDED") throw InnertubeOperationException("Правка плейлиста не удалась: $status")
+    }
+
+    private companion object {
+        const val CHIP_TTL_MS = 30 * 60 * 1000L
+        const val MAX_LIBRARY_PAGES = 30
+
+        /** `PL…`/`OLAK…`/`RDCLAK…` → `VL…`; browseId других типов (MPSP…, UC…, FE…, VL…) не трогаем. */
+        fun browseIdForPlaylist(id: String): String =
+            if (id.startsWith("VL") || id.startsWith("MP") || id.startsWith("UC") || id.startsWith("FE")) id else "VL$id"
+    }
+}

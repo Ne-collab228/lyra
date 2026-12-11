@@ -1,0 +1,113 @@
+{
+ "continuationContents": {
+  "musicPlaylistShelfContinuation": {
+   "contents": [
+    {
+     "musicResponsiveListItemRenderer": {
+      "flexColumns": [
+       {
+        "musicResponsiveListItemFlexColumnRenderer": {
+         "text": {
+          "runs": [
+           {
+            "text": "Song Four",
+            "navigationEndpoint": {
+             "watchEndpoint": {
+              "videoId": "lk4",
+              "watchEndpointMusicSupportedConfigs": {
+               "watchEndpointMusicConfig": {
+                "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+               }
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicResponsiveListItemFlexColumnRenderer": {
+         "text": {
+          "runs": [
+           {
+            "text": "Artist D",
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseId": "UCdddddddddddddddddddddd",
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+               }
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       }
+      ],
+      "fixedColumns": [
+       {
+        "musicResponsiveListItemFixedColumnRenderer": {
+         "text": {
+          "runs": [
+           {
+            "text": "1:10"
+           }
+          ]
+         }
+        }
+       }
+      ],
+      "playlistItemData": {
+       "videoId": "lk4",
+       "playlistSetVideoId": "SV4"
+      },
+      "menu": {
+       "menuRenderer": {
+        "items": [],
+        "topLevelButtons": [
+         {
+          "likeButtonRenderer": {
+           "target": {
+            "videoId": "lk4"
+           },
+           "likeStatus": "LIKE"
+          }
+         }
+        ]
+       }
+      },
+      "thumbnail": {
+       "musicThumbnailRenderer": {
+        "thumbnail": {
+         "thumbnails": [
+          {
+           "url": "https://lh3.googleusercontent.com/lk4=w60-h60-l90-rj",
+           "width": 60,
+           "height": 60
+          },
+          {
+           "url": "https://lh3.googleusercontent.com/lk4=w226-h226-l90-rj",
+           "width": 226,
+           "height": 226
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   ],
+   "continuations": [
+    {
+     "nextContinuationData": {
+      "continuation": "LEGACY_TOKEN_2"
+     }
+    }
+   ]
+  }
+ }
+}

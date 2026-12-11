@@ -1,0 +1,34 @@
+{
+ "contents": {
+  "elementRenderer": {
+   "newElement": {
+    "type": {
+     "componentType": {
+      "model": {
+       "timedLyricsModel": {
+        "lyricsData": {
+         "timedLyricsData": [
+          {
+           "lyricLine": "One more time",
+           "cueRange": {
+            "startTimeMilliseconds": "1200",
+            "endTimeMilliseconds": "3000"
+           }
+          },
+          {
+           "lyricLine": "We're gonna celebrate",
+           "cueRange": {
+            "startTimeMilliseconds": "3200",
+            "endTimeMilliseconds": "6000"
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

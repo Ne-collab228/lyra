@@ -1,0 +1,190 @@
+package com.volna.music.data.innertube
+
+import com.volna.music.domain.AuthRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.net.URLDecoder
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** Какой клиент InnerTube изображать. Для метаданных — всегда [WEB_REMIX]; остальные — точечно. */
+enum class InnertubeClientKind { WEB_REMIX, ANDROID_MUSIC }
+
+/**
+ * HTTP-слой InnerTube: контекст, заголовки (в т. ч. авторизация из [AuthRepository]), ретраи, разбор JSON.
+ * Возвращает «сырой» [JsonElement]; доменные модели собирают парсеры из `parse/`.
+ */
+@Singleton
+class InnertubeClient @Inject constructor(
+    private val http: OkHttpClient,
+    private val json: Json,
+    private val auth: AuthRepository,
+    private val config: InnertubeConfig,
+) {
+    /**
+     * POST `<baseUrl><endpoint>`.
+     * @param continuation токен продолжения — передаётся в query (`ctoken` + `continuation`), как делает ytmusicapi.
+     */
+    suspend fun post(
+        endpoint: String,
+        body: JsonObject = JsonObject(emptyMap()),
+        continuation: String? = null,
+        kind: InnertubeClientKind = InnertubeClientKind.WEB_REMIX,
+        extraQuery: Map<String, String> = emptyMap(),
+    ): JsonElement {
+        val request = buildRequest(endpoint, body, continuation, kind, extraQuery)
+        val (code, text) = executeWithRetry(request)
+        if (code !in 200..299) throw InnertubeHttpException(code, text.take(300))
+        return withContext(Dispatchers.Default) {
+            try {
+                json.parseToJsonElement(text)
+            } catch (e: Exception) {
+                throw InnertubeParseException("ответ не JSON (${text.take(80)})", e)
+            }
+        }
+    }
+
+    private suspend fun buildRequest(
+        endpoint: String,
+        body: JsonObject,
+        continuation: String?,
+        kind: InnertubeClientKind,
+        extraQuery: Map<String, String>,
+    ): Request {
+        val visitor = softly { auth.visitorData() }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { if (it.contains('%')) runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) else it }
+
+        val (name, version, id, ua) = when (kind) {
+            InnertubeClientKind.WEB_REMIX -> ClientProfile(config.clientName, config.clientVersion, config.clientId, config.userAgent)
+            InnertubeClientKind.ANDROID_MUSIC -> ClientProfile(
+                InnertubeConfig.ANDROID_MUSIC_NAME, InnertubeConfig.ANDROID_MUSIC_VERSION,
+                InnertubeConfig.ANDROID_MUSIC_ID, InnertubeConfig.ANDROID_MUSIC_UA,
+            )
+        }
+        val full = buildJsonObject {
+            put("context", buildJsonObject {
+                put("client", buildJsonObject {
+                    put("clientName", name)
+                    put("clientVersion", version)
+                    // Пустые hl/gl слать нельзя (HTTP 400) — поэтому только непустые.
+                    if (config.hl.isNotBlank()) put("hl", config.hl)
+                    if (config.gl.isNotBlank()) put("gl", config.gl)
+                    if (visitor != null) put("visitorData", visitor)
+                })
+            })
+            for ((k, v) in body) put(k, v)
+        }
+
+        val url = (config.baseUrl + endpoint).toHttpUrl().newBuilder()
+            .addQueryParameter("prettyPrint", "false")
+            .apply {
+                if (continuation != null) {
+                    addQueryParameter("ctoken", continuation)
+                    addQueryParameter("continuation", continuation)
+                }
+                extraQuery.forEach { (k, v) -> addQueryParameter(k, v) }
+            }
+            .build()
+
+        val rb = Request.Builder().url(url)
+            .post(json.encodeToString(JsonObject.serializer(), full).toRequestBody(JSON_MEDIA))
+            .header("User-Agent", ua)
+            .header("Origin", InnertubeConfig.ORIGIN)
+            .header("X-Origin", InnertubeConfig.ORIGIN)
+            .header("Referer", InnertubeConfig.ORIGIN + "/")
+            .header("X-Goog-Api-Format-Version", "1")
+            .header("X-YouTube-Client-Name", id)
+            .header("X-YouTube-Client-Version", version)
+            .header("Accept-Language", "${config.hl}-${config.gl},${config.hl};q=0.9,en;q=0.5")
+        if (visitor != null) rb.header("X-Goog-Visitor-Id", visitor)
+        // Заголовки авторизации/посетителя от AuthRepository перекрывают значения по умолчанию.
+        (softly { auth.authHeaders(InnertubeConfig.ORIGIN) } ?: emptyMap())
+            .forEach { (k, v) -> rb.header(k, v) }
+        return rb.build()
+    }
+
+    private suspend fun executeWithRetry(request: Request): Pair<Int, String> {
+        var attempt = 0
+        var lastIo: IOException? = null
+        while (attempt < config.maxAttempts) {
+            attempt++
+            try {
+                val (code, text) = execute(request)
+                val retryable = code == 429 || code in 500..599
+                if (!retryable || attempt >= config.maxAttempts) return code to text
+                InnertubeLog.debug("HTTP $code, повтор $attempt/${config.maxAttempts}")
+            } catch (e: IOException) {
+                lastIo = e
+                if (attempt >= config.maxAttempts) throw InnertubeNetworkException(e)
+                InnertubeLog.debug("Сеть: ${e.message}, повтор $attempt/${config.maxAttempts}")
+            }
+            delay(config.retryBaseDelayMs shl (attempt - 1))
+        }
+        throw InnertubeNetworkException(lastIo ?: IOException("нет ответа"))
+    }
+
+    private suspend fun execute(request: Request): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+        val call = http.newCall(request)
+        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val text = response.use { it.body.string() }
+                    if (cont.isActive) cont.resume(response.code to text)
+                } catch (e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                } catch (e: CancellationException) {
+                    // корутина уже отменена
+                }
+            }
+        })
+    }
+
+    /** Сбой получения visitorData/заголовков не должен ломать запрос (уйдёт без них), но отмену пробрасываем. */
+    private inline fun <T> softly(block: () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        InnertubeLog.warn("AuthRepository: ${e.message}")
+        null
+    }
+
+    private data class ClientProfile(val name: String, val version: String, val id: String, val userAgent: String)
+
+    private companion object {
+        val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+/** Удобный конструктор тела запроса. */
+internal fun body(block: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject = buildJsonObject(block)
+
+internal fun kotlinx.serialization.json.JsonObjectBuilder.putIfNotNull(key: String, value: String?) {
+    if (value != null) put(key, JsonPrimitive(value))
+}

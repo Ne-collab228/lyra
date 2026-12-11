@@ -1,0 +1,189 @@
+package com.volna.music.data.innertube.parse
+
+import com.volna.music.data.innertube.InnertubeLog
+import com.volna.music.domain.model.AlbumRef
+import com.volna.music.domain.model.ArtistRef
+import com.volna.music.domain.model.BrowseEndpoint
+import com.volna.music.domain.model.LikeStatus
+import kotlinx.serialization.json.JsonElement
+
+/** Типы страниц (`browseEndpointContextMusicConfig.pageType`). */
+internal object PageType {
+    const val ARTIST = "MUSIC_PAGE_TYPE_ARTIST"
+    const val USER_CHANNEL = "MUSIC_PAGE_TYPE_USER_CHANNEL"
+    const val LIBRARY_ARTIST = "MUSIC_PAGE_TYPE_LIBRARY_ARTIST"
+    const val ALBUM = "MUSIC_PAGE_TYPE_ALBUM"
+    const val AUDIOBOOK = "MUSIC_PAGE_TYPE_AUDIOBOOK"
+    const val PLAYLIST = "MUSIC_PAGE_TYPE_PLAYLIST"
+    const val PODCAST_SHOW = "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+    const val TRACK_LYRICS = "MUSIC_PAGE_TYPE_TRACK_LYRICS"
+    const val TRACK_RELATED = "MUSIC_PAGE_TYPE_TRACK_RELATED"
+
+    val artistTypes = setOf(ARTIST, USER_CHANNEL, LIBRARY_ARTIST)
+    val albumTypes = setOf(ALBUM, AUDIOBOOK)
+}
+
+/** Разобранная ссылка browseEndpoint: id + тип страницы (если есть). */
+internal data class BrowseLink(val browseId: String, val pageType: String?, val params: String?)
+
+internal fun JsonElement?.browseLink(): BrowseLink? {
+    val be = this["browseEndpoint"] ?: return null
+    val id = be["browseId"].str ?: return null
+    val type = be["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].str
+    return BrowseLink(id, type, be["params"].str)
+}
+
+/** Ссылка из run'а: `{text, navigationEndpoint:{browseEndpoint}}`. */
+internal fun JsonElement?.runBrowseLink(): BrowseLink? = this["navigationEndpoint"].browseLink()
+
+internal fun BrowseLink.isArtist(): Boolean =
+    pageType in PageType.artistTypes || (pageType == null && browseId.startsWith("UC"))
+
+internal fun BrowseLink.isAlbum(): Boolean =
+    pageType in PageType.albumTypes || (pageType == null && browseId.startsWith("MPRE"))
+
+/** Тип музыкального видео из watchEndpoint: ATV (трек), OMV (клип), UGC (пользовательское)… */
+internal fun JsonElement?.musicVideoType(): String? =
+    this["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"].str
+
+internal fun isVideoType(type: String?): Boolean =
+    type == "MUSIC_VIDEO_TYPE_OMV" || type == "MUSIC_VIDEO_TYPE_UGC"
+
+private val durationRe = Regex("""^\d{1,3}(:\d{2}){1,2}$""")
+
+internal fun looksLikeDuration(s: String) = durationRe.matches(s.trim())
+
+/** "3:45" -> 225000, "1:02:03" -> 3723000; для «2 ч 29 мин» / «45 мин» тоже работает. */
+internal fun parseDurationMs(raw: String?): Long? {
+    val s = raw?.trim().orEmpty()
+    if (s.isEmpty()) return null
+    if (looksLikeDuration(s)) {
+        val parts = s.split(":").map { it.toLongOrNull() ?: return null }
+        var sec = 0L
+        for (p in parts) sec = sec * 60 + p
+        return sec * 1000
+    }
+    val h = Regex("""(\d+)\s*(?:ч|h)""").find(s)?.groupValues?.get(1)?.toLongOrNull()
+    val m = Regex("""(\d+)\s*(?:мин|min|m\b)""").find(s)?.groupValues?.get(1)?.toLongOrNull()
+    val sec = Regex("""(\d+)\s*(?:сек|sec|s\b)""").find(s)?.groupValues?.get(1)?.toLongOrNull()
+    if (h == null && m == null && sec == null) return null
+    return (((h ?: 0) * 60 + (m ?: 0)) * 60 + (sec ?: 0)) * 1000
+}
+
+private val sizeRe = Regex("""=w\d+-h\d+""")
+private val sizeSRe = Regex("""=s\d+""")
+
+/** Самая крупная миниатюра; для googleusercontent дополнительно просим размер побольше. */
+internal fun bestThumbnailUrl(thumbs: List<Thumb>, target: Int = 1200): String? {
+    val best = thumbs.maxByOrNull { it.width * it.height }?.url ?: return null
+    if (!best.contains("googleusercontent.com") && !best.contains("ggpht.com")) return best
+    return when {
+        sizeRe.containsMatchIn(best) -> best.replace(sizeRe, "=w$target-h$target")
+        sizeSRe.containsMatchIn(best) -> best.replace(sizeSRe, "=s$target")
+        else -> best
+    }
+}
+
+internal fun JsonElement?.bestThumbnail(): String? = bestThumbnailUrl(this.thumbnails())
+
+/** Строка подзаголовка, разбитая по « • » на группы run'ов. */
+internal fun splitRuns(runs: List<JsonElement>): List<List<JsonElement>> {
+    val groups = ArrayList<MutableList<JsonElement>>()
+    var cur = ArrayList<JsonElement>()
+    for (r in runs) {
+        if (r["text"].str?.trim() == "•") {
+            groups += cur; cur = ArrayList()
+        } else cur += r
+    }
+    groups += cur
+    return groups.filter { it.isNotEmpty() }
+}
+
+private val separatorTexts = setOf(",", "&", "и", "и ", ", ", " & ", " и ", "×", " × ", "x", "/", " / ", "feat.", "feat", "&amp;")
+private val statsRe = Regex("""(просмотр|прослуш|подписчик|views|plays|subscribers|listeners|слушател)""", RegexOption.IGNORE_CASE)
+private val typeLabels = setOf(
+    "песня", "видео", "клип", "трек", "эпизод", "подкаст", "альбом", "сингл", "ep", "плейлист", "исполнитель", "артист",
+    "song", "video", "track", "episode", "podcast", "album", "single", "playlist", "artist", "profile", "профиль",
+)
+
+internal fun isTypeLabel(text: String) = text.trim().lowercase() in typeLabels
+internal fun isStats(text: String) = statsRe.containsMatchIn(text)
+internal fun isYear(text: String) = Regex("""^\d{4}$""").matches(text.trim())
+
+/** Результат разбора строки подзаголовка «тип • исполнители • альбом • год • длительность». */
+internal data class Subtitle(
+    val type: String? = null,
+    val artists: List<ArtistRef> = emptyList(),
+    val album: AlbumRef? = null,
+    val year: String? = null,
+    val durationText: String? = null,
+    val plainGroups: List<String> = emptyList(),
+)
+
+/**
+ * Разбор набора run'ов. Артисты и альбом берутся по ссылкам (pageType), а не по позициям.
+ * Если ссылок нет, исполнитель — первая «неслужебная» группа.
+ */
+internal fun parseSubtitle(runs: List<JsonElement>, typeFirst: Boolean = false): Subtitle {
+    val groups = splitRuns(runs)
+    val artists = ArrayList<ArtistRef>()
+    var album: AlbumRef? = null
+    var year: String? = null
+    var duration: String? = null
+    var type: String? = null
+    val plain = ArrayList<String>()
+    var linkedArtists = false
+    for ((gi, g) in groups.withIndex()) {
+        val gtext = g.joinToString("") { it["text"].str.orEmpty() }.trim()
+        val links = g.mapNotNull { r -> r.runBrowseLink()?.let { r to it } }
+        when {
+            links.any { it.second.isArtist() } -> {
+                linkedArtists = true
+                for (r in g) {
+                    val txt = r["text"].str.orEmpty()
+                    val link = r.runBrowseLink()
+                    if (link != null && link.isArtist()) artists += ArtistRef(link.browseId, txt)
+                    else if (link == null && txt.trim().isNotEmpty() && txt.trim() !in separatorTexts && !isStats(txt)) artists += ArtistRef(null, txt.trim())
+                }
+            }
+            links.any { it.second.isAlbum() } -> {
+                val (r, l) = links.first { it.second.isAlbum() }
+                if (album == null) album = AlbumRef(l.browseId, r["text"].str.orEmpty())
+            }
+            looksLikeDuration(gtext) -> duration = gtext
+            isYear(gtext) -> year = gtext
+            isStats(gtext) -> plain += gtext
+            gi == 0 && groups.size > 1 && links.isEmpty() && (typeFirst || isTypeLabel(gtext) || groups.size >= 3) -> type = gtext
+            else -> plain += gtext
+        }
+    }
+    if (!linkedArtists && plain.isNotEmpty()) {
+        val name = plain.firstOrNull { !isStats(it) }
+        if (name != null) {
+            artists += ArtistRef(null, name)
+            plain.remove(name)
+        }
+    }
+    return Subtitle(type, artists, album, year, duration, plain)
+}
+
+internal fun mapLikeStatus(s: String?): LikeStatus? = when (s) {
+    "LIKE" -> LikeStatus.LIKE
+    "DISLIKE" -> LikeStatus.DISLIKE
+    "INDIFFERENT" -> LikeStatus.NONE
+    else -> null
+}
+
+/** Лайк-статус из меню строки (`likeButtonRenderer.likeStatus`), если он там есть. */
+internal fun JsonElement?.likeStatusIn(): LikeStatus? =
+    mapLikeStatus(this.findFirst("likeStatus").str)
+
+internal fun BrowseEndpoint?.orNullIfBlank(): BrowseEndpoint? = this?.takeIf { it.browseId.isNotBlank() }
+
+/** Выполнить [block], при исключении записать в лог и вернуть null — парсинг не должен падать. */
+internal inline fun <T> safely(what: String, block: () -> T?): T? = try {
+    block()
+} catch (e: Exception) {
+    InnertubeLog.warn("Сбой разбора: $what", e)
+    null
+}
