@@ -55,6 +55,13 @@ interface WaveEngine {
     suspend fun shake()
     suspend fun updateSettings(settings: WaveSettings)
     fun stop()
+
+    /** Холодный старт: артисты, выбранные на онбординге. */
+    suspend fun setFavoriteArtists(artists: List<com.volna.music.domain.model.ArtistSummary>)
+    /** Импорт лайков и истории YouTube Music после входа (можно вызывать повторно). */
+    suspend fun importFromAccount()
+    /** Сбросить всю статистику волны. */
+    suspend fun resetProfile()
 }
 
 // ───────────── События воспроизведения ─────────────

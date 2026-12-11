@@ -37,4 +37,8 @@ Kotlin, Jetpack Compose, Hilt, Media3/ExoPlayer, Room, DataStore, OkHttp, kotlin
 7. Сборка: `export ANDROID_HOME=/opt/android-sdk; ./gradlew assembleDebug testDebugUnitTest --max-workers=2`.
    Параллельно собирают несколько агентов: **никогда** не запускай `./gradlew --stop` и не убивай java-процессы.
    При 429 от Maven Central — повтори с `--no-parallel`.
-8. Сеть из контейнера идёт через прокси (`/root/.ccr/README.md`); проверку TLS не отключать.
+8. Временные фейки чужих интерфейсов (чтобы Hilt собирал граф в твоём worktree) клади только в
+   `<твой пакет>/di/TempBindings.kt` с первой строкой `// TEMP: удалить при интеграции`. При интеграции они удаляются.
+9. Точки входа между модулями: `ui/screens/login/LoginScreen(onDone)` и `ui/screens/diagnostics/DiagnosticsScreen(onBack)` —
+   их реализует auth/stream, вызывает навигация ui. Сигнатуры не менять.
+10. Сеть из контейнера идёт через прокси (`/root/.ccr/README.md`); проверку TLS не отключать.
