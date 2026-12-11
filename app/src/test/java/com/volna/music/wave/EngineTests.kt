@@ -299,7 +299,8 @@ class EngineDislikeTest {
         runCurrent()
         assertTrue(rig.music.calls["radio"]!! >= 1)
         val head = rig.engine.queueForTest().take(2)
-        assertTrue("после лайка в начале очереди — треки из радио лайкнутого", head.any { it.seedKey == "like:${t.videoId}" })
+        val radio = rig.engine.graph.neighbours(t.videoId, 15).toSet()
+        assertTrue("после лайка в начале очереди — треки из радио лайкнутого", head.any { it.seedKey == "like:${t.videoId}" || it.videoId in radio })
         assertTrue(rig.engine.profile.trackAffinity(t.videoId, rig.clockMs[0]) > 0.4)
     }
 

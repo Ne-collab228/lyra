@@ -17,6 +17,7 @@ class WaveSelector(
     private val cfg: WaveConfig,
     private val profile: WaveProfile,
     private val random: Random,
+    private val graph: RadioGraph? = null,
 ) {
     fun isLikedTrack(c: Candidate): Boolean = profile.isLiked(c.videoId) || c.meta.track.likeStatus == LikeStatus.LIKE
 
@@ -27,10 +28,16 @@ class WaveSelector(
     }
 
     /** Тип слота кандидата: знакомое по аффинити, иначе по источнику (чарты/новинки/настроения) или «смежное/новое». */
-    fun classify(c: Candidate, bucket: Int, now: Long): SlotClass {
+    fun classify(c: Candidate, bucket: Int, now: Long, scorer: Scorer? = null): SlotClass {
         val m = c.meta
         val aff = profile.artistAffinity(m.artistKey, bucket, now)
         if (isLikedTrack(c) || aff > cfg.familiarAffinity || profile.trackAffinity(m.videoId, now) > 0.3) return SlotClass.FAMILIAR
+        // сосед по радио понравившихся треков — «смежное», каким бы источником он ни пришёл
+        if (scorer != null) {
+            val g = scorer.graphScore(m.videoId)
+            if (g > cfg.familiarGraph) return SlotClass.FAMILIAR
+            if (g > cfg.adjacentGraph) return SlotClass.ADJACENT
+        }
         return when (c.source) {
             CandSource.CHART -> SlotClass.CHART
             CandSource.NEW -> SlotClass.NEW
@@ -136,11 +143,17 @@ class WaveSelector(
         val last = profile.lastPlayedAt(m.videoId, m.normKey)
         when {
             level <= 4 -> {
-                val returning = params.character == WaveCharacter.FAVORITE &&
-                    (isLikedTrack(c) || profile.trackAffinity(m.videoId, now) > 0.3)
-                if (returning) {
-                    if (seqPos != null && seqPos <= cfg.favoriteReturnAfterTracks) return false
-                    if (last != null && now - last < cfg.favoriteReturnAfterDays * DAY_MS) return false
+                // положительно оценённые треки (лайк, дослушал) возвращаются через N треков сессии: на конечном каталоге
+                // антиповторы иначе выкашивают лучшее; «Любимое» возвращает раньше, «Незнакомое» не возвращает вовсе
+                val positive = isLikedTrack(c) || profile.trackAffinity(m.videoId, now) > cfg.returnAffinity
+                val returnAfter = when {
+                    !positive || params.discover -> null
+                    params.character == WaveCharacter.FAVORITE -> cfg.favoriteReturnAfterTracks
+                    else -> cfg.positiveReturnAfterTracks
+                }
+                if (returnAfter != null) {
+                    if (seqPos != null && seqPos <= returnAfter) return false
+                    if (seqPos == null && last != null && now - last < cfg.favoriteReturnAfterDays * DAY_MS) return false
                 } else {
                     if (seqPos != null && seqPos <= cfg.recentTracksGap) return false
                     if (last != null && now - last < cfg.recentDays * DAY_MS) return false
@@ -163,9 +176,12 @@ class WaveSelector(
             val alb = m.albumId
             if (alb != null) { val p = idx.albumPos[alb]; if (p != null && p < cfg.albumGap) return false }
         }
-        if (level <= 1 && params.character == WaveCharacter.DEFAULT && !params.coldStart && isNew(c)) {
+        if (level <= 1 && params.character == WaveCharacter.DEFAULT && isNew(c)) {
+            // спецификация 2.4: не более 2 новых подряд — после первых coldStartTracks треков (пока всё «новое», правило бессмысленно);
+            // доля нового в окне — после холодного старта (в нём смесь намеренно «новая»)
             val maxNew = (cfg.newMaxShare * cfg.newWindow).toInt()
-            if (idx.newInWindow + 1 > maxNew || idx.newInRow >= cfg.newMaxInRow) return false
+            val rowRuleOn = !params.coldStart || session.handedOut >= cfg.coldStartTracks
+            if ((rowRuleOn && idx.newInRow >= cfg.newMaxInRow) || (!params.coldStart && idx.newInWindow + 1 > maxNew)) return false
         }
         if (level == 0) {
             if (c.seedKey != null && c.seedKey == idx.lastSeedKey && c.source in RADIO_SOURCES) return false
@@ -182,21 +198,34 @@ class WaveSelector(
         val params = scorer.params
         val cfgK = cfg.topK
 
-        fun finish(c: Candidate, score: Double) = Pick(c, classify(c, bucket, now), score, isNew(c), level)
+        fun finish(c: Candidate, score: Double) = Pick(c, classify(c, bucket, now, scorer), score, isNew(c), level)
 
-        // ε-исследование
-        if (random.nextDouble() < cfg.epsilon && eligible.size > 1) {
+        // бусты после лайка: 2 трека из радио лайкнутого
+        val boostKeys = session.boostSeeds.filter { it.remaining - (queueSeedPicks[it.seedKey] ?: 0) > 0 }.map { it.seedKey }.toSet()
+        if (boostKeys.isNotEmpty()) {
+            // кандидаты из радио трека-сида: по seedKey или по графу соседства (трек мог попасть в пул раньше из другого источника)
+            val members = HashSet<String>()
+            for (k in boostKeys) graph?.neighbours(k.substringAfter(':'), cfg.boostNeighbours)?.let { members += it }
+            val pool = eligible.filter { it.seedKey in boostKeys || it.videoId in members }
+            if (pool.isNotEmpty()) {
+                // буст не должен навязывать плохие треки: лайк «случайного» трека не должен тянуть его кластер, если профиль против
+                val all = eligible.map { scorer.score(it) }.sorted()
+                val thr = all[((all.size - 1) * cfg.boostMinQuantile).toInt()]
+                val good = pool.map { it to scorer.score(it) }.filter { it.second >= thr }
+                if (good.isNotEmpty()) return sample(good, seq, params.temperature)?.let { finish(it.first, it.second) }
+            }
+        }
+        // ε-исследование: убывает с уверенностью профиля
+        val conf = (profile.totalEvents / cfg.matureEvents.toDouble()).coerceIn(0.0, 1.0)
+        // профиль «не работает» (скользящая доля попаданий мала при зрелом профиле) — дрейф вкуса: больше исследования
+        val failing = session.outcomes >= cfg.failMinOutcomes && session.recentHit < cfg.failHitRate && profile.totalEvents >= cfg.coldStartEvents
+        val eps = if (failing) maxOf(cfg.epsilonFailing, cfg.epsilonMin) else maxOf(cfg.epsilonMin, cfg.epsilon * (1.0 - conf))
+        if (random.nextDouble() < eps && eligible.size > 1) {
             val top = eligible.map { it to scorer.score(it) }.sortedByDescending { it.second }.take(cfg.epsilonPool)
             val (c, s) = top[random.nextInt(top.size)]
             return finish(c, s)
         }
 
-        // бусты после лайка: 2 трека из радио лайкнутого
-        val boostKeys = session.boostSeeds.filter { it.remaining - (queueSeedPicks[it.seedKey] ?: 0) > 0 }.map { it.seedKey }.toSet()
-        if (boostKeys.isNotEmpty()) {
-            val pool = eligible.filter { it.seedKey in boostKeys }
-            if (pool.isNotEmpty()) return sample(pool.map { it to scorer.score(it) }, seq, params.temperature)?.let { finish(it.first, it.second) }
-        }
         // seed-волна: смесь «радио seed / профиль»
         if (session.seedKey != null && session.seedBias > 0 && random.nextDouble() < cfg.seedMixShare * session.seedBias) {
             val pool = eligible.filter { it.seedKey == session.seedKey }
@@ -211,16 +240,24 @@ class WaveSelector(
             val good = eligible.count { scorer.settingMatch(it.meta) > 0.6 }
             scorer.neutralMatch = if (good >= cfg.settingKnownPoolMin) cfg.neutralSettingMatchRich else cfg.neutralSettingMatch
         } else scorer.neutralMatch = cfg.neutralSettingMatch
-        val scored = eligible.map { it to scorer.score(it) }
-        val byClass = scored.groupBy { classify(it.first, bucket, now) }
+        // Thompson-шум по артистам: неопределённость аффинити тем больше, чем меньше артиста слушали
+        val noise = HashMap<String, Double>()
+        fun thompson(c: Candidate): Double = noise.getOrPut(c.meta.artistKey) {
+            val sigma = cfg.thompsonScale / Math.sqrt(1.0 + profile.artistPlays(c.meta.artistKey)) * (1.0 - 0.5 * conf) * (if (failing) cfg.failExploreBoost else 1.0) * (if (settingsOn) cfg.settingsExploreFactor else 1.0)
+            sigma * gauss()
+        }
+        val scored = eligible.map { it to scorer.score(it) + thompson(it) }
+        val byClass = scored.groupBy { classify(it.first, bucket, now, scorer) }
         val quality = HashMap<SlotClass, Double>()
         for ((cl, list) in byClass) quality[cl] = list.map { it.second }.sortedDescending().take(3).average()
-        val cls = chooseClass(byClass.keys, params.mix, session, seq, quality, settingsOn)
+        val cls = chooseClass(byClass.keys, params.mix, session, seq, quality, settingsOn, if (failing) cfg.failExploreBoost else 1.0 - cfg.exploreMixDecay * conf)
         val r = sample(byClass.getValue(cls), seq, params.temperature) ?: return null
         return Pick(r.first, cls, r.second, isNew(r.first), level)
     }
 
-    private fun chooseClass(present: Set<SlotClass>, mix: com.volna.music.wave.SlotMix, session: WaveSession, seq: List<SeqItem>, quality: Map<SlotClass, Double>, settingsOn: Boolean): SlotClass {
+    private fun gauss(): Double = Math.sqrt(-2.0 * Math.log(1.0 - random.nextDouble())) * Math.cos(2 * Math.PI * random.nextDouble())
+
+    private fun chooseClass(present: Set<SlotClass>, mix: com.volna.music.wave.SlotMix, session: WaveSession, seq: List<SeqItem>, quality: Map<SlotClass, Double>, settingsOn: Boolean, exploreFactor: Double = 1.0): SlotClass {
         if (session.forcedFamiliar > 0 && SlotClass.FAMILIAR in present) return SlotClass.FAMILIAR
         if (session.forcedAdjacent > 0 && SlotClass.ADJACENT in present) return SlotClass.ADJACENT
         if (SlotClass.FAMILIAR in present && anchorNeeded(session, seq)) return SlotClass.FAMILIAR
@@ -228,7 +265,9 @@ class WaveSelector(
         val best = quality.values.max()
         val ws = classes.map {
             val q = Math.exp(((quality[it] ?: best) - best) / cfg.classQualityTemp)
-            mix.weight(it) * q * (if (settingsOn && it == SlotClass.MOOD) cfg.settingMoodBoost else 1.0)
+            // исследовательские слоты (новое/настроение/новинки/чарты) сокращаются с уверенностью профиля
+            val explore = if (it == SlotClass.FAMILIAR || it == SlotClass.ADJACENT || settingsOn) 1.0 else exploreFactor
+            mix.weight(it) * q * explore * (if (settingsOn && it == SlotClass.MOOD) cfg.settingMoodBoost else 1.0)
         }
         val total = ws.sum()
         if (total <= 0.0) return classes[random.nextInt(classes.size)]

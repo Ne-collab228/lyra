@@ -1,5 +1,6 @@
 package com.volna.music.wave.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -96,6 +97,17 @@ data class AffinityEntity(
     val strongNeg: Double,
     val lastUpdated: Long,
     val events: Int,
+    /** Счётчик событий профиля на момент lastUpdated (затухание по событиям); −1 — не задан (строки до версии 2). */
+    @ColumnInfo(defaultValue = "-1") val evStamp: Int = -1,
+)
+
+/** Граф радио (версия 2): соседи сида в порядке выдачи. rank — позиция в радио (0 — ближайший). */
+@Entity(tableName = "radio_edge", primaryKeys = ["seedId", "neighborId"], indices = [Index("seedId"), Index("fetchedAt")])
+data class RadioEdgeEntity(
+    val seedId: String,
+    val neighborId: String,
+    val rank: Int,
+    val fetchedAt: Long,
 )
 
 /** key = "t:<videoId>" | "n:<normKey>" | "a:<artistId>". until == null — навсегда. */

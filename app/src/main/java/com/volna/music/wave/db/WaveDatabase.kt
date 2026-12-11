@@ -18,9 +18,9 @@ import androidx.room.RoomDatabase
     entities = [
         TrackEntity::class, TrackTagEntity::class, ArtistEntity::class, TrackStatEntity::class, PlayEventEntity::class,
         AffinityEntity::class, BanEntity::class, QueueItemEntity::class, WaveSessionEntity::class,
-        CandidateEntity::class, MoodCategoryEntity::class, KvEntity::class,
+        CandidateEntity::class, MoodCategoryEntity::class, KvEntity::class, RadioEdgeEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class WaveDatabase : RoomDatabase() {
