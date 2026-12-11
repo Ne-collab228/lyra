@@ -1,10 +1,15 @@
+# Gradle / build
 .gradle/
 build/
+!gradle/wrapper/gradle-wrapper.jar
 local.properties
+.kotlin/
+*.apk
+*.aab
+
+# IDE
 .idea/
 *.iml
-captures/
-.externalNativeBuild/
-.cxx/
-*.keystore
-!debug.keystore
+.DS_Store
+
+# NB: keystore/ намеренно НЕ игнорируется (по решению владельца проекта).
