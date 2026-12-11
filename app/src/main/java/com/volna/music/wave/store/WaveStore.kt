@@ -55,6 +55,11 @@ interface WaveStore {
     suspend fun loadCandidates(minFetchedAt: Long): List<Candidate>
     suspend fun pruneCandidates(olderThan: Long)
 
+    /** Граф радио: seedId → соседи в порядке выдачи. */
+    suspend fun saveRadioEdges(lists: Map<String, List<String>>, at: Long)
+    suspend fun loadRadioEdges(minAt: Long): Map<String, List<String>>
+    suspend fun pruneRadioEdges(olderThan: Long)
+
     suspend fun saveSession(s: SessionSnapshot)
 
     suspend fun loadMoodCategories(): List<StoredMoodCategory>

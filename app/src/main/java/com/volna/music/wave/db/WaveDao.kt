@@ -48,6 +48,12 @@ interface WaveDao {
     suspend fun pruneTracks(olderThan: Long)
     @Query("DELETE FROM track_tag WHERE videoId NOT IN (SELECT videoId FROM track)") suspend fun pruneOrphanTags()
 
+    // граф радио
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertEdges(list: List<RadioEdgeEntity>)
+    @Query("DELETE FROM radio_edge WHERE seedId IN (:seeds)") suspend fun deleteEdgesOf(seeds: List<String>)
+    @Query("SELECT * FROM radio_edge WHERE fetchedAt >= :min ORDER BY seedId, rank") suspend fun edges(min: Long): List<RadioEdgeEntity>
+    @Query("DELETE FROM radio_edge WHERE fetchedAt < :olderThan") suspend fun pruneEdges(olderThan: Long)
+
     // сессия
     @Upsert suspend fun upsertSession(s: WaveSessionEntity)
     @Query("DELETE FROM queue_item WHERE sessionId = :id") suspend fun clearQueueOf(id: String)

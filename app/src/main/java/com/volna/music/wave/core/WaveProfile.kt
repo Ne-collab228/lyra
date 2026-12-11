@@ -17,30 +17,39 @@ data class Cell(
     val strongNeg: Double = 0.0,
     val lastUpdated: Long = 0,
     val events: Int = 0,
+    /** Значение общего счётчика событий профиля на момент [lastUpdated]; −1 — не задано (затухание по событиям не применяется). */
+    val evStamp: Int = -1,
 ) {
-    fun value(now: Long, cfg: WaveConfig): Double {
+    /** Множитель затухания по числу событий с момента [evStamp] (в прод-режиме перемножается с временным). */
+    private fun evDecay(evNow: Int, halfLifeEvents: Double): Double =
+        if (evStamp < 0 || evNow < 0 || halfLifeEvents <= 0.0) 1.0 else 0.5.pow((evNow - evStamp).coerceAtLeast(0) / halfLifeEvents)
+
+    fun value(now: Long, cfg: WaveConfig, evNow: Int = -1, hlPosEvents: Double = cfg.halfLifePosEvents, hlNegEvents: Double = cfg.halfLifeNegEvents): Double {
         val dt = (now - lastUpdated).coerceAtLeast(0)
-        return pos * decay(dt, cfg.halfLifePosDays) - neg * decay(dt, cfg.halfLifeNegDays) -
+        return pos * decay(dt, cfg.halfLifePosDays) * evDecay(evNow, hlPosEvents) -
+            neg * decay(dt, cfg.halfLifeNegDays) * evDecay(evNow, hlNegEvents) -
             strongNeg * decay(dt, cfg.halfLifeDislikeArtistDays)
     }
 
     /** Добавить вес [w] (сырой, со знаком), произошедший в момент [at]. [strong] — дизлайк артиста. */
-    fun add(w: Double, at: Long, cfg: WaveConfig, strong: Boolean = false, countEvent: Boolean = true): Cell {
+    fun add(w: Double, at: Long, cfg: WaveConfig, strong: Boolean = false, countEvent: Boolean = true, evNow: Int = -1): Cell {
         val base = if (at >= lastUpdated) {
             val dt = at - lastUpdated
             Cell(
-                pos * decay(dt, cfg.halfLifePosDays), neg * decay(dt, cfg.halfLifeNegDays),
-                strongNeg * decay(dt, cfg.halfLifeDislikeArtistDays), at, events,
+                pos * decay(dt, cfg.halfLifePosDays) * evDecay(evNow, cfg.halfLifePosEvents),
+                neg * decay(dt, cfg.halfLifeNegDays) * evDecay(evNow, cfg.halfLifeNegEvents),
+                strongNeg * decay(dt, cfg.halfLifeDislikeArtistDays), at, events, evNow,
             )
         } else this
         // Событие «из прошлого» (импорт): его вклад уже частично затух к lastUpdated.
         val age = (base.lastUpdated - at).coerceAtLeast(0)
+        val ev = if (countEvent) 1 else 0
         return if (w >= 0) {
-            base.copy(pos = base.pos + w * decay(age, cfg.halfLifePosDays), events = events + if (countEvent) 1 else 0)
+            base.copy(pos = (base.pos + w * decay(age, cfg.halfLifePosDays)).coerceAtMost(cfg.posCap), events = events + ev)
         } else if (strong) {
-            base.copy(strongNeg = base.strongNeg - w * decay(age, cfg.halfLifeDislikeArtistDays), events = events + if (countEvent) 1 else 0)
+            base.copy(strongNeg = base.strongNeg - w * decay(age, cfg.halfLifeDislikeArtistDays), events = events + ev)
         } else {
-            base.copy(neg = base.neg - w * decay(age, cfg.halfLifeNegDays), events = events + if (countEvent) 1 else 0)
+            base.copy(neg = base.neg - w * decay(age, cfg.halfLifeNegDays), events = events + ev)
         }
     }
 
@@ -137,8 +146,40 @@ class WaveProfile(private val cfg: WaveConfig) {
 
     private fun addCell(key: String, bucket: Int, w: Double, at: Long, strong: Boolean = false, countEvent: Boolean = true) {
         val ck = CellKey(key, bucket)
-        cells[ck] = (cells[ck] ?: Cell(lastUpdated = at)).add(w, at, cfg, strong, countEvent)
+        cells[ck] = (cells[ck] ?: Cell(lastUpdated = at)).add(w, at, cfg, strong, countEvent, eventCounts[0])
         dirtyCells += ck
+    }
+
+    /** Мягкое «забывание» накопленных оценок (артисты, треки, теги; сильные дизлайки не трогаем) при смене вкуса: pos и neg *= [factor]. */
+    fun forgetPositive(factor: Double) {
+        for ((k, c) in cells.entries.toList()) {
+            if (k.key == EVENTS_KEY || (c.pos <= 0.0 && c.neg <= 0.0)) continue
+            cells[k] = c.copy(pos = c.pos * factor, neg = c.neg * factor); dirtyCells += k
+        }
+    }
+
+    /**
+     * Отменить ранее применённый положительный вес [w] (Unlike): уменьшает положительную часть ячеек, не создавая «минуса»
+     * (затухание по событиям между лайком и отменой иначе оставило бы остаток).
+     */
+    fun revertWeight(artistKey: String, videoId: String, tags: Map<String, Float>, w: Double, at: Long, bucket: Int) {
+        for (b in buckets(bucket)) {
+            revertCell(CellKey("a:$artistKey", b), w, at)
+            revertCell(CellKey("t:$videoId", b), w, at)
+            for ((tag, tw) in tags) revertCell(CellKey("g:$tag", b), w * tw, at)
+        }
+    }
+
+    private fun revertCell(ck: CellKey, w: Double, at: Long) {
+        val c = cells[ck] ?: return
+        val fresh = c.add(0.0, at, cfg, countEvent = false, evNow = eventCounts[0])
+        cells[ck] = fresh.copy(pos = (fresh.pos - w).coerceAtLeast(0.0)); dirtyCells += ck
+    }
+
+    private fun shrinkPos(ck: CellKey, w: Double) {
+        val c = cells[ck] ?: return
+        if (c.pos <= 0.0) return
+        cells[ck] = c.copy(pos = c.pos / (1.0 + cfg.skipPosShrink * kotlin.math.abs(w)))
     }
 
     /**
@@ -151,7 +192,11 @@ class WaveProfile(private val cfg: WaveConfig) {
     ) {
         if (w == 0.0) return
         for (b in buckets(bucket)) {
-            if (includeArtist) addCell("a:$artistKey", b, w, at)
+            if (includeArtist) {
+                // ошибка предсказания: пропуск артиста, который нравился, сокращает накопленное «+» (переобучение, дрейф вкуса)
+                if (w < 0 && cfg.skipPosShrink > 0.0) shrinkPos(CellKey("a:$artistKey", b), w)
+                addCell("a:$artistKey", b, w, at)
+            }
             addCell("t:$videoId", b, w, at)
             for ((tag, tw) in tags) addCell("g:$tag", b, w * tw * tagFactor, at)
         }
@@ -241,14 +286,19 @@ class WaveProfile(private val cfg: WaveConfig) {
 
     /** Сырое (ненормированное) значение: 0.7·global + 0.3·ctx, если контекстная корзина «созрела». */
     fun raw(key: String, bucket: Int, now: Long): Double {
-        val g = cells[CellKey(key, 0)]?.value(now, cfg) ?: 0.0
+        val g = cells[CellKey(key, 0)]?.value(now, cfg, eventCounts[0]) ?: 0.0
         if (!useCtx(bucket)) return g
         val c = cells[CellKey(key, bucket)] ?: return g
-        return cfg.ctxGlobalShare * g + (1 - cfg.ctxGlobalShare) * c.value(now, cfg)
+        return cfg.ctxGlobalShare * g + (1 - cfg.ctxGlobalShare) * c.value(now, cfg, eventCounts[0])
     }
 
     fun artistAffinity(artistKey: String, bucket: Int, now: Long): Double = norm(raw("a:$artistKey", bucket, now))
-    fun trackAffinity(videoId: String, now: Long): Double = norm(cells[CellKey("t:$videoId", 0)]?.value(now, cfg) ?: 0.0)
+    /** Сырое (ненормированное) значение сигнала по треку с затуханием; для графа радио. */
+    fun trackRaw(videoId: String, now: Long): Double = cells[CellKey("t:$videoId", 0)]?.value(now, cfg, eventCounts[0]) ?: 0.0
+    /** То же с быстрым (по событиям) затуханием: «что нравилось недавно» — для графа радио, где важна свежесть. */
+    fun trackRawRecent(videoId: String, now: Long, halfLifeEvents: Double): Double =
+        cells[CellKey("t:$videoId", 0)]?.value(now, cfg, eventCounts[0], halfLifeEvents, halfLifeEvents) ?: 0.0
+    fun trackAffinity(videoId: String, now: Long): Double = norm(cells[CellKey("t:$videoId", 0)]?.value(now, cfg, eventCounts[0]) ?: 0.0)
     fun tagAffinity(tag: String, bucket: Int, now: Long): Double = norm(raw("g:$tag", bucket, now))
 
     /** Вектор вкуса: нормированные аффинити тегов (со знаком), без почти нулевых. */
