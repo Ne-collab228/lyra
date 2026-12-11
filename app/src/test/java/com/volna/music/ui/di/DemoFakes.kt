@@ -1,4 +1,4 @@
-// TEMP: удалить при интеграции
+// Демо-реализации для unit- и скриншот-тестов UI (бывшие временные привязки).
 package com.volna.music.ui.di
 
 import com.volna.music.di.AppScope
@@ -365,15 +365,4 @@ class DemoPlayerController @Inject constructor(
     }
     override fun setRepeat(mode: RepeatMode) { _state.update { it.copy(repeat = mode) } }
     override fun setShuffle(enabled: Boolean) { _state.update { it.copy(shuffle = enabled) } }
-}
-
-@Module
-@InstallIn(SingletonComponent::class)
-abstract class TempBindingsModule {
-    @Binds abstract fun music(impl: DemoMusicRepository): MusicRepository
-    @Binds abstract fun auth(impl: DemoAuthRepository): AuthRepository
-    @Binds abstract fun network(impl: DemoNetworkMonitor): NetworkMonitor
-    @Binds abstract fun downloads(impl: DemoDownloadRepository): DownloadRepository
-    @Binds abstract fun wave(impl: DemoWaveEngine): WaveEngine
-    @Binds abstract fun player(impl: DemoPlayerController): PlayerController
 }
