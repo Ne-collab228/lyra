@@ -91,10 +91,16 @@ if __name__ == '__main__':
     j = y.call('search', {'query': 'daft punk one more time'})
     songs = [parse_mrlir(r) for r in walk(j, 'musicResponsiveListItemRenderer')]
     pr('search', len(songs) > 0, f'{len(songs)} rows; first={songs[0] if songs else None}')
-    # filtered search: songs  (params EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D)
-    j = y.call('search', {'query': 'daft punk one more time', 'params': 'EgWKAQIIAWoMEA4QChADEAQQCRAF'})
-    songs = [parse_mrlir(r) for r in walk(j, 'musicResponsiveListItemRenderer')]
-    pr('search(songs filter)', len(songs) > 0, f'{len(songs)} rows; first={songs[0] if songs else None}')
+    # filtered search. Old suffix 'AWoMEA4QChADEAQQCRAF' (ytmusicapi) returns 0 rows for guests now;
+    # chip params taken from the guest response itself have suffix 'AWoIEAQQBRAVEBE%3D'.
+    chips = {runs(c.get('text')): c['navigationEndpoint']['searchEndpoint']['params'] for c in walk(j, 'chipCloudChipRenderer')}
+    pr('search chips (guest)', True, str(list(chips)))
+    songs = []
+    for label, params in (('songs', 'EgWKAQIIAWoIEAQQBRAVEBE%3D'), ('videos', chips.get('Videos', 'EgWKAQIQAWoIEAQQBRAVEBE%3D'))):
+        j = y.call('search', {'query': 'daft punk one more time', 'params': params})
+        songs = [parse_mrlir(r) for r in walk(j, 'musicResponsiveListItemRenderer')]
+        pr(f'search filter={label}', len(songs) > 0, f'{len(songs)} rows; first={songs[0] if songs else None}')
+        if songs: break
     vid = next((s['videoId'] for s in songs if s['videoId']), None)
     j = y.call('music/get_search_suggestions', {'input': 'daft p'})
     sug = [runs(s['searchSuggestionRenderer']['suggestion']) for s in walk(j, 'searchSuggestionsSectionRenderer') for s in s['contents'] if 'searchSuggestionRenderer' in s]
@@ -102,7 +108,7 @@ if __name__ == '__main__':
     j = y.call('next', {'videoId': vid, 'playlistId': 'RDAMVM' + vid, 'params': 'wAEB', 'isAudioOnly': True, 'tunerSettingValue': 'AUTOMIX_SETTING_NORMAL'})
     q = [parse_ptvr(r) for r in walk(j, 'playlistPanelVideoRenderer')]
     pr('next radio RDAMVM', len(q) > 1, f'{len(q)} tracks: {[x["title"] for x in q[:4]]}')
-    lyr = [t['tabRenderer']['endpoint']['browseEndpoint']['browseId'] for t in walk(j, 'tabRenderer') if 'browseEndpoint' in t.get('endpoint', {})]
+    lyr = [t['endpoint']['browseEndpoint']['browseId'] for t in walk(j, 'tabRenderer') if 'browseEndpoint' in t.get('endpoint', {})]
     pr('next tabs (lyrics/related browseIds)', bool(lyr), str(lyr))
     j = y.call('browse', {'browseId': 'FEmusic_home'})
     sh = [runs(s.get('header', {}).get('musicCarouselShelfBasicHeaderRenderer', {}).get('title')) for s in walk(j, 'musicCarouselShelfRenderer')]
