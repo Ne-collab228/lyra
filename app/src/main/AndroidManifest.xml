@@ -24,5 +24,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- модуль auth/stream: отдельная иконка «Волна · проверка» для тестового APK -->
+        <activity
+            android:name=".ui.screens.diagnostics.DiagnosticsActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_diagnostics"
+            android:label="@string/diagnostics_app_name"
+            android:theme="@style/Theme.Volna"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>
