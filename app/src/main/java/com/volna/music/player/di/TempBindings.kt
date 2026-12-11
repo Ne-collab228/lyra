@@ -39,31 +39,4 @@ object TempBindingsModule {
         override suspend fun resetProfile() {}
     }
 
-    @Provides @Singleton
-    fun musicRepository(): MusicRepository = object : MusicRepository {
-        private fun todo(): Nothing = throw UnsupportedOperationException("TEMP: MusicRepository не подключён")
-        override suspend fun home(continuation: String?) = todo()
-        override suspend fun search(query: String, filter: SearchFilter, continuation: String?) = todo()
-        override suspend fun searchSuggestions(query: String) = todo()
-        override suspend fun artist(id: String) = todo()
-        override suspend fun album(id: String) = todo()
-        override suspend fun playlist(id: String, continuation: String?) = todo()
-        override suspend fun browse(endpoint: BrowseEndpoint) = todo()
-        override suspend fun radio(videoId: String?, playlistId: String?, continuation: String?) = todo()
-        override suspend fun related(videoId: String) = todo()
-        override suspend fun lyrics(videoId: String) = todo()
-        override suspend fun track(videoId: String) = todo()
-        override suspend fun moodsAndGenres() = todo()
-        override suspend fun newReleases() = todo()
-        override suspend fun charts() = todo()
-        override suspend fun likedSongs(continuation: String?) = todo()
-        override suspend fun history() = todo()
-        override suspend fun libraryPlaylists() = todo()
-        override suspend fun libraryAlbums() = todo()
-        override suspend fun libraryArtists() = todo()
-        override suspend fun rate(videoId: String, status: LikeStatus) {}
-        override suspend fun createPlaylist(title: String) = todo()
-        override suspend fun addToPlaylist(playlistId: String, videoIds: List<String>) = todo()
-        override suspend fun removeFromPlaylist(playlistId: String, track: Track) = todo()
-    }
 }
