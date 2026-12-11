@@ -15,3 +15,5 @@ local.properties
 # NB: keystore/ намеренно НЕ игнорируется (по решению владельца проекта).
 __pycache__/
 *.pyc
+docs/research/proto/newpipe/lib/
+*.class

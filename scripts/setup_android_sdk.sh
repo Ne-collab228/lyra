@@ -4,8 +4,8 @@ set -euo pipefail
 
 ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
 CMDLINE_TOOLS_BUILD="${CMDLINE_TOOLS_BUILD:-17093898}"   # commandlinetools-linux-<build>_latest.zip
-PLATFORM="${ANDROID_PLATFORM:-android-36}"
-BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-36.0.0}"
+PLATFORM="${ANDROID_PLATFORM:-android-37.0}"
+BUILD_TOOLS="${ANDROID_BUILD_TOOLS:-37.0.0}"
 
 SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
 

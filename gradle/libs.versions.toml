@@ -1,5 +1,5 @@
 [versions]
-agp = "8.13.2"
+agp = "9.5.3"
 kotlin = "2.4.21"
 ksp = "2.3.15"
 composeBom = "2026.12.00"
@@ -14,7 +14,7 @@ serializationJson = "1.13.0"
 coroutines = "1.11.0"
 coil = "3.7.0"
 webkit = "1.18.0"
-hilt = "2.58"
+hilt = "2.61"
 hiltNavigationCompose = "1.4.0"
 coreKtx = "1.19.1"
 junit = "4.13.2"
@@ -53,7 +53,6 @@ junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
