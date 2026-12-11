@@ -234,3 +234,177 @@ Collapsing toolbar: фото уходит с parallax 0.5, заголовок з
 #### I. Профиль/Настройки
 Аккаунт (аватар 72dp), Воспроизведение (качество стрима, нормализация громкости, кроссфейд 0–12 с, автозапуск при открытии — выкл), Внешний вид (тема: системная/тёмная/светлая, анимация волны: полная/упрощённая/выкл), Хранилище (кэш/загрузки), О приложении.
 
+---
+
+### 2.3 Дизайн-система «Волна»
+
+Название темы: **VolnaTheme**. Основа — Material 3 `ColorScheme` + расширение `VolnaColors` (CompositionLocal) для токенов, которых нет в M3.
+
+#### Цвет — тёмная тема (основная)
+
+Свой акцент — **«Лагуна»**: бирюзово-аквамариновый с градиентным партнёром фиолетовым (вместо жёлтого Яндекса; визуальный образ «воды/волны»).
+
+| Токен | Hex | Назначение |
+|---|---|---|
+| background | `#0B0D12` | фон приложения |
+| surface | `#12151C` | базовые поверхности |
+| surfaceContainer | `#191D26` | карточки, нижнее меню |
+| surfaceContainerHigh | `#222733` | шторки, чипы |
+| surfaceContainerHighest | `#2C3241` | поля ввода, выделение |
+| onSurface | `#F2F4F8` | основной текст |
+| onSurfaceVariant | `#A3AABB` | вторичный текст (контраст ≥ 4.5:1 на surface) |
+| outline / outlineVariant | `#3A4152` / `#262B38` | границы, разделители |
+| primary (акцент) | `#2EE6C5` | кнопки, активные элементы, прогресс |
+| onPrimary | `#04201B` | текст на акценте |
+| primaryContainer | `#0F4A40` | выбранные чипы, фоны акцента |
+| secondary | `#8B7CFF` | второй цвет волны, ссылки |
+| tertiary | `#FF6F91` | лайк (сердце), предупреждающие акценты |
+| error | `#FF5A5F` | ошибки |
+| scrim | `#000000` @ 56% | затемнение шторок |
+
+Градиент волны (дефолтный, пока нет данных о вкусе): `#2EE6C5 → #5B8CFF → #8B7CFF`. Персональный оттенок волны: из топ-N артистов/обложек коллекции берутся 2–3 доминантных цвета (Palette), приводятся к OKLCH L=0.72, C=0.14 — чтобы не получилось грязных или слишком ярких цветов; hue-сдвиг ±20° при смене трека.
+
+Палитра плиток жанров (8 цветов, насыщенность приглушена, текст белый): `#3D5AFE`, `#8E24AA`, `#00897B`, `#E64A19`, `#C2185B`, `#5E35B1`, `#00838F`, `#6D4C41`.
+
+#### Цвет — светлая тема (опционально)
+
+background `#F7F8FB`, surface `#FFFFFF`, surfaceContainer `#EEF1F6`, onSurface `#11141B`, onSurfaceVariant `#5A6275`, primary `#00A88E` (на белом для текста использовать `#007A67`), onPrimary `#FFFFFF`, secondary `#6A5CF0`, tertiary `#E0457A`. Hero волны в светлой теме остаётся тёмным (контраст белого текста).
+
+#### Типографика
+
+Шрифт: **Manrope** (SIL OFL, свободный; кириллица, variable font) — заголовки и UI; тексты — также Manrope (альтернатива: Inter). Подключение через `res/font` (variable, оси wght 400–800). Не использовать YS-шрифты.
+
+| Стиль | Размер/межстр. | Вес | Применение |
+|---|---|---|---|
+| displayMedium | 34/40 | 800 | заголовок артиста, hero |
+| headlineSmall | 24/30 | 700 | заголовки экранов, название альбома |
+| titleLarge | 20/26 | 700 | заголовки секций |
+| titleMedium | 16/22 | 600 | название трека в списке, кнопки |
+| bodyLarge | 16/24 | 500 | основной текст |
+| bodyMedium | 14/20 | 500 | подписи, артист |
+| labelLarge | 14/20 | 700 | кнопки, чипы |
+| labelSmall | 11/14 | 600 | табы нижнего меню, метки |
+| lyrics | 24/34 | 800 | текст песни (кастом) |
+
+Цифры времени — `fontFeatureSettings = "tnum"` (табличные, без «прыжков»). Поддержка системного масштаба шрифта до 200% (проверять мини-плеер и нижнее меню, ограничивать labelSmall до 1.3×).
+
+#### Скругления (shapes)
+
+| Токен | dp | Где |
+|---|---|---|
+| extraSmall | 8 | бейджи, мелкие превью |
+| small | 12 | обложки в списках, поле ввода |
+| medium | 16 | карточки, плитки жанров, обложки в лентах |
+| large | 24 | обложка в плеере, мини-плеер (20), карточки hero |
+| extraLarge | 28 | WaveHero, шторки (верх) |
+| full | 50% | кнопки play, чипы, аватары, артисты |
+
+#### Отступы и размеры
+
+Шкала: 4, 8, 12, 16, 20, 24, 32, 40. Поля экрана 16; между секциями 28; заголовок секции → лента 12; элементы ленты 12. Минимальная зона касания 48×48 dp. Иконки 24 (в плеере 28, транспорт 32/40). Нижнее меню 64 dp, mini-player 64 dp, TopBar 56 dp.
+
+#### Тени и глубина
+
+Минимум теней — на тёмной теме глубина через цвет поверхности (tonal elevation). Исключения: обложка в плеере — «цветное свечение» `blur 40dp, offset y=16dp, color = dominant @ 35%` (рисовать `drawBehind` или RenderEffect на API 31+, иначе радиальный градиент). Мини-плеер и шторки: elevation 0, граница 1 dp `outlineVariant` @ 60%. Стекло (blur) только для мини-плеера и TopBar на API 31+ (`Modifier.blur`/RenderEffect), на старых — непрозрачная заливка.
+
+#### Анимации и микровзаимодействия
+
+| Событие | Параметры |
+|---|---|
+| Переход вкладок | fade-through 200 мс (`FastOutSlowIn`) |
+| Мини-плеер → плеер | shared element (обложка, название), `spring(dampingRatio 0.85, stiffness 380)` ≈ 350 мс |
+| Смена трека | кроссфейд обложки 300 мс, фон — 600 мс |
+| Лайк | spring 0.4, частицы 6–8 шт, haptic `CONFIRM` |
+| Нажатие карточки | scale 0.97, 100 мс |
+| Чипы волны | scale 1.04 + цвет 150 мс, haptic `CLOCK_TICK` |
+| Прогресс-бар | thumb растёт 12→16 dp при drag, 120 мс; haptic при перемотке отключён |
+| Play/Pause | морфинг иконки `AnimatedVectorDrawable`/Lottie-free, 220 мс |
+| Списки | `animateItem()` на изменения, fade-in загрузки 150 мс |
+| Reduce motion | при `ANIMATOR_DURATION_SCALE==0` или опции «упрощённая» — без шейдера, статичный градиент |
+
+#### Анимированный фон «Моей волны» (свой вариант, AGSL)
+
+Концепция «Приливы» (не копия яндексовской формы): 3–4 слоя мягких, перетекающих горизонтальных волн-полос с градиентом, поверх которых лёгкие «блики» (caustics). Никаких звёзд/лучей/блобов как у референса; фирменная форма — **синусоидальные ленты**, склеенные в метаболл-подобное свечение внизу.
+
+Реализация:
+- `RuntimeShader` (AGSL, API 33+) в `Modifier.drawWithCache` + `ShaderBrush`; на API 31–32 — упрощённая Canvas-версия (3 `Path` с cubicTo и линейными градиентами, blur через `RenderEffect` не нужен); на API < 31 — статичный градиент.
+- Uniforms: `float2 resolution`, `float time` (из `withFrameNanos`, ограничение 30 fps при фоне на неактивном экране), `float level` (0..1 — энергия трека), `float pulse` (0..1 импульс при лайке/ударе), `float3 c1, c2, c3` (цвета).
+- Источник `level`: `android.media.audiofx.Visualizer` (требует RECORD_AUDIO, нет в ExoPlayer по умолчанию) → недоступно без разрешения, поэтому план Б: **псевдо-энергия** из BPM/Energy метаданных + сглаженная синусоида; план В: `AudioProcessor` в ExoPlayer, считающий RMS PCM-буфера (без разрешений) — рекомендуется, `level = smooth(rms)`.
+- Лайк: `pulse` ставится в 1, затухает exp(−3t); цвета на 300 мс смещаются к tertiary и обратно.
+
+Набросок AGSL:
+```glsl
+uniform float2 resolution; uniform float time; uniform float level; uniform float pulse;
+uniform float3 c1; uniform float3 c2; uniform float3 c3;
+half4 main(float2 fc) {
+  float2 uv = fc / resolution;
+  float amp = 0.04 + 0.06 * level + 0.05 * pulse;
+  float w1 = sin(uv.x * 6.0 + time * 0.7)  * amp;
+  float w2 = sin(uv.x * 9.0 - time * 0.5 + 1.7) * amp * 0.7;
+  float w3 = sin(uv.x * 4.0 + time * 0.3 + 3.1) * amp * 1.2;
+  float y = uv.y;
+  float b1 = smoothstep(0.0, 0.35, 1.0 - abs(y - (0.65 + w1)) * 2.2);
+  float b2 = smoothstep(0.0, 0.30, 1.0 - abs(y - (0.50 + w2)) * 2.6);
+  float b3 = smoothstep(0.0, 0.40, 1.0 - abs(y - (0.35 + w3)) * 2.0);
+  float3 col = mix(float3(0.04,0.05,0.07), c1, b1 * 0.9);
+  col = mix(col, c2, b2 * 0.8);
+  col = mix(col, c3, b3 * 0.7);
+  col += pulse * 0.12;
+  return half4(col, 1.0);
+}
+```
+(Шейдер-набросок, нужен тюнинг; шум/зерно добавить по `fract(sin(dot(fc, ...)))` на 2–3%.)
+Производительность: разрешение фона 0.5× (рисуем в offscreen/`graphicsLayer` + scale), не перерисовывать при невидимом экране (`LifecycleResumeEffect`), на ночном энергосбережении — упрощённый режим. Цель: < 2 мс GPU на кадр.
+
+### 2.4 Компоненты: Material 3 vs кастом
+
+| Задача | Компонент | Тип |
+|---|---|---|
+| Каркас | `Scaffold`, `NavigationBar` + `NavigationBarItem` (кастомный стиль, индикатор-пилюля акцента 32dp) | M3 + настройка |
+| Навигация | Navigation Compose, мульти-backstack, `NavHost` + shared transitions (`SharedTransitionLayout`) | Compose |
+| TopBar | `TopAppBar` / `LargeTopAppBar` со scrollBehavior; прозрачный на артисте | M3 + кастом (collapsing hero) |
+| Табы Главной | `SecondaryTabRow` / кастомный pill-segmented | кастом |
+| Чипы | `FilterChip`, `AssistChip`, `FlowRow` | M3 |
+| Шторки | `ModalBottomSheet` (настройки волны, очередь, меню трека) | M3 |
+| Кнопки | `FilledTonalButton`, `Button`, `IconButton`, `FilledIconButton` (play) | M3 |
+| Поле поиска | `SearchBar`/`DockedSearchBar` либо кастомный `BasicTextField` | M3/кастом |
+| Списки | `LazyColumn`, `LazyRow`, `LazyVerticalGrid`; reorderable для очереди | Compose + lib |
+| Слайдер | `Slider` с кастомными track/thumb (4 dp, thumb 12/16) | M3 + кастом |
+| Диалоги/сообщения | `AlertDialog`, `SnackbarHost` (отмена дизлайка) | M3 |
+| Картинки | Coil 3 `AsyncImage`, `Palette` для цветов обложек | библиотеки |
+| Плеер | Media3 (ExoPlayer, MediaSession, MediaLibraryService), `Pager` для обложек | Media3 |
+| **WaveHero** | Canvas + `RuntimeShader` AGSL | **кастом** |
+| **WaveVisualizer overlay** (в плеере) | тот же шейдер, alpha 0.35 | **кастом** |
+| **NowPlaying** (градиент по обложке, жесты, shared element) | `AnchoredDraggable`/`draggable` + `SharedTransitionLayout` | **кастом** |
+| **MiniPlayer** (свайп-смена трека, прогресс-линия) | HorizontalPager + кастомный Surface | **кастом** |
+| **LikeButton** (частицы, spring) | Canvas + `Animatable` | **кастом** |
+| **LyricsView** (синхр. строки, автоскролл, seek) | `LazyColumn` + кастом | **кастом** |
+| **ArtistHeader** (parallax, collapsing) | `nestedScroll` + `graphicsLayer` | **кастом** |
+| **GenreTile** (цветные плитки) | `Card` + градиент | лёгкий кастом |
+| Скелетоны | `Modifier.shimmer()` (свой, на `rememberInfiniteTransition`) | кастом |
+| Haptics | `LocalHapticFeedback`, `HapticFeedbackType` | Compose |
+
+### 2.5 Реализация и доступность (кратко)
+
+- Состояние: unidirectional (ViewModel + StateFlow), единый `PlayerState` (трек, прогресс, очередь, wave-режим), общий для мини-плеера, плеера и hero.
+- Edge-to-edge, `WindowInsets`, предиктивный «назад» (Android 14+), поддержка foldables (двухпанельный Library/Detail при ширине ≥ 600 dp).
+- Доступность: `contentDescription` на всех иконках, роли для Slider (`stateDescription` «1:23 из 3:45»), контраст ≥ 4.5:1, фокус/TalkBack-порядок плеера, настройка «упрощённая анимация».
+- Тестирование: Compose UI tests + скриншотные (Paparazzi/Roborazzi) для плеера, мини-плеера, шторки волны в тёмной/светлой темах и 3 размерах шрифта.
+
+### 2.6 Что осознанно отличает «Волну» от референса
+
+| Яндекс Музыка | Волна |
+|---|---|
+| Жёлтый акцент, фирменная звезда/импульс | Бирюзовый акцент «Лагуна» + фиолетовый, формы — синусоидальные ленты |
+| YS Text/Display | Manrope (OFL) |
+| Настройка волны внутри карусели (критикуется) | Кнопка «Настроить» всегда видна + чипы текущих параметров + доступ из плеера |
+| Крупные «ИИ-описания» | Минимализм, без обязательных ИИ-блоков |
+| Автозапуск при открытии | Только по явному действию |
+| Иконки Яндекса | Material Symbols Rounded + 1 кастомная иконка волны (собственная) |
+
+### 2.7 Открытые вопросы / что проверить на живом приложении
+
+1. Точный состав нижнего меню референса в конце 2026 (источники не подтверждают) — сверить по скриншотам.
+2. Расположение кнопки настроек волны в актуальной версии (по статьям — меняется между версиями).
+3. Возможность реализации `level` из аудио в ExoPlayer без RECORD_AUDIO (AudioProcessor — проверить на DRM/YouTube-стримах: при адаптивном стриминге через стороннюю библиотеку извлечения PCM доступен в `AudioProcessor`).
+4. Лицензионные ограничения YouTube Music (ToS) на показ обложек/видео — вне рамок UI, но влияет на кэширование и фон.
