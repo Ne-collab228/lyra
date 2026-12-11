@@ -1,0 +1,716 @@
+package com.volna.music.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionToken
+import com.google.common.collect.ImmutableList
+import com.volna.music.di.AppScope
+import com.volna.music.domain.DownloadRepository
+import com.volna.music.domain.DownloadStatus
+import com.volna.music.domain.MusicRepository
+import com.volna.music.domain.NetworkMonitor
+import com.volna.music.domain.PlaybackEvent
+import com.volna.music.domain.PlaybackEventBus
+import com.volna.music.domain.PlaybackReporter
+import com.volna.music.domain.PlayerController
+import com.volna.music.domain.PlayerState
+import com.volna.music.domain.QueueSource
+import com.volna.music.domain.RepeatMode
+import com.volna.music.domain.SettingsRepository
+import com.volna.music.domain.WaveEngine
+import com.volna.music.domain.WaveSeed
+import com.volna.music.domain.WaveSettings
+import com.volna.music.domain.model.LikeStatus
+import com.volna.music.domain.model.Track
+import com.volna.music.player.source.NoStreamException
+import com.volna.music.player.source.VolnaDataSourceFactory
+import com.volna.music.player.source.VolnaLoadErrorPolicy
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Реализация [PlayerController]. Владеет единственным ExoPlayer процесса; сервис [PlaybackService] строит
+ * MediaSession поверх [sessionPlayer]. Все обращения к ExoPlayer — на главном потоке (публичные методы
+ * сами переключаются).
+ *
+ * Зеркало очереди [tracks] всегда обновляется ДО изменения плеера: слушатели ExoPlayer вызываются синхронно.
+ */
+@Singleton
+class PlayerControllerImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
+    @AppScope private val appScope: CoroutineScope,
+    dataSourceFactory: VolnaDataSourceFactory,
+    private val waveEngine: WaveEngine,
+    private val music: MusicRepository,
+    private val bus: PlaybackEventBus,
+    private val downloads: DownloadRepository,
+    private val network: NetworkMonitor,
+    private val settings: SettingsRepository,
+    reporter: PlaybackReporter,
+    val sleepTimer: SleepTimer,
+    json: Json,
+) : PlayerController {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val snapshotStore = QueueSnapshotStore(File(context.filesDir, "player/queue.json"), json)
+
+    private val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setLooper(Looper.getMainLooper())
+        .setMediaSourceFactory(
+            DefaultMediaSourceFactory(dataSourceFactory.create()).setLoadErrorHandlingPolicy(VolnaLoadErrorPolicy()),
+        )
+        .setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+            /* handleAudioFocus = */ true,
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_NETWORK)
+        .build()
+
+    /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
+    val sessionPlayer: Player = SessionPlayer(player)
+
+    private val _state = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    // ───── состояние очереди (только главный поток) ─────
+    private val tracks = ArrayList<Track>()
+    private var source: QueueSource? = null
+    private var waveSettings: WaveSettings? = null
+    private val waveMode get() = source is QueueSource.Wave
+    private var waveLoading = false
+    private var errorMessage: String? = null
+    private var consecutiveErrors = 0
+    private var pendingLeave: LeaveKind? = null
+    private var lastDurationMs = 0L
+    private var downloadedIds: Set<String> = emptySet()
+    private val likeOverrides = HashMap<String, LikeStatus>()
+    private var userTouched = false
+
+    private var waveStartJob: Job? = null
+    private var nextJob: Job? = null
+    private var tickerJob: Job? = null
+    private var restoreJob: Job? = null
+    private var tickCount = 0
+
+    private var session: MediaSession? = null
+    private var binder: MediaController? = null
+    private var lastButtonsKey: Pair<String?, LikeStatus>? = null
+
+    private val tracker = PlaybackTracker(
+        bus = bus,
+        reporter = reporter,
+        sendHistory = { settings.settings.value.sendHistoryToYoutube },
+        scope = appScope,
+    )
+
+    private val feeder = WaveFeeder(
+        engine = waveEngine,
+        scope = scope,
+        queue = object : WaveQueue {
+            override fun ahead(): Int = (player.mediaItemCount - 1 - player.currentMediaItemIndex).coerceAtLeast(0)
+            override fun append(tracks: List<Track>) = appendTracks(tracks)
+        },
+        onError = { e ->
+            errorMessage = if (!network.isOnline.value) "Нет сети: не удалось получить следующие треки волны"
+            else "Не удалось получить следующие треки волны"
+            publish()
+        },
+    )
+
+    init {
+        player.addListener(PlayerListener())
+        scope.launch { downloads.downloads.collect { list ->
+            downloadedIds = list.filter { it.status == DownloadStatus.DONE }.mapTo(HashSet()) { it.track.videoId }
+            publish()
+        } }
+        scope.launch { bus.events.collect(::onBusEvent) }
+        scope.launch { network.isOnline.collect { if (it) feeder.refill() } }
+        scope.launch { sleepTimer.fired.collect { player.pause() } }
+        scope.launch { sleepTimer.state.map { it is SleepTimerState.EndOfTrack }.distinctUntilChanged()
+            .collect { player.pauseAtEndOfMediaItems = it } }
+        restoreJob = scope.launch { restore() }
+    }
+
+    // ───────────── PlayerController ─────────────
+
+    override fun playQueue(tracks: List<Track>, startIndex: Int, source: QueueSource) = onMain {
+        if (tracks.isEmpty()) return@onMain
+        userTouched = true
+        replaceQueue(tracks, startIndex.coerceIn(0, tracks.size - 1), source, waveSettings = null)
+        startPlayback()
+    }
+
+    override fun playWave(seed: WaveSeed, settings: WaveSettings?) = onMain {
+        userTouched = true
+        val ws = settings ?: this.settings.settings.value.wave
+        waveStartJob?.cancel()
+        nextJob?.cancel()
+        waveLoading = true
+        errorMessage = null
+        publish()
+        waveStartJob = scope.launch {
+            try {
+                val initial = feeder.start(seed, ws)
+                waveLoading = false
+                replaceQueue(initial, 0, QueueSource.Wave(seed), ws, keepFeeder = true)
+                startPlayback()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                waveLoading = false
+                errorMessage = if (!network.isOnline.value) "Нет сети: волна недоступна, пока нет скачанных треков"
+                else "Не удалось запустить волну"
+                publish()
+            }
+        }
+    }
+
+    override fun togglePlayPause() = onMain {
+        userTouched = true
+        ensureService()
+        val st = player.playbackState
+        if (player.mediaItemCount == 0) return@onMain
+        if (player.playWhenReady && st != Player.STATE_ENDED && st != Player.STATE_IDLE) {
+            player.pause()
+        } else {
+            errorMessage = null
+            if (st == Player.STATE_IDLE) player.prepare()
+            if (st == Player.STATE_ENDED) player.seekTo(0, 0)
+            player.play()
+        }
+    }
+
+    override fun next() = onMain { userTouched = true; skipForward(LeaveKind.SKIPPED) }
+
+    override fun previous() = onMain {
+        userTouched = true
+        if (player.currentPosition > PREVIOUS_RESTART_THRESHOLD_MS || !player.hasPreviousMediaItem()) {
+            player.seekTo(0)
+        } else {
+            leaving(LeaveKind.SILENT) { player.seekToPreviousMediaItem() }
+        }
+        player.play()
+    }
+
+    override fun seekTo(positionMs: Long) = onMain { player.seekTo(positionMs.coerceAtLeast(0)); publish() }
+
+    override fun skipToIndex(index: Int) = onMain {
+        if (index !in tracks.indices) return@onMain
+        userTouched = true
+        errorMessage = null
+        leaving(LeaveKind.SKIPPED) { player.seekTo(index, 0) }
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
+    }
+
+    override fun playNext(track: Track) = onMain {
+        if (tracks.isEmpty()) { playQueue(listOf(track)); return@onMain }
+        val at = (player.currentMediaItemIndex + 1).coerceIn(0, tracks.size)
+        tracks.add(at, track)
+        player.addMediaItem(at, TrackMapper.toMediaItem(track))
+        persist()
+    }
+
+    override fun addToQueue(tracks: List<Track>) = onMain {
+        if (tracks.isEmpty()) return@onMain
+        if (this.tracks.isEmpty()) { playQueue(tracks); return@onMain }
+        this.tracks.addAll(tracks)
+        player.addMediaItems(tracks.map(TrackMapper::toMediaItem))
+        persist()
+    }
+
+    override fun removeFromQueue(index: Int) = onMain {
+        if (index !in tracks.indices) return@onMain
+        tracks.removeAt(index)
+        leaving(LeaveKind.SILENT) { player.removeMediaItem(index) }
+        if (tracks.isEmpty()) { source = null; feeder.stop() }
+        persist()
+        if (waveMode) feeder.refill()
+    }
+
+    override fun moveInQueue(from: Int, to: Int) = onMain {
+        if (from !in tracks.indices || to !in tracks.indices || from == to) return@onMain
+        tracks.add(to, tracks.removeAt(from))
+        player.moveMediaItem(from, to)
+        persist()
+    }
+
+    override fun setRepeat(mode: RepeatMode) = onMain {
+        // В волне «повторить всё» бессмысленно: очередь бесконечна.
+        val effective = if (waveMode && mode == RepeatMode.ALL) RepeatMode.OFF else mode
+        player.repeatMode = when (effective) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
+        publish()
+    }
+
+    override fun setShuffle(enabled: Boolean) = onMain {
+        if (waveMode) return@onMain // порядок волны определяет движок
+        player.shuffleModeEnabled = enabled
+        publish()
+    }
+
+    // ───────────── Для сервиса/уведомления ─────────────
+
+    /** Лайк из уведомления: то же, что делает UI (MusicRepository.rate + событие в шину). */
+    fun toggleLikeCurrent() = onMain {
+        val t = currentTrack() ?: return@onMain
+        val now = likeOverrides[t.videoId] ?: t.likeStatus
+        if (now == LikeStatus.LIKE) rate(t, LikeStatus.NONE) else rate(t, LikeStatus.LIKE)
+    }
+
+    fun dislikeCurrent() = onMain {
+        val t = currentTrack() ?: return@onMain
+        val now = likeOverrides[t.videoId] ?: t.likeStatus
+        if (now == LikeStatus.DISLIKE) {
+            rate(t, LikeStatus.NONE)
+        } else {
+            rate(t, LikeStatus.DISLIKE)
+            // Дизлайк — это и «не играть дальше»; отдельное Skipped не нужно, событие Disliked уже сказало всё.
+            skipForward(LeaveKind.SILENT)
+        }
+    }
+
+    internal fun attachSession(session: MediaSession?) {
+        this.session = session
+        lastButtonsKey = null
+        updateButtons()
+    }
+
+    internal fun onServiceDestroyed() = onMain {
+        persist()
+        session = null
+    }
+
+    /** Для возобновления по кнопке гарнитуры после смерти процесса. */
+    internal suspend fun awaitRestored() { restoreJob?.join() }
+
+    /** MediaItem текущей очереди с позицией — для MediaSession.Callback.onPlaybackResumption. */
+    internal fun resumptionItems(): Triple<List<MediaItem>, Int, Long>? {
+        if (tracks.isEmpty()) return null
+        return Triple(tracks.map(TrackMapper::toMediaItem), player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition)
+    }
+
+    internal fun isPlayingOrWillPlay(): Boolean = player.playWhenReady
+
+    internal fun pauseForServiceStop() = onMain { player.pause(); persist() }
+
+    // ───────────── Очередь ─────────────
+
+    private fun replaceQueue(newTracks: List<Track>, startIndex: Int, newSource: QueueSource, waveSettings: WaveSettings?, keepFeeder: Boolean = false) {
+        // Текущий трек покидается вручную: Skipped/Completed считаем ДО замены (позиция ещё актуальна).
+        tracker.left(LeaveKind.SKIPPED, player.currentPosition, effectiveDuration())
+        nextJob?.cancel()
+        if (!keepFeeder) {
+            waveStartJob?.cancel()
+            feeder.stop()
+        }
+        source = newSource
+        this.waveSettings = waveSettings
+        errorMessage = null
+        consecutiveErrors = 0
+        tracks.clear()
+        tracks.addAll(newTracks)
+        player.shuffleModeEnabled = if (newSource is QueueSource.Wave) false else player.shuffleModeEnabled
+        if (newSource is QueueSource.Wave && player.repeatMode == Player.REPEAT_MODE_ALL) player.repeatMode = Player.REPEAT_MODE_OFF
+        player.setMediaItems(newTracks.map(TrackMapper::toMediaItem), startIndex, 0L)
+    }
+
+    private fun startPlayback() {
+        ensureService()
+        player.prepare()
+        player.play()
+        persist()
+    }
+
+    private fun appendTracks(more: List<Track>) {
+        if (more.isEmpty() || !waveMode) return
+        tracks.addAll(more)
+        player.addMediaItems(more.map(TrackMapper::toMediaItem))
+        trimWaveHistory()
+        persist()
+        publish()
+    }
+
+    /** Храним ограниченную историю волны для «Назад». */
+    private fun trimWaveHistory() {
+        while (player.currentMediaItemIndex > WAVE_HISTORY_LIMIT && tracks.isNotEmpty()) {
+            tracks.removeAt(0)
+            player.removeMediaItem(0)
+        }
+    }
+
+    private fun skipForward(kind: LeaveKind) {
+        if (tracks.isEmpty()) return
+        errorMessage = null
+        val hasNext = if (waveMode) player.currentMediaItemIndex < tracks.size - 1 else player.hasNextMediaItem()
+        if (hasNext) {
+            leaving(kind) { player.seekToNextMediaItem() }
+            player.play()
+            if (waveMode) feeder.refill()
+        } else if (waveMode) {
+            // В волне «следующий» всегда возможен: ждём (или запрашиваем) трек у движка.
+            if (nextJob?.isActive == true) return
+            nextJob = scope.launch {
+                waveLoading = true
+                publish()
+                val ok = try { feeder.ensureNext() } finally { waveLoading = false }
+                if (ok) {
+                    leaving(kind) { player.seekToNextMediaItem() }
+                    player.play()
+                }
+                publish()
+            }
+        }
+    }
+
+    /** Намерение «как мы покидаем трек» живёт ровно на время вызова плеера (слушатели вызываются синхронно). */
+    private inline fun leaving(kind: LeaveKind, block: () -> Unit) {
+        pendingLeave = kind
+        try { block() } finally { pendingLeave = null }
+    }
+
+    private fun effectiveDuration(): Long =
+        player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: lastDurationMs.takeIf { it > 0 } ?: currentTrack()?.durationMs ?: 0L
+
+    private fun currentTrack(): Track? = tracks.getOrNull(player.currentMediaItemIndex)
+
+    // ───────────── Ошибки ─────────────
+
+    private fun handlePlayerError(error: PlaybackException) {
+        val cause = generateSequence<Throwable>(error) { it.cause }
+        val message = when {
+            cause.any { it is NoStreamException } -> "Нет сети, а этот трек не скачан"
+            !network.isOnline.value -> "Нет сети, а этот трек не скачан"
+            cause.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull() != null ->
+                "Трек сейчас недоступен (HTTP ${cause.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().first().responseCode})"
+            else -> "Не удалось воспроизвести трек"
+        }
+        errorMessage = message
+        consecutiveErrors++
+        val offline = !network.isOnline.value
+        val from = player.currentMediaItemIndex
+        // Следующий доступный: офлайн — ближайший скачанный, онлайн — просто следующий.
+        val target = ((from + 1) until tracks.size).firstOrNull { !offline || tracks[it].videoId in downloadedIds }
+        if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS && target != null) {
+            leaving(LeaveKind.SILENT) { player.seekTo(target, 0) }
+            player.prepare()
+            player.play()
+        } else if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS && waveMode && !offline) {
+            scope.launch {
+                if (feeder.ensureNext()) {
+                    leaving(LeaveKind.SILENT) { player.seekTo(from + 1, 0) }
+                    player.prepare()
+                    player.play()
+                }
+                publish()
+            }
+        } else if (offline) {
+            errorMessage = "Нет сети, а в очереди нет скачанных треков"
+        }
+        publish()
+    }
+
+    // ───────────── Слушатель плеера ─────────────
+
+    private inner class PlayerListener : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publish()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                consecutiveErrors = 0
+                errorMessage = null
+                tracker.playing()
+                startTicker()
+            } else {
+                stopTicker()
+                persist()
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            lastDurationMs = 0L
+            val t = currentTrack()
+            if (t != null && mediaItem != null) {
+                tracker.trackSelected(t, source)
+                if (player.isPlaying) tracker.playing()
+            }
+            if (waveMode) {
+                feeder.refill()
+                trimWaveHistory()
+            }
+            persist()
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            val itemChanged = oldPosition.mediaItemIndex != newPosition.mediaItemIndex ||
+                reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+            if (!itemChanged || tracker.currentTrack == null) return
+            val kind = when (reason) {
+                Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> LeaveKind.ENDED
+                Player.DISCONTINUITY_REASON_REMOVE -> pendingLeave ?: LeaveKind.SILENT
+                else -> pendingLeave ?: LeaveKind.SKIPPED
+            }
+            pendingLeave = null
+            tracker.left(kind, oldPosition.positionMs, lastDurationMs.takeIf { it > 0 } ?: tracker.currentTrack?.durationMs ?: 0L)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                player.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { lastDurationMs = it }
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                // Последний трек очереди доигран: перехода нет, событие завершения выдаём здесь.
+                tracker.left(LeaveKind.ENDED, player.duration.takeIf { it > 0 } ?: lastDurationMs, effectiveDuration())
+                if (waveMode) feeder.refill()
+                persist()
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleepTimer.onTrackEnded()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) = persist()
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = persist()
+
+        override fun onPlayerError(error: PlaybackException) = handlePlayerError(error)
+    }
+
+    // ───────────── Лайки ─────────────
+
+    private fun rate(track: Track, status: LikeStatus) {
+        val previous = likeOverrides[track.videoId] ?: track.likeStatus
+        val src = source
+        bus.emit(
+            when (status) {
+                LikeStatus.LIKE -> PlaybackEvent.Liked(track, src)
+                LikeStatus.DISLIKE -> PlaybackEvent.Disliked(track, src)
+                LikeStatus.NONE -> PlaybackEvent.Unliked(track, src)
+            },
+        )
+        appScope.launch {
+            runCatching { music.rate(track.videoId, status) }.onFailure {
+                withContext(Dispatchers.Main.immediate) {
+                    likeOverrides[track.videoId] = previous
+                    publish()
+                }
+            }
+        }
+    }
+
+    private fun onBusEvent(e: PlaybackEvent) {
+        when (e) {
+            is PlaybackEvent.Liked -> likeOverrides[e.track.videoId] = LikeStatus.LIKE
+            is PlaybackEvent.Unliked -> likeOverrides[e.track.videoId] = LikeStatus.NONE
+            is PlaybackEvent.Disliked -> likeOverrides[e.track.videoId] = LikeStatus.DISLIKE
+            else -> return
+        }
+        publish()
+    }
+
+    private fun updateButtons() {
+        val s = session ?: return
+        val t = currentTrack()
+        val like = t?.let { likeOverrides[it.videoId] ?: it.likeStatus } ?: LikeStatus.NONE
+        val key = t?.videoId to like
+        if (key == lastButtonsKey) return
+        lastButtonsKey = key
+        val dislikeBtn = CommandButton.Builder(
+            if (like == LikeStatus.DISLIKE) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED,
+        ).setDisplayName("Не нравится").setSessionCommand(SessionCommand(ACTION_DISLIKE, android.os.Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY).build()
+        val likeBtn = CommandButton.Builder(
+            if (like == LikeStatus.LIKE) CommandButton.ICON_THUMB_UP_FILLED else CommandButton.ICON_THUMB_UP_UNFILLED,
+        ).setDisplayName("Нравится").setSessionCommand(SessionCommand(ACTION_LIKE, android.os.Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY).build()
+        s.setMediaButtonPreferences(ImmutableList.of(dislikeBtn, likeBtn))
+    }
+
+    // ───────────── Состояние ─────────────
+
+    private fun publish() {
+        val idx = player.currentMediaItemIndex
+        val raw = tracks.getOrNull(idx)
+        val current = raw?.let { it.copy(likeStatus = likeOverrides[it.videoId] ?: it.likeStatus) }
+        val st = player.playbackState
+        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: current?.durationMs ?: 0L
+        _state.value = PlayerState(
+            current = current,
+            isPlaying = player.playWhenReady && (st == Player.STATE_READY || st == Player.STATE_BUFFERING),
+            isBuffering = st == Player.STATE_BUFFERING || waveLoading,
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            bufferedMs = player.bufferedPosition.coerceAtLeast(0),
+            durationMs = dur,
+            queue = tracks.toList(),
+            currentIndex = if (tracks.isEmpty()) -1 else idx,
+            repeat = when (player.repeatMode) {
+                Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+                Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+                else -> RepeatMode.OFF
+            },
+            shuffle = player.shuffleModeEnabled,
+            source = source,
+            isOffline = raw != null && raw.videoId in downloadedIds,
+            error = errorMessage,
+        )
+        updateButtons()
+    }
+
+    /** Позиция обновляется раз в 250 мс (контракт: не реже 500 мс), история YouTube — через tracker.progress. */
+    private fun startTicker() {
+        if (tickerJob?.isActive == true) return
+        tickerJob = scope.launch {
+            while (true) {
+                publish()
+                tracker.progress(player.currentPosition)
+                if (++tickCount % PERSIST_EVERY_TICKS == 0) persist()
+                delay(TICK_MS)
+            }
+        }
+    }
+
+    private fun stopTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
+        publish()
+    }
+
+    // ───────────── Сохранение/восстановление ─────────────
+
+    private fun persist() {
+        if (tracks.isEmpty()) return
+        val snap = QueueSnapshot.of(
+            tracks.toList(), player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition.coerceAtLeast(0),
+            player.shuffleModeEnabled, state.value.repeat, source, waveSettings,
+        )
+        appScope.launch(Dispatchers.IO) { snapshotStore.save(snap) }
+    }
+
+    private suspend fun restore() {
+        val snap = withContext(Dispatchers.IO) { snapshotStore.load() } ?: return
+        if (userTouched || tracks.isNotEmpty()) return
+        val restored = snap.toTracks()
+        val index = snap.index.coerceIn(0, restored.size - 1)
+        source = snap.toSource()
+        waveSettings = snap.toWaveSettings()
+        tracks.addAll(restored)
+        player.shuffleModeEnabled = snap.shuffle && source !is QueueSource.Wave
+        player.repeatMode = when (snap.toRepeat()) {
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+        }
+        // Без prepare(): после запуска приложения не качаем аудио, пока пользователь не нажмёт play.
+        player.setMediaItems(restored.map(TrackMapper::toMediaItem), index, snap.positionMs)
+        (source as? QueueSource.Wave)?.let { feeder.resume(it.seed, waveSettings ?: WaveSettings()) }
+        tracker.trackSelected(restored[index], source)
+        publish()
+    }
+
+    // ───────────── Служебное ─────────────
+
+    /** Сервис нужен для уведомления/экрана блокировки: привязываемся к нему MediaController-ом. */
+    private fun ensureService() {
+        if (binder?.isConnected == true) return
+        runCatching {
+            val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            val future = MediaController.Builder(context, token).buildAsync()
+            future.addListener({ binder = runCatching { future.get() }.getOrNull() }, mainHandler::post)
+        }
+    }
+
+    private inline fun onMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post { block() }
+    }
+
+    /** ForwardingPlayer: перехватывает «следующий/предыдущий» от внешних контроллеров и защищает зеркало очереди. */
+    private inner class SessionPlayer(p: Player) : ForwardingPlayer(p) {
+        override fun seekToNext() = next()
+        override fun seekToNextMediaItem() = next()
+        override fun seekToPrevious() = previous()
+        override fun seekToPreviousMediaItem() = previous()
+        override fun hasNextMediaItem(): Boolean = waveMode || super.hasNextMediaItem()
+
+        override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon().apply {
+            addAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            if (waveMode) addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+        }.build()
+
+        override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+        /** Сессия при возобновлении по кнопке гарнитуры подставляет очередь, которую мы же и отдали. */
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
+            val sameQueue = mediaItems.size == tracks.size && mediaItems.indices.all { mediaItems[it].mediaId == tracks[it].videoId }
+            if (sameQueue && mediaItems.isNotEmpty()) {
+                if (startIndex in tracks.indices) player.seekTo(startIndex, if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs)
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            }
+            // Чужие очереди игнорируем: очередь меняют только методы PlayerController.
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) =
+            setMediaItems(mediaItems, 0, 0L)
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>) = setMediaItems(mediaItems, 0, 0L)
+        override fun setMediaItem(mediaItem: MediaItem) = setMediaItems(mutableListOf(mediaItem), 0, 0L)
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) = setMediaItems(mutableListOf(mediaItem), 0, startPositionMs)
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) = setMediaItems(mutableListOf(mediaItem), 0, 0L)
+        override fun addMediaItem(mediaItem: MediaItem) {}
+        override fun addMediaItem(index: Int, mediaItem: MediaItem) {}
+        override fun addMediaItems(mediaItems: MutableList<MediaItem>) {}
+        override fun addMediaItems(index: Int, mediaItems: MutableList<MediaItem>) {}
+        override fun removeMediaItem(index: Int) {}
+        override fun removeMediaItems(fromIndex: Int, toIndex: Int) {}
+        override fun clearMediaItems() {}
+        override fun moveMediaItem(currentIndex: Int, newIndex: Int) {}
+        override fun moveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int) {}
+        override fun replaceMediaItem(index: Int, mediaItem: MediaItem) {}
+        override fun replaceMediaItems(fromIndex: Int, toIndex: Int, mediaItems: MutableList<MediaItem>) {}
+    }
+
+    companion object {
+        const val ACTION_LIKE = "com.volna.music.action.LIKE"
+        const val ACTION_DISLIKE = "com.volna.music.action.DISLIKE"
+        private const val TICK_MS = 250L
+        private const val PERSIST_EVERY_TICKS = 40 // ≈ раз в 10 с
+        private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
+        private const val WAVE_HISTORY_LIMIT = 30
+        private const val MAX_CONSECUTIVE_ERRORS = 5
+    }
+}

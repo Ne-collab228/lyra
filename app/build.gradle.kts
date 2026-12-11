@@ -121,7 +121,9 @@ dependencies {
     // модуль auth/stream: запасной экстрактор потоков (GPL-3.0) + desugaring для него
     implementation(libs.newpipe.extractor)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
+    implementation(libs.androidx.work.runtime) // модуль player: очередь загрузок
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver) // модуль player: тесты Range-чанков
     testImplementation(libs.kotlinx.coroutines.test)
 }
