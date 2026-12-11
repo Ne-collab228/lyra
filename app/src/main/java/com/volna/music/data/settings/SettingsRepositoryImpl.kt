@@ -1,0 +1,113 @@
+package com.volna.music.data.settings
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.volna.music.domain.AppSettings
+import com.volna.music.domain.model.AudioQuality
+import com.volna.music.domain.SettingsRepository
+import com.volna.music.domain.ThemeMode
+import com.volna.music.domain.WaveActivity
+import com.volna.music.domain.WaveCharacter
+import com.volna.music.domain.WaveLanguage
+import com.volna.music.domain.WaveMood
+import com.volna.music.domain.WaveSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.runBlocking
+
+/**
+ * Настройки приложения на DataStore. Начальное значение читается синхронно один раз
+ * (чтобы не мигал онбординг/тема), дальше — обычный StateFlow.
+ */
+class SettingsRepositoryImpl(
+    private val store: DataStore<Preferences>,
+    scope: CoroutineScope,
+) : SettingsRepository {
+
+    override val settings: StateFlow<AppSettings> = run {
+        val initial = runBlocking { store.data.first().toSettings() }
+        store.data.map { it.toSettings() }.stateIn(scope, SharingStarted.Eagerly, initial)
+    }
+
+    override suspend fun update(transform: (AppSettings) -> AppSettings) {
+        store.edit { prefs ->
+            val next = transform(prefs.toSettings())
+            prefs.write(next)
+        }
+    }
+
+    internal companion object Keys {
+        val StreamWifi = stringPreferencesKey("stream_quality_wifi")
+        val StreamMobile = stringPreferencesKey("stream_quality_mobile")
+        val DownloadQuality = stringPreferencesKey("download_quality")
+        val DownloadWifiOnly = booleanPreferencesKey("download_wifi_only")
+        val StorageLimit = intPreferencesKey("storage_limit_mb")
+        val AutoDownloadLiked = booleanPreferencesKey("auto_download_liked")
+        val SendHistory = booleanPreferencesKey("send_history")
+        val Theme = stringPreferencesKey("theme")
+        val WaveActivityKey = stringPreferencesKey("wave_activity")
+        val WaveCharacterKey = stringPreferencesKey("wave_character")
+        val WaveMoodKey = stringPreferencesKey("wave_mood")
+        val WaveLanguageKey = stringPreferencesKey("wave_language")
+        val OnboardingDone = booleanPreferencesKey("onboarding_done")
+        const val ASK = "ASK"
+    }
+}
+
+private inline fun <reified E : Enum<E>> String?.toEnumOrNull(): E? =
+    this?.let { name -> enumValues<E>().firstOrNull { it.name == name } }
+
+internal fun Preferences.toSettings(): AppSettings {
+    val d = AppSettings()
+    return AppSettings(
+        streamQualityWifi = this[SettingsRepositoryImpl.StreamWifi].toEnumOrNull<AudioQuality>() ?: d.streamQualityWifi,
+        streamQualityMobile = this[SettingsRepositoryImpl.StreamMobile].toEnumOrNull<AudioQuality>() ?: d.streamQualityMobile,
+        downloadQuality = when (val v = this[SettingsRepositoryImpl.DownloadQuality]) {
+            null -> d.downloadQuality
+            SettingsRepositoryImpl.ASK -> null
+            else -> v.toEnumOrNull<AudioQuality>() ?: d.downloadQuality
+        },
+        downloadWifiOnly = this[SettingsRepositoryImpl.DownloadWifiOnly] ?: d.downloadWifiOnly,
+        storageLimitMb = this[SettingsRepositoryImpl.StorageLimit] ?: d.storageLimitMb,
+        autoDownloadLiked = this[SettingsRepositoryImpl.AutoDownloadLiked] ?: d.autoDownloadLiked,
+        sendHistoryToYoutube = this[SettingsRepositoryImpl.SendHistory] ?: d.sendHistoryToYoutube,
+        theme = this[SettingsRepositoryImpl.Theme].toEnumOrNull<ThemeMode>() ?: d.theme,
+        wave = WaveSettings(
+            activity = this[SettingsRepositoryImpl.WaveActivityKey].toEnumOrNull<WaveActivity>(),
+            character = this[SettingsRepositoryImpl.WaveCharacterKey].toEnumOrNull<WaveCharacter>() ?: WaveCharacter.DEFAULT,
+            mood = this[SettingsRepositoryImpl.WaveMoodKey].toEnumOrNull<WaveMood>(),
+            language = this[SettingsRepositoryImpl.WaveLanguageKey].toEnumOrNull<WaveLanguage>(),
+        ),
+        onboardingDone = this[SettingsRepositoryImpl.OnboardingDone] ?: d.onboardingDone,
+    )
+}
+
+private fun <T> androidx.datastore.preferences.core.MutablePreferences.put(
+    key: Preferences.Key<T>, value: T?,
+) {
+    if (value == null) remove(key) else this[key] = value
+}
+
+internal fun androidx.datastore.preferences.core.MutablePreferences.write(s: AppSettings) {
+    this[SettingsRepositoryImpl.StreamWifi] = s.streamQualityWifi.name
+    this[SettingsRepositoryImpl.StreamMobile] = s.streamQualityMobile.name
+    this[SettingsRepositoryImpl.DownloadQuality] = s.downloadQuality?.name ?: SettingsRepositoryImpl.ASK
+    this[SettingsRepositoryImpl.DownloadWifiOnly] = s.downloadWifiOnly
+    this[SettingsRepositoryImpl.StorageLimit] = s.storageLimitMb
+    this[SettingsRepositoryImpl.AutoDownloadLiked] = s.autoDownloadLiked
+    this[SettingsRepositoryImpl.SendHistory] = s.sendHistoryToYoutube
+    this[SettingsRepositoryImpl.Theme] = s.theme.name
+    put(SettingsRepositoryImpl.WaveActivityKey, s.wave.activity?.name)
+    this[SettingsRepositoryImpl.WaveCharacterKey] = s.wave.character.name
+    put(SettingsRepositoryImpl.WaveMoodKey, s.wave.mood?.name)
+    put(SettingsRepositoryImpl.WaveLanguageKey, s.wave.language?.name)
+    this[SettingsRepositoryImpl.OnboardingDone] = s.onboardingDone
+}

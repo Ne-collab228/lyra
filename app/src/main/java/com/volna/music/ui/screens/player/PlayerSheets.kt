@@ -1,0 +1,325 @@
+package com.volna.music.ui.screens.player
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.volna.music.domain.model.Track
+import com.volna.music.ui.components.EmptyState
+import com.volna.music.ui.components.ErrorState
+import com.volna.music.ui.components.SkeletonBox
+import com.volna.music.ui.components.TrackRow
+import com.volna.music.ui.components.rememberCoverPalette
+import com.volna.music.ui.components.toBackgroundTone
+import com.volna.music.ui.theme.LyricsStyle
+import com.volna.music.ui.theme.volna
+
+// ───────────── Очередь ─────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QueueSheet(
+    ui: PlayerUi,
+    onPlay: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onShake: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Box(Modifier.fillMaxHeight(0.9f).navigationBarsPadding()) {
+            if (ui.isWave) WaveQueue(ui, onShake) else PlainQueue(ui, onPlay, onRemove, onMove)
+        }
+    }
+}
+
+@Composable
+private fun WaveQueue(ui: PlayerUi, onShake: () -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Моя волна", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                FilledTonalButton(onClick = onShake) {
+                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Встряхнуть")
+                }
+            }
+        }
+        if (ui.wavePlayed.isNotEmpty()) {
+            item { QueueHeader("История") }
+            items(ui.wavePlayed.takeLast(8), key = { "p_" + it.videoId }) { t ->
+                Box(Modifier.graphicsLayer { alpha = 0.6f }) { TrackRow(t, onClick = {}) }
+            }
+        }
+        ui.track?.let { t ->
+            item { QueueHeader("Сейчас") }
+            item { TrackRow(t, onClick = {}, isCurrent = true, isPlaying = ui.isPlaying) }
+        }
+        item { QueueHeader("Дальше в волне") }
+        if (ui.waveUpcoming.isEmpty()) {
+            item {
+                Text(
+                    "Волна подберёт следующие треки по ходу прослушивания",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+        items(ui.waveUpcoming.take(5), key = { "u_" + it.videoId }) { t -> TrackRow(t, onClick = {}) }
+    }
+}
+
+@Composable
+private fun QueueHeader(text: String) {
+    Text(
+        text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> Unit, onMove: (Int, Int) -> Unit) {
+    val queue = ui.queue
+    if (queue.isEmpty()) {
+        EmptyState(Icons.Rounded.Lyrics, "Очередь пуста", "Запустите трек, и он появится здесь")
+        return
+    }
+    val rowPx = with(LocalDensity.current) { 64.dp.toPx() }
+    var dragging by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val state = rememberLazyListState()
+    LaunchedEffect(Unit) { state.scrollToItem((ui.currentIndex - 1).coerceAtLeast(0)) }
+    val keys = remember(queue) {
+        val seen = HashMap<String, Int>()
+        queue.map { t -> val n = seen.merge(t.videoId, 1, Int::plus)!!; if (n == 1) t.videoId else "${t.videoId}#$n" }
+    }
+    Column {
+        Text(
+            "Очередь · ${queue.size}", style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        )
+        LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
+            itemsIndexed(queue, key = { i, _ -> keys[i] }) { i, t ->
+                val index by rememberUpdatedState(i)
+                val swipe = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { v ->
+                        if (v == SwipeToDismissBoxValue.EndToStart) { onRemove(index); true } else false
+                    },
+                )
+                SwipeToDismissBox(
+                    state = swipe,
+                    enableDismissFromStartToEnd = false,
+                    backgroundContent = {
+                        Box(
+                            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(end = 24.dp),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) { Icon(Icons.Rounded.DeleteOutline, "Убрать из очереди", tint = MaterialTheme.colorScheme.onErrorContainer) }
+                    },
+                    modifier = Modifier.height(64.dp)
+                        .graphicsLayer { if (dragging == i) translationY = dragOffset },
+                ) {
+                    Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                        TrackRow(
+                            t, onClick = { onPlay(i) },
+                            isCurrent = i == ui.currentIndex, isPlaying = ui.isPlaying,
+                            modifier = Modifier.height(64.dp),
+                            trailing = {
+                                Icon(
+                                    Icons.Rounded.DragHandle, "Перетащить: ${t.title}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp).size(28.dp).pointerInput(Unit) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { dragging = index; dragOffset = 0f },
+                                            onDrag = { change, d ->
+                                                change.consume()
+                                                dragOffset += d.y
+                                                if (dragOffset > rowPx * 0.6f && dragging < queue.lastIndex) {
+                                                    onMove(dragging, dragging + 1); dragging += 1; dragOffset -= rowPx
+                                                } else if (dragOffset < -rowPx * 0.6f && dragging > 0) {
+                                                    onMove(dragging, dragging - 1); dragging -= 1; dragOffset += rowPx
+                                                }
+                                            },
+                                            onDragEnd = { dragging = -1; dragOffset = 0f },
+                                            onDragCancel = { dragging = -1; dragOffset = 0f },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ───────────── Текст песни ─────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LyricsSheet(
+    ui: PlayerUi,
+    lyrics: LyricsUi,
+    onSeek: (Long) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = rememberCoverPalette(ui.track?.thumbnailUrl, ui.track?.title ?: "volna")
+    val bg = palette.dominant.toBackgroundTone(0.18f, 0.55f)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = bg,
+    ) {
+        Column(Modifier.fillMaxHeight(0.92f).navigationBarsPadding()) {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                Text(ui.track?.title ?: "", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.volna.onMedia, maxLines = 1)
+                Text(ui.track?.artistsText ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.volna.onMediaVariant, maxLines = 1)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (lyrics) {
+                    LyricsUi.Idle, LyricsUi.Loading -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        repeat(6) { SkeletonBox(Modifier.fillMaxWidth(if (it % 2 == 0) 0.9f else 0.65f).height(28.dp)) }
+                    }
+                    LyricsUi.Missing -> EmptyState(Icons.Rounded.Lyrics, "Текста нет", "Для этого трека текст песни не найден")
+                    is LyricsUi.Error -> ErrorState(lyrics.message, onRetry)
+                    is LyricsUi.Ready -> LyricsView(lyrics, ui.positionMs, onSeek)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) {
+    val synced = ready.lyrics.synced
+    val state = rememberLazyListState()
+    if (!synced.isNullOrEmpty()) {
+        val active = synced.indexOfLast { it.startMs <= positionMs }.coerceAtLeast(0)
+        LaunchedEffect(active) {
+            val vh = state.layoutInfo.viewportSize.height
+            state.animateScrollToItem(active, scrollOffset = -(vh / 3))
+        }
+        LazyColumn(
+            state = state,
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            itemsIndexed(synced) { i, line ->
+                val color by animateColorAsState(
+                    if (i == active) Color.White else Color.White.copy(alpha = 0.45f), label = "lyric",
+                )
+                Text(
+                    line.text.ifBlank { "♪" }, style = LyricsStyle, color = color,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onSeek(line.startMs) },
+                )
+            }
+        }
+    } else {
+        LazyColumn(contentPadding = PaddingValues(24.dp)) {
+            item {
+                Text(ready.lyrics.text, style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp), color = Color.White.copy(alpha = 0.92f))
+                ready.lyrics.source?.let {
+                    Text("Источник: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.volna.onMediaVariant, modifier = Modifier.padding(top = 24.dp))
+                }
+            }
+        }
+    }
+}
+
+// ───────────── Таймер сна ─────────────
+
+@Composable
+fun SleepTimerDialog(
+    remainingMs: Long?,
+    onStart: (Int) -> Unit,
+    onCancelTimer: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Таймер сна") },
+        text = {
+            Column {
+                if (remainingMs != null) {
+                    Text(
+                        "Музыка остановится через ${(remainingMs / 60_000) + 1} мин",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                listOf(15, 30, 45, 60, 90).forEach { m ->
+                    Text(
+                        "$m мин", style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.fillMaxWidth().clickable { onStart(m) }.padding(vertical = 12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (remainingMs != null) TextButton(onClick = onCancelTimer) { Text("Выключить таймер") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+    )
+}

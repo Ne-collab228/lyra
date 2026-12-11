@@ -1,0 +1,362 @@
+package com.volna.music.ui.components
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.volna.music.domain.DownloadStatus
+import com.volna.music.domain.model.AlbumSummary
+import com.volna.music.domain.model.ArtistSummary
+import com.volna.music.domain.model.BrowseItem
+import com.volna.music.domain.model.PlaylistSummary
+import com.volna.music.domain.model.Section
+import com.volna.music.domain.model.Track
+import com.volna.music.ui.theme.TimeStyle
+import com.volna.music.ui.theme.volna
+
+/** Всё, что можно сделать с элементом полки. Экраны собирают это из навигации и ViewModel. */
+class ItemActions(
+    val playTrack: (Track, List<Track>) -> Unit = { _, _ -> },
+    val openAlbum: (String) -> Unit = {},
+    val openArtist: (String) -> Unit = {},
+    val openPlaylist: (String) -> Unit = {},
+    val openMore: (Section) -> Unit = {},
+    val trackMenu: (Track) -> Unit = {},
+) {
+    companion object { val None = ItemActions() }
+}
+
+@Composable
+fun SectionHeader(
+    title: String, modifier: Modifier = Modifier, subtitle: String? = null, onMore: (() -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth()
+            .then(if (onMore != null) Modifier.clickable(onClick = onMore) else Modifier)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(
+                    subtitle, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (onMore != null) {
+            Icon(
+                Icons.Rounded.ChevronRight, "Ещё: $title", Modifier.size(28.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Горизонтальная полка. */
+@Composable
+fun Shelf(section: Section, actions: ItemActions, modifier: Modifier = Modifier) {
+    if (section.items.isEmpty()) return
+    val tracks = remember(section) { section.items.mapNotNull { (it as? BrowseItem.TrackItem)?.track } }
+    Column(modifier) {
+        SectionHeader(
+            section.title, subtitle = section.subtitle,
+            onMore = if (section.more != null) ({ actions.openMore(section) }) else null,
+        )
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(section.items) { item -> BrowseCard(item, tracks, actions) }
+        }
+    }
+}
+
+@Composable
+fun BrowseCard(item: BrowseItem, queue: List<Track>, actions: ItemActions) {
+    when (item) {
+        is BrowseItem.TrackItem -> CoverCard(
+            url = item.track.thumbnailUrl, seed = item.track.title,
+            title = item.track.title, subtitle = item.track.artistsText,
+            onClick = { actions.playTrack(item.track, queue.ifEmpty { listOf(item.track) }) },
+            onLongClick = { actions.trackMenu(item.track) },
+        )
+        is BrowseItem.AlbumItem -> CoverCard(
+            url = item.album.thumbnailUrl, seed = item.album.title, title = item.album.title,
+            subtitle = listOfNotNull(item.album.type, item.album.year, item.album.artists.joinToString { it.name }.ifBlank { null })
+                .joinToString(" · "),
+            onClick = { actions.openAlbum(item.album.id) },
+        )
+        is BrowseItem.PlaylistItem -> CoverCard(
+            url = item.playlist.thumbnailUrl, seed = item.playlist.title, title = item.playlist.title,
+            subtitle = item.playlist.subtitle ?: "Плейлист",
+            onClick = { actions.openPlaylist(item.playlist.id) },
+        )
+        is BrowseItem.ArtistItem -> ArtistCircle(
+            url = item.artist.thumbnailUrl, name = item.artist.name,
+            subtitle = item.artist.subtitle, onClick = { actions.openArtist(item.artist.id) },
+        )
+    }
+}
+
+@Composable
+fun CoverCard(
+    url: String?, seed: String, title: String, subtitle: String?,
+    onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = 140.dp,
+    onLongClick: (() -> Unit)? = null,
+) {
+    Column(modifier.width(width).clickableScale(onLongClick = onLongClick, onClick = onClick)) {
+        Cover(url, seed, Modifier.size(width), RoundedCornerShape(16.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+fun ArtistCircle(
+    url: String?, name: String, subtitle: String?, onClick: () -> Unit,
+    modifier: Modifier = Modifier, size: Dp = 112.dp,
+) {
+    Column(
+        modifier.width(size).clickableScale(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Cover(url, name, Modifier.size(size), CircleShape, icon = Icons.Rounded.Person)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            name, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** Маленький «эквалайзер» у текущего трека. */
+@Composable
+fun PlayingBars(active: Boolean, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
+    val t = rememberInfiniteTransition(label = "bars")
+    val a by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "a")
+    val b by t.animateFloat(1f, 0.35f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "b")
+    val c by t.animateFloat(0.5f, 0.9f, infiniteRepeatable(tween(360), RepeatMode.Reverse), label = "c")
+    Box(
+        modifier.size(18.dp).drawBehind {
+            val w = size.width / 5f
+            val hs = if (active) listOf(a, b, c) else listOf(0.4f, 0.7f, 0.5f)
+            hs.forEachIndexed { i, hFrac ->
+                val h = size.height * hFrac
+                drawRoundRect(
+                    color, Offset(i * 2 * w, size.height - h), Size(w, h), CornerRadius(w / 2),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+fun DownloadBadge(status: DownloadStatus?, progress: Float = 0f, modifier: Modifier = Modifier) {
+    when (status) {
+        DownloadStatus.DONE -> Icon(
+            Icons.Rounded.CheckCircle, "Скачано", modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary,
+        )
+        DownloadStatus.DOWNLOADING -> CircularProgressIndicator(
+            progress = { progress.coerceIn(0.03f, 1f) }, modifier = modifier.size(16.dp).semantics { contentDescription = "Скачивается" },
+            strokeWidth = 2.dp,
+        )
+        DownloadStatus.QUEUED, DownloadStatus.PAUSED -> Icon(
+            Icons.Rounded.Download, "В очереди на скачивание", modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        DownloadStatus.FAILED -> Icon(
+            Icons.Rounded.Error, "Ошибка скачивания", modifier.size(16.dp), tint = MaterialTheme.colorScheme.error,
+        )
+        null -> Unit
+    }
+}
+
+@Composable
+fun TrackRow(
+    track: Track,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onMore: (() -> Unit)? = null,
+    isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
+    index: Int? = null,
+    downloadStatus: DownloadStatus? = null,
+    downloadProgress: Float = 0f,
+    showCover: Boolean = true,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (index != null) {
+            Box(Modifier.width(28.dp), contentAlignment = Alignment.CenterStart) {
+                if (isCurrent) PlayingBars(isPlaying)
+                else Text(
+                    "$index", style = TimeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (showCover) {
+            Box(contentAlignment = Alignment.Center) {
+                Cover(track.thumbnailUrl, track.title, Modifier.size(52.dp), RoundedCornerShape(12.dp))
+                if (isCurrent && index == null) {
+                    Box(
+                        Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center,
+                    ) { PlayingBars(isPlaying, color = Color.White) }
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (isCurrent) MaterialTheme.volna.accentText else MaterialTheme.colorScheme.onSurface,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (downloadStatus != null) {
+                    DownloadBadge(downloadStatus, downloadProgress)
+                    Spacer(Modifier.width(4.dp))
+                }
+                if (track.isExplicit) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
+                            .padding(horizontal = 4.dp),
+                    ) { Text("E", style = MaterialTheme.typography.labelSmall) }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    track.artistsText.ifBlank { if (track.isVideo) "Видео" else "" },
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (track.durationMs != null && trailing == null) {
+            Text(
+                formatDuration(track.durationMs!!), style = TimeStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
+        trailing?.invoke()
+        if (onMore != null) {
+            IconButton(onClick = onMore) {
+                Icon(Icons.Rounded.MoreVert, "Меню трека ${track.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Строка результата/списка для любого BrowseItem. */
+@Composable
+fun BrowseItemRow(item: BrowseItem, queue: List<Track>, actions: ItemActions, modifier: Modifier = Modifier) {
+    when (item) {
+        is BrowseItem.TrackItem -> TrackRow(
+            item.track, onClick = { actions.playTrack(item.track, queue.ifEmpty { listOf(item.track) }) },
+            modifier = modifier, onMore = { actions.trackMenu(item.track) },
+        )
+        is BrowseItem.AlbumItem -> EntityRow(
+            item.album.thumbnailUrl, item.album.title,
+            listOfNotNull(item.album.type ?: "Альбом", item.album.artists.joinToString { it.name }.ifBlank { null }, item.album.year).joinToString(" · "),
+            RoundedCornerShape(12.dp), { actions.openAlbum(item.album.id) }, modifier,
+        )
+        is BrowseItem.PlaylistItem -> EntityRow(
+            item.playlist.thumbnailUrl, item.playlist.title, item.playlist.subtitle ?: "Плейлист",
+            RoundedCornerShape(12.dp), { actions.openPlaylist(item.playlist.id) }, modifier,
+        )
+        is BrowseItem.ArtistItem -> EntityRow(
+            item.artist.thumbnailUrl, item.artist.name, item.artist.subtitle ?: "Исполнитель",
+            CircleShape, { actions.openArtist(item.artist.id) }, modifier, icon = Icons.Rounded.Person,
+        )
+    }
+}
+
+@Composable
+fun EntityRow(
+    url: String?, title: String, subtitle: String?, shape: androidx.compose.ui.graphics.Shape,
+    onClick: () -> Unit, modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Rounded.MusicNote,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Cover(url, title, Modifier.size(52.dp), shape, icon = icon)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}

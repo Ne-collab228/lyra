@@ -1,16 +1,75 @@
 package com.volna.music.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import com.volna.music.domain.ThemeMode
 
-private val DarkColors = darkColorScheme(primary = Color(0xFF4FC3F7), background = Color(0xFF0F1226))
-private val LightColors = lightColorScheme(primary = Color(0xFF0277BD))
+val VolnaShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+/** Шкала отступов (docs/research/ui.md, 2.3). */
+object Dimens {
+    val ScreenPadding = 16.dp
+    val SectionGap = 28.dp
+    val ItemGap = 12.dp
+    val NavBarHeight = 64.dp
+    val MiniPlayerHeight = 64.dp
+    val MiniPlayerGap = 8.dp
+    val TopBarHeight = 56.dp
+    val MinTouch = 48.dp
+}
 
 @Composable
-fun VolnaTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (darkTheme) DarkColors else LightColors, content = content)
+fun VolnaTheme(
+    themeMode: ThemeMode = ThemeMode.DARK,
+    content: @Composable () -> Unit,
+) {
+    val dark = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
+        }
+    }
+    // Масштаб шрифта ограничиваем, чтобы не ломать мини-плеер и нижнее меню.
+    val density = LocalDensity.current
+    val capped = Density(density.density, density.fontScale.coerceAtMost(1.6f))
+    CompositionLocalProvider(
+        LocalVolnaColors provides (if (dark) DarkVolna else LightVolna),
+        LocalDensity provides capped,
+    ) {
+        MaterialTheme(
+            colorScheme = if (dark) DarkScheme else LightScheme,
+            typography = VolnaTypography,
+            shapes = VolnaShapes,
+            content = content,
+        )
+    }
 }
+
+val MaterialTheme.volna: VolnaColors
+    @Composable get() = LocalVolnaColors.current
