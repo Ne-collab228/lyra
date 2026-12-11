@@ -117,6 +117,9 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.hilt.navigation.compose)
 
+    implementation(libs.androidx.work.runtime) // модуль player: очередь загрузок
+
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver) // модуль player: тесты Range-чанков
     testImplementation(libs.kotlinx.coroutines.test)
 }

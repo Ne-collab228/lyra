@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_channel_downloads">Загрузки</string>
+    <string name="player_download_title">Скачивание музыки</string>
+    <string name="player_download_waiting">Ожидание очереди</string>
+    <string name="player_download_left">В очереди ещё: %1$d</string>
+</resources>
