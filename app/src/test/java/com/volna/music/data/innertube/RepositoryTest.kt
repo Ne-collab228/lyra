@@ -380,6 +380,32 @@ class RepositoryTest {
         assertEquals("abcdefghijk", requests[0].body["target"]!!.jsonObject["videoId"]!!.jsonPrimitive.content)
     }
 
+    @Test fun subscribe_artist_maps_to_endpoints() = runBlocking {
+        val r = repo(logged = true)
+        r.subscribeArtist("UCabc", true)
+        r.subscribeArtist("MPLAUCabc", false)
+        assertEquals(listOf("subscription/subscribe", "subscription/unsubscribe"), requests.map { it.path })
+        assertEquals("UCabc", requests[0].body["channelIds"]!!.jsonArray[0].jsonPrimitive.content)
+        assertEquals("UCabc", requests[1].body["channelIds"]!!.jsonArray[0].jsonPrimitive.content)
+    }
+
+    @Test fun rate_album_or_playlist_uses_playlistId_target() = runBlocking {
+        val r = repo(logged = true)
+        r.rateAlbumOrPlaylist("VLPLxyz", LikeStatus.LIKE)
+        r.rateAlbumOrPlaylist("OLAK5uy_abc", LikeStatus.NONE)
+        assertEquals(listOf("like/like", "like/removelike"), requests.map { it.path })
+        assertEquals("PLxyz", requests[0].body["target"]!!.jsonObject["playlistId"]!!.jsonPrimitive.content)
+        assertEquals("OLAK5uy_abc", requests[1].body["target"]!!.jsonObject["playlistId"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun guest_cannot_subscribe_or_rate_playlist() {
+        val r = repo(logged = false)
+        for (c in listOf<suspend () -> Unit>({ r.subscribeArtist("UCabc", true) }, { r.rateAlbumOrPlaylist("PLx", LikeStatus.LIKE) })) {
+            try { runBlocking { c() }; fail("нет исключения") } catch (_: NotLoggedInException) {}
+        }
+        assertTrue(requests.isEmpty())
+    }
+
     @Test fun liked_songs_first_page_and_continuation() = runBlocking {
         handler = { rec -> 200 to if (rec.url.queryParameter("ctoken") != null) fx("synthetic_liked_continuation.json") else fx("synthetic_liked.json") }
         val r = repo(logged = true)

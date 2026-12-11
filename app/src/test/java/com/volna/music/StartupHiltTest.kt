@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -57,7 +60,7 @@ class StartupHiltTest {
         session.start() // то же, что делает VolnaApp.onCreate
     }
 
-    @After fun tearDown() { scenario?.close() }
+    @After fun tearDown() { scenario?.close(); controller?.close() }
 
     private fun finishOnboarding() = runBlocking { settings.update { it.copy(onboardingDone = true) } }
 
@@ -65,6 +68,13 @@ class StartupHiltTest {
         val i = intent ?: Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
         return ActivityScenario.launch<MainActivity>(i).also { scenario = it }
     }
+
+    /** Запуск с Intent-ссылкой: Robolectric.buildActivity (ActivityScenario зависает на ACTION_VIEW/SEND). */
+    private fun launchWithIntent(intent: Intent) {
+        controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java, intent).setup()
+    }
+
+    private var controller: org.robolectric.android.controller.ActivityController<MainActivity>? = null
 
     private fun waitForText(text: String, timeoutMs: Long = 10_000) =
         compose.waitUntil(timeoutMs) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -81,40 +91,39 @@ class StartupHiltTest {
         assertTrue(compose.onAllNodesWithText("Для вас").fetchSemanticsNodes().isEmpty())
     }
 
+    private fun back() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+        scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    }
+
     @Test fun homeOpensAndTabsNavigate() {
         finishOnboarding()
         launch()
-        waitForText("Для вас")
-        // Сеть отвечает 503 — главная показывает понятную ошибку, а не падает.
-        waitForText("Повторить")
+        waitForText("Тренды") // чипы главной
         compose.onNodeWithContentDescription("Поиск").performClick()
-        waitForText("Поиск")
+        waitForText("Треки, артисты, ссылка YouTube")
         compose.onNodeWithContentDescription("Коллекция").performClick()
         waitForText("Плейлисты")
-        compose.onNodeWithContentDescription("Профиль").performClick()
-        waitForText("Качество по Wi-Fi")
         compose.onNodeWithContentDescription("Главная").performClick()
-        waitForText("Для вас")
+        waitForText("Тренды")
     }
 
     @Test fun settingsOpenDiagnosticsAndGoBack() {
         finishOnboarding()
         launch()
-        waitForText("Для вас")
-        compose.onNodeWithContentDescription("Профиль").performClick()
-        waitForText("Проверка воспроизведения")
+        waitForText("Тренды")
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        waitForText("Качество по Wi-Fi")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Проверка воспроизведения"))
         compose.onAllNodesWithText("Проверка воспроизведения")[0].performClick()
         waitForText("Скопировать отчёт")
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        }
-        waitForText("Качество по Wi-Fi")
+        back()
+        waitForText("Проверка воспроизведения") // вернулись на настройки (позиция прокрутки сохранена)
     }
 
     @Test fun youtubeLinkIntentDoesNotCrashAndReportsNetworkError() {
         finishOnboarding()
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://youtu.be/dQw4w9WgXcQ"), ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-        launch(intent)
+        launchWithIntent(intent)
         waitForText("Не удалось открыть ссылку")
         assertTrue(TestAppModule.requests.any { it.contains("music/") || it.contains("youtubei") || it.contains("next") })
     }
@@ -123,7 +132,7 @@ class StartupHiltTest {
         finishOnboarding()
         val intent = Intent(Intent.ACTION_SEND).setClass(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
             .setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Послушай: https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc")
-        launch(intent)
+        launchWithIntent(intent)
         waitForText("Не удалось открыть ссылку")
     }
 }
