@@ -17,3 +17,4 @@ __pycache__/
 *.pyc
 docs/research/proto/newpipe/lib/
 *.class
+.claude/worktrees/
