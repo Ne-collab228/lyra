@@ -68,6 +68,17 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("roborazzi.test.record", "true")
+                it.systemProperty("roborazzi.output.dir", rootProject.file("docs/screenshots").absolutePath)
+                it.maxHeapSize = "2g"
+            }
+        }
+    }
+
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
@@ -122,8 +133,17 @@ dependencies {
     implementation(libs.newpipe.extractor)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.work.runtime) // модуль player: очередь загрузок
+    // модуль ui: подбор цветов обложки
+    implementation(libs.androidx.palette)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver) // модуль player: тесты Range-чанков
     testImplementation(libs.kotlinx.coroutines.test)
+    // модуль ui: скриншотные тесты (Robolectric + Roborazzi) и тесты ViewModel
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

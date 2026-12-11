@@ -1,0 +1,355 @@
+package com.volna.music.ui.navigation
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.compose.foundation.selection.selectable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.volna.music.domain.AppSettings
+import com.volna.music.domain.SettingsRepository
+import com.volna.music.ui.components.DownloadQualityDialog
+import com.volna.music.ui.components.LocalChromeBottomPadding
+import com.volna.music.ui.components.LocalReselectTick
+import com.volna.music.ui.components.TrackMenuHost
+import com.volna.music.ui.components.WaveIcon
+import com.volna.music.ui.screens.album.AlbumScreen
+import com.volna.music.ui.screens.artist.ArtistScreen
+import com.volna.music.ui.screens.browse.BrowseScreen
+import com.volna.music.ui.screens.collection.CollectionScreen
+import com.volna.music.ui.screens.collection.LikedScreen
+import com.volna.music.ui.screens.diagnostics.DiagnosticsScreen
+import com.volna.music.ui.screens.home.HomeScreen
+import com.volna.music.ui.screens.login.LoginScreen
+import com.volna.music.ui.screens.onboarding.OnboardingScreen
+import com.volna.music.ui.screens.player.FullPlayer
+import com.volna.music.ui.screens.player.MiniPlayer
+import com.volna.music.ui.screens.player.PlayerViewModel
+import com.volna.music.ui.screens.playlist.PlaylistScreen
+import com.volna.music.ui.screens.search.SearchScreen
+import com.volna.music.ui.screens.settings.SettingsScreen
+import com.volna.music.ui.theme.Dimens
+import com.volna.music.ui.theme.VolnaTheme
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class RootViewModel @Inject constructor(
+    settingsRepo: SettingsRepository,
+    val coordinator: UiCoordinator,
+) : ViewModel() {
+    val settings: StateFlow<AppSettings> = settingsRepo.settings
+}
+
+@Composable
+fun AppRoot(vm: RootViewModel = hiltViewModel()) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    VolnaTheme(settings.theme) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            AppScaffold(vm, showOnboarding = !settings.onboardingDone)
+        }
+    }
+}
+
+private data class ScreenKey(val tab: Tab, val depth: Int, val route: Route?) {
+    val id: String get() = "${tab.name}/$depth/${route ?: "root"}"
+}
+
+@Composable
+fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
+    val nav = rememberAppNavState()
+    val coordinator = vm.coordinator
+    val playerVm: PlayerViewModel = hiltViewModel()
+    val hasTrack by playerVm.hasTrack.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val expansion = remember { Animatable(0f) }
+    val snackbar = remember { SnackbarHostState() }
+    val density = LocalDensity.current
+
+    fun expand() { scope.launch { expansion.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 380f)) } }
+    fun collapse() { scope.launch { expansion.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 420f)) } }
+
+    val navigator = remember(nav) {
+        Navigator(
+            push = nav::push, selectTab = nav::select, back = { nav.back() },
+            openPlayer = { expand() },
+        )
+    }
+
+    LaunchedEffect(coordinator) {
+        launch { coordinator.navCommands.collect { r -> nav.push(r); collapse() } }
+        launch {
+            coordinator.messages.collect { m ->
+                snackbar.currentSnackbarData?.dismiss()
+                val result = snackbar.showSnackbar(
+                    m.text, m.actionLabel, duration = if (m.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) m.onAction?.invoke()
+            }
+        }
+    }
+
+    val chromeVisible = !nav.hidesChrome
+    val miniVisible = hasTrack && chromeVisible
+    val navInset = WindowInsets.navigationBars.asPaddingValuesBottom()
+    val bottomPadding = (if (chromeVisible) Dimens.NavBarHeight + navInset else navInset) +
+        (if (miniVisible) Dimens.MiniPlayerHeight + Dimens.MiniPlayerGap else 0.dp)
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val heightPx = with(density) { maxHeight.toPx() }
+
+        CompositionLocalProvider(
+            LocalNavigator provides navigator,
+            LocalChromeBottomPadding provides bottomPadding,
+            LocalReselectTick provides nav.reselectTick,
+        ) {
+            NavContent(nav, Modifier.fillMaxSize())
+
+            Column(Modifier.align(Alignment.BottomCenter)) {
+                AnimatedVisibility(
+                    visible = miniVisible && expansion.value < 0.98f,
+                    enter = fadeIn(tween(200)) + expandVertically(tween(250)),
+                    exit = fadeOut(tween(150)) + shrinkVertically(tween(200)),
+                ) {
+                    MiniPlayerHost(playerVm, ::expand, Modifier.padding(bottom = Dimens.MiniPlayerGap))
+                }
+                AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(),
+                ) {
+                    VolnaNavigationBar(nav.tab, nav::select)
+                }
+            }
+        }
+
+        // Полноэкранный плеер
+        if (expansion.value > 0.001f) {
+            val dragState = rememberDraggableState { delta ->
+                scope.launch { expansion.snapTo((expansion.value - delta / heightPx).coerceIn(0f, 1f)) }
+            }
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { translationY = (1f - expansion.value) * heightPx }
+                    .draggable(
+                        dragState, Orientation.Vertical,
+                        onDragStopped = { v ->
+                            val threshold = with(density) { 800.dp.toPx() }
+                            if (v > threshold || (v > -threshold && expansion.value < 0.75f)) collapse() else expand()
+                        },
+                    )
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                FullPlayer(onCollapse = ::collapse, vm = playerVm)
+            }
+        }
+
+        SnackbarHost(
+            snackbar,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPadding + 8.dp, start = 8.dp, end = 8.dp),
+        ) { data ->
+            Snackbar(
+                data, shape = MaterialTheme.shapes.medium,
+                containerColor = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                actionColor = MaterialTheme.colorScheme.inversePrimary,
+            )
+        }
+
+        if (showOnboarding) {
+            var login by remember { mutableStateOf(false) }
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                if (login) {
+                    Box(Modifier.fillMaxSize().systemBarsPadding()) { LoginScreen(onDone = { login = false }) }
+                    BackHandler { login = false }
+                } else {
+                    OnboardingScreen(onFinished = {}, onLogin = { login = true })
+                }
+            }
+        }
+    }
+
+    // Порядок важен: последний включённый BackHandler обрабатывает «назад» первым.
+    BackHandler(enabled = nav.canGoBack()) { nav.back() }
+    BackHandler(enabled = expansion.value > 0.5f) { collapse() }
+
+    TrackMenuHost()
+    val prompt by coordinator.downloadPrompt.collectAsStateWithLifecycle()
+    prompt?.let {
+        DownloadQualityDialog(it.tracks, it.title, onConfirm = coordinator::confirmDownload, onDismiss = coordinator::dismissDownloadPrompt)
+    }
+}
+
+@Composable
+private fun WindowInsets.asPaddingValuesBottom(): androidx.compose.ui.unit.Dp =
+    with(LocalDensity.current) { getBottom(this).toDp() }
+
+@Composable
+private fun MiniPlayerHost(vm: PlayerViewModel, onExpand: () -> Unit, modifier: Modifier = Modifier) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    MiniPlayer(
+        ui = ui, onExpand = onExpand, onPlayPause = vm::playPause, onNext = vm::next, onPrevious = vm::previous,
+        onLike = vm::toggleLike, modifier = modifier,
+    )
+}
+
+@Composable
+private fun NavContent(nav: AppNavState, modifier: Modifier = Modifier) {
+    val holder = rememberSaveableStateHolder()
+    val key = ScreenKey(nav.tab, nav.depth, nav.top)
+    AnimatedContent(
+        targetState = key, modifier = modifier,
+        transitionSpec = {
+            val spec: ContentTransform = when {
+                initialState.tab != targetState.tab ->
+                    fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120))
+                targetState.depth > initialState.depth ->
+                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } + fadeOut(tween(160)))
+                else ->
+                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(160)))
+            }
+            spec.apply { targetContentZIndex = if (targetState.depth >= initialState.depth) 1f else 0f }
+        },
+        label = "nav",
+    ) { k ->
+        holder.SaveableStateProvider(k.id) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { Screen(k, nav) }
+        }
+    }
+}
+
+@Composable
+private fun Screen(k: ScreenKey, nav: AppNavState) {
+    when (val r = k.route) {
+        null -> when (k.tab) {
+            Tab.Home -> HomeScreen()
+            Tab.Search -> SearchScreen()
+            Tab.Collection -> CollectionScreen()
+            Tab.Profile -> SettingsScreen()
+        }
+        is Route.Artist -> ArtistScreen(r.id)
+        is Route.Album -> AlbumScreen(r.id)
+        is Route.Playlist -> PlaylistScreen(r.id)
+        is Route.Browse -> BrowseScreen(r.browseId, r.params, r.title)
+        Route.Liked -> LikedScreen()
+        Route.Login -> Box(Modifier.fillMaxSize().systemBarsPadding()) { LoginScreen(onDone = { nav.back() }) }
+        Route.Diagnostics -> Box(Modifier.fillMaxSize().systemBarsPadding()) { DiagnosticsScreen(onBack = { nav.back() }) }
+    }
+}
+
+// ───────────── Нижнее меню ─────────────
+
+private val Tab.icon: ImageVector
+    get() = when (this) {
+        Tab.Home -> WaveIcon
+        Tab.Search -> Icons.Rounded.Search
+        Tab.Collection -> Icons.Rounded.LibraryMusic
+        Tab.Profile -> Icons.Rounded.Person
+    }
+
+@Composable
+fun VolnaNavigationBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
+        Column {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)))
+            Row(Modifier.fillMaxWidth().height(Dimens.NavBarHeight - 1.dp)) {
+                Tab.entries.forEach { tab ->
+                    val on = tab == selected
+                    Column(
+                        Modifier.weight(1f).fillMaxSize()
+                            .selectable(on, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(tab) }
+                            .semantics { contentDescription = tab.title },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                    ) {
+                        Box(
+                            Modifier.height(32.dp).size(width = 56.dp, height = 32.dp).clip(CircleShape)
+                                .background(if (on) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                tab.icon, null, Modifier.size(24.dp),
+                                tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            tab.title, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars))
+        }
+    }
+}

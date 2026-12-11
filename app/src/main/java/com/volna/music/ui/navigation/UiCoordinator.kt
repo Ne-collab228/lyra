@@ -1,0 +1,141 @@
+package com.volna.music.ui.navigation
+
+import com.volna.music.di.AppScope
+import com.volna.music.domain.DownloadRepository
+import com.volna.music.domain.MusicRepository
+import com.volna.music.domain.PlaybackEvent
+import com.volna.music.domain.PlaybackEventBus
+import com.volna.music.domain.PlayerController
+import com.volna.music.domain.SettingsRepository
+import com.volna.music.domain.model.AudioQuality
+import com.volna.music.domain.model.LikeStatus
+import com.volna.music.domain.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Сообщение для снэкбара; [onAction] — например, «Отменить». */
+data class UiMessage(val text: String, val actionLabel: String? = null, val onAction: (() -> Unit)? = null)
+
+/** Запрос выбора качества перед скачиванием. */
+data class DownloadPrompt(val tracks: List<Track>, val title: String)
+
+enum class CollectionTab(val title: String) {
+    Playlists("Плейлисты"), Albums("Альбомы"), Artists("Артисты"), Downloads("Скачанное"), History("История")
+}
+
+/**
+ * Общая для всего UI «шина»: меню трека, диалог качества скачивания, сообщения,
+ * команды навигации и оптимистичные лайки. Singleton, живёт пока жив процесс.
+ */
+@Singleton
+class UiCoordinator @Inject constructor(
+    private val music: MusicRepository,
+    private val downloads: DownloadRepository,
+    private val settings: SettingsRepository,
+    private val player: PlayerController,
+    private val bus: PlaybackEventBus,
+    @AppScope private val scope: CoroutineScope,
+) {
+    private val _menuTrack = MutableStateFlow<Track?>(null)
+    val menuTrack: StateFlow<Track?> = _menuTrack.asStateFlow()
+
+    private val _addToPlaylist = MutableStateFlow<Track?>(null)
+    val addToPlaylist: StateFlow<Track?> = _addToPlaylist.asStateFlow()
+
+    private val _downloadPrompt = MutableStateFlow<DownloadPrompt?>(null)
+    val downloadPrompt: StateFlow<DownloadPrompt?> = _downloadPrompt.asStateFlow()
+
+    private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
+    val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
+
+    private val _navCommands = MutableSharedFlow<Route>(extraBufferCapacity = 4)
+    val navCommands: SharedFlow<Route> = _navCommands.asSharedFlow()
+
+    private val _collectionRequest = MutableStateFlow<CollectionTab?>(null)
+    val collectionRequest: StateFlow<CollectionTab?> = _collectionRequest.asStateFlow()
+
+    private val _likes = MutableStateFlow<Map<String, LikeStatus>>(emptyMap())
+    val likes: StateFlow<Map<String, LikeStatus>> = _likes.asStateFlow()
+
+    fun message(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+        _messages.tryEmit(UiMessage(text, actionLabel, onAction))
+    }
+    fun navigate(route: Route) { _navCommands.tryEmit(route) }
+
+    fun showTrackMenu(track: Track) { _menuTrack.value = track }
+    fun dismissTrackMenu() { _menuTrack.value = null }
+    fun showAddToPlaylist(track: Track) { _addToPlaylist.value = track }
+    fun dismissAddToPlaylist() { _addToPlaylist.value = null }
+
+    fun requestCollection(tab: CollectionTab) { _collectionRequest.value = tab }
+    fun consumeCollectionRequest() { _collectionRequest.value = null }
+
+    fun effectiveLike(track: Track, overrides: Map<String, LikeStatus> = _likes.value): LikeStatus =
+        overrides[track.videoId] ?: track.likeStatus
+
+    /** Скачать: если в настройках «Спрашивать каждый раз» — сначала диалог качества. */
+    fun download(tracks: List<Track>, title: String = "") {
+        if (tracks.isEmpty()) return
+        if (settings.settings.value.downloadQuality == null) {
+            _downloadPrompt.value = DownloadPrompt(tracks, title)
+        } else {
+            startDownload(tracks, null)
+        }
+    }
+
+    fun confirmDownload(quality: AudioQuality) {
+        val prompt = _downloadPrompt.value ?: return
+        _downloadPrompt.value = null
+        startDownload(prompt.tracks, quality)
+    }
+
+    fun dismissDownloadPrompt() { _downloadPrompt.value = null }
+
+    private fun startDownload(tracks: List<Track>, quality: AudioQuality?) {
+        scope.launch {
+            runCatching { downloads.download(tracks, quality) }
+                .onSuccess {
+                    message(if (tracks.size == 1) "«${tracks[0].title}» добавлен в загрузки" else "В загрузки добавлено: ${tracks.size}")
+                }
+                .onFailure { message("Не удалось начать скачивание") }
+        }
+    }
+
+    /** Лайк/дизлайк: оптимистично, с событием в шину для волны. */
+    fun rate(track: Track, status: LikeStatus) {
+        val previous = effectiveLike(track)
+        if (previous == status) return
+        _likes.update { it + (track.videoId to status) }
+        val source = player.state.value.source
+        when {
+            status == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Liked(track, source))
+            status == LikeStatus.DISLIKE -> bus.emit(PlaybackEvent.Disliked(track, source))
+            previous == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Unliked(track, source))
+        }
+        scope.launch {
+            runCatching { music.rate(track.videoId, status) }
+                .onSuccess {
+                    if (status == LikeStatus.LIKE && settings.settings.value.autoDownloadLiked) {
+                        runCatching { downloads.download(listOf(track), null) }
+                    }
+                }
+                .onFailure {
+                    _likes.update { it + (track.videoId to previous) }
+                    message(if (it is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку")
+                }
+        }
+    }
+
+    fun toggleLike(track: Track) {
+        rate(track, if (effectiveLike(track) == LikeStatus.LIKE) LikeStatus.NONE else LikeStatus.LIKE)
+    }
+}

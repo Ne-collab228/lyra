@@ -1,0 +1,280 @@
+package com.volna.music.ui.screens.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.volna.music.BuildConfig
+import com.volna.music.domain.model.Account
+import com.volna.music.domain.AppSettings
+import com.volna.music.domain.AuthState
+import com.volna.music.domain.ThemeMode
+import com.volna.music.domain.model.AudioQuality
+import com.volna.music.ui.components.Cover
+import com.volna.music.ui.components.LocalChromeBottomPadding
+import com.volna.music.ui.components.LocalReselectTick
+import com.volna.music.ui.components.formatBytes
+import com.volna.music.ui.components.title
+import com.volna.music.ui.navigation.CollectionTab
+import com.volna.music.ui.navigation.LocalNavigator
+import com.volna.music.ui.navigation.Route
+import com.volna.music.ui.navigation.Tab
+import com.volna.music.ui.navigation.ActionsViewModel
+
+@Composable
+fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), actions: ActionsViewModel = hiltViewModel()) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val nav = LocalNavigator.current
+    SettingsContent(
+        ui = ui,
+        onUpdate = vm::update,
+        onLogin = { nav.push(Route.Login) },
+        onLogout = vm::logout,
+        onSwitchAccount = vm::loadAccounts,
+        onPickAccount = vm::selectAccount,
+        onDismissAccounts = vm::dismissAccounts,
+        onResetWave = vm::resetWave,
+        onManageDownloads = { actions.coordinator.requestCollection(CollectionTab.Downloads); nav.selectTab(Tab.Collection) },
+        onDiagnostics = { nav.push(Route.Diagnostics) },
+    )
+}
+
+private val storageLimits = listOf(0, 500, 1024, 2048, 5120, 10240, 20480)
+
+private fun limitLabel(mb: Int) = when {
+    mb == 0 -> "Без ограничений"
+    mb >= 1024 -> "${mb / 1024} ГБ"
+    else -> "$mb МБ"
+}
+
+private val ThemeMode.label: String
+    get() = when (this) { ThemeMode.DARK -> "Тёмная"; ThemeMode.LIGHT -> "Светлая"; ThemeMode.SYSTEM -> "Как в системе" }
+
+private enum class Dlg { StreamWifi, StreamMobile, Download, Limit, Theme, ResetWave, Logout }
+
+@Composable
+fun SettingsContent(
+    ui: SettingsUi,
+    onUpdate: ((AppSettings) -> AppSettings) -> Unit,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onPickAccount: (Account) -> Unit,
+    onDismissAccounts: () -> Unit,
+    onResetWave: () -> Unit,
+    onManageDownloads: () -> Unit,
+    onDiagnostics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val s = ui.settings
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bottom = LocalChromeBottomPadding.current
+    val listState = rememberLazyListState()
+    val tick = LocalReselectTick.current
+    LaunchedEffect(tick) { if (tick > 0) listState.animateScrollToItem(0) }
+    var dialog by remember { mutableStateOf<Dlg?>(null) }
+
+    LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = top, bottom = bottom + 24.dp)) {
+        item { Text("Профиль", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) }
+        item { AccountCard(ui.auth, onLogin, onSwitchAccount, { dialog = Dlg.Logout }) }
+
+        item { Group("Воспроизведение") }
+        item { ValueRow("Качество по Wi-Fi", s.streamQualityWifi.title) { dialog = Dlg.StreamWifi } }
+        item { ValueRow("Качество по мобильной сети", s.streamQualityMobile.title) { dialog = Dlg.StreamMobile } }
+        item {
+            SwitchRow("Отправлять прослушивания в историю YouTube", "Рекомендации YouTube Music будут учитывать то, что вы слушаете здесь", s.sendHistoryToYoutube) {
+                onUpdate { a -> a.copy(sendHistoryToYoutube = it) }
+            }
+        }
+
+        item { Group("Загрузки") }
+        item { ValueRow("Качество скачивания", s.downloadQuality?.title ?: "Спрашивать каждый раз") { dialog = Dlg.Download } }
+        item { SwitchRow("Только по Wi-Fi", null, s.downloadWifiOnly) { onUpdate { a -> a.copy(downloadWifiOnly = it) } } }
+        item { ValueRow("Лимит памяти", limitLabel(s.storageLimitMb)) { dialog = Dlg.Limit } }
+        item { SwitchRow("Автоскачивание «Мне нравится»", "Новые лайки будут скачиваться сами", s.autoDownloadLiked) { onUpdate { a -> a.copy(autoDownloadLiked = it) } } }
+        item { ValueRow("Скачанное", "Занято ${formatBytes(ui.usedBytes)}", onManageDownloads) }
+
+        item { Group("Внешний вид") }
+        item { ValueRow("Тема", s.theme.label) { dialog = Dlg.Theme } }
+
+        item { Group("Волна") }
+        item { ValueRow("Сбросить статистику волны", "Лайки, пропуски и вкусы будут забыты") { dialog = Dlg.ResetWave } }
+
+        item { Group("О приложении") }
+        item { ValueRow("Проверка воспроизведения", "Диагностика получения аудиопотоков", onDiagnostics) }
+        item { ValueRow("Версия", BuildConfig.VERSION_NAME, null) }
+        item {
+            Text(
+                "Шрифт Manrope — SIL Open Font License 1.1. «Волна» — неофициальный клиент YouTube Music.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
+
+    when (dialog) {
+        Dlg.StreamWifi -> ChoiceDialog("Качество по Wi-Fi", AudioQuality.entries.map { it to it.title }, s.streamQualityWifi, { onUpdate { a -> a.copy(streamQualityWifi = it) } }) { dialog = null }
+        Dlg.StreamMobile -> ChoiceDialog("Качество по мобильной сети", AudioQuality.entries.map { it to it.title }, s.streamQualityMobile, { onUpdate { a -> a.copy(streamQualityMobile = it) } }) { dialog = null }
+        Dlg.Download -> ChoiceDialog(
+            "Качество скачивания",
+            AudioQuality.entries.map { it as AudioQuality? to it.title } + (null to "Спрашивать каждый раз"),
+            s.downloadQuality, { onUpdate { a -> a.copy(downloadQuality = it) } },
+        ) { dialog = null }
+        Dlg.Limit -> ChoiceDialog("Лимит памяти для загрузок", storageLimits.map { it to limitLabel(it) }, s.storageLimitMb, { onUpdate { a -> a.copy(storageLimitMb = it) } }) { dialog = null }
+        Dlg.Theme -> ChoiceDialog("Тема", ThemeMode.entries.map { it to it.label }, s.theme, { onUpdate { a -> a.copy(theme = it) } }) { dialog = null }
+        Dlg.ResetWave -> ConfirmDialog("Сбросить статистику волны?", "Волна забудет ваши лайки, дизлайки и пропуски и начнёт подбирать музыку заново.", "Сбросить", { onResetWave(); dialog = null }) { dialog = null }
+        Dlg.Logout -> ConfirmDialog("Выйти из аккаунта?", "Лайки, плейлисты и история станут недоступны, пока вы снова не войдёте.", "Выйти", { onLogout(); dialog = null }) { dialog = null }
+        null -> Unit
+    }
+    ui.accounts?.let { list ->
+        val current = (ui.auth as? AuthState.LoggedIn)?.account
+        ChoiceDialog("Сменить аккаунт", list.map { it to (it.name + (it.handle?.let { h -> " · $h" } ?: "")) }, list.firstOrNull { it.pageId == current?.pageId && it.name == current?.name }, onPickAccount, onDismissAccounts)
+    }
+}
+
+@Composable
+private fun Group(title: String) {
+    Text(
+        title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun ValueRow(title: String, value: String?, onClick: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun AccountCard(auth: AuthState, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit) {
+    Column(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val account = (auth as? AuthState.LoggedIn)?.account
+            Cover(account?.avatarUrl, account?.name ?: "guest", Modifier.size(72.dp), CircleShape, icon = Icons.Rounded.Person)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(account?.name ?: "Гость", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    account?.email ?: account?.handle ?: "Войдите, чтобы видеть лайки, плейлисты и историю",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        if (auth is AuthState.LoggedIn) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onSwitch, Modifier.weight(1f)) { Text("Сменить аккаунт", maxLines = 1) }
+                OutlinedButton(onClick = onLogout, Modifier.weight(1f)) { Text("Выйти") }
+            }
+        } else {
+            Button(onClick = onLogin, Modifier.fillMaxWidth()) { Text("Войти через YouTube") }
+        }
+    }
+}
+
+@Composable
+fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, selected: T?, onSelect: (T) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                options.forEach { (value, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(value == selected, role = Role.RadioButton) { onSelect(value); onDismiss() }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(value == selected, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+@Composable
+private fun ConfirmDialog(title: String, text: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(text) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(confirm, color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
