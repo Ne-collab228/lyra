@@ -80,11 +80,25 @@ sealed interface Load<out T> {
 
 fun <T> Load<T>.dataOrNull(): T? = (this as? Load.Ready<T>)?.data
 
-/** Человекочитаемая ошибка по исключению. */
+/** Человекочитаемая ошибка по исключению (всегда по-русски, без технических подробностей). */
 fun Throwable.userMessage(): String = when (this) {
     is com.volna.music.domain.NotLoggedInException -> "Войдите в аккаунт, чтобы увидеть это"
-    is java.net.UnknownHostException, is java.net.SocketTimeoutException, is java.net.ConnectException -> "Нет соединения с сетью"
-    else -> message?.takeIf { it.isNotBlank() }?.let { "Не получилось загрузить: $it" } ?: "Что-то пошло не так"
+    is java.net.UnknownHostException, is java.net.SocketTimeoutException, is java.net.ConnectException,
+    is java.net.SocketException, is javax.net.ssl.SSLException,
+    is com.volna.music.data.innertube.InnertubeNetworkException -> "Нет соединения с сетью. Проверьте интернет и попробуйте снова"
+    is com.volna.music.data.innertube.InnertubeHttpException -> when (code) {
+        401 -> "Нужно войти в аккаунт"
+        403 -> "YouTube Music отказал в доступе (403). Попробуйте позже или войдите в аккаунт заново"
+        404 -> "Страница не найдена"
+        429 -> "Слишком много запросов. Подождите минуту и повторите"
+        in 500..599 -> "Сервис YouTube Music временно недоступен. Повторите позже"
+        else -> "Ошибка YouTube Music (HTTP $code)"
+    }
+    is com.volna.music.data.innertube.InnertubeException -> message ?: "Не удалось получить данные от YouTube Music"
+    is com.volna.music.domain.StreamUnavailableException -> "Не удалось получить аудио этого трека. Попробуйте другой или повторите позже"
+    is java.io.IOException -> "Нет соединения с сетью. Проверьте интернет и попробуйте снова"
+    is UnsupportedOperationException -> "Эта функция пока недоступна"
+    else -> message?.takeIf { m -> m.any { it in 'А'..'я' || it == 'ё' || it == 'Ё' } } ?: "Что-то пошло не так. Попробуйте ещё раз"
 }
 
 // ───────────── Shimmer / скелетоны ─────────────

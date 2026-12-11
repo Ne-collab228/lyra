@@ -7,6 +7,7 @@ import com.volna.music.domain.PlaybackEvent
 import com.volna.music.domain.PlaybackEventBus
 import com.volna.music.domain.PlayerController
 import com.volna.music.domain.SettingsRepository
+import com.volna.music.ui.components.userMessage
 import com.volna.music.domain.model.AudioQuality
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Track
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -57,8 +59,9 @@ class UiCoordinator @Inject constructor(
     private val _messages = MutableSharedFlow<UiMessage>(extraBufferCapacity = 8)
     val messages: SharedFlow<UiMessage> = _messages.asSharedFlow()
 
-    private val _navCommands = MutableSharedFlow<Route>(extraBufferCapacity = 4)
-    val navCommands: SharedFlow<Route> = _navCommands.asSharedFlow()
+    // Канал, а не SharedFlow: команда, отправленная до первой композиции (ссылка при холодном старте), не теряется.
+    private val _navCommands = kotlinx.coroutines.channels.Channel<Route>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val navCommands: kotlinx.coroutines.flow.Flow<Route> = _navCommands.receiveAsFlow()
 
     private val _collectionRequest = MutableStateFlow<CollectionTab?>(null)
     val collectionRequest: StateFlow<CollectionTab?> = _collectionRequest.asStateFlow()
@@ -66,10 +69,33 @@ class UiCoordinator @Inject constructor(
     private val _likes = MutableStateFlow<Map<String, LikeStatus>>(emptyMap())
     val likes: StateFlow<Map<String, LikeStatus>> = _likes.asStateFlow()
 
+    /**
+     * Синхронизация оценок с шиной: лайк из уведомления плеера (и любой другой источник) должен
+     * отражаться в UI. Вызывается один раз при старте приложения; повторные вызовы игнорируются.
+     */
+    fun startSync() {
+        if (synced) return
+        synced = true
+        scope.launch {
+            bus.events.collect { e ->
+                when (e) {
+                    is PlaybackEvent.Liked -> _likes.update { it + (e.track.videoId to LikeStatus.LIKE) }
+                    is PlaybackEvent.Unliked -> _likes.update { it + (e.track.videoId to LikeStatus.NONE) }
+                    is PlaybackEvent.Disliked -> _likes.update { it + (e.track.videoId to LikeStatus.DISLIKE) }
+                    else -> Unit
+                }
+            }
+        }
+    }
+    private var synced = false
+
+    /** После выхода из аккаунта оптимистичные оценки больше не актуальны. */
+    fun resetLikes() { _likes.value = emptyMap() }
+
     fun message(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         _messages.tryEmit(UiMessage(text, actionLabel, onAction))
     }
-    fun navigate(route: Route) { _navCommands.tryEmit(route) }
+    fun navigate(route: Route) { _navCommands.trySend(route) }
 
     fun showTrackMenu(track: Track) { _menuTrack.value = track }
     fun dismissTrackMenu() { _menuTrack.value = null }
@@ -106,7 +132,7 @@ class UiCoordinator @Inject constructor(
                 .onSuccess {
                     message(if (tracks.size == 1) "«${tracks[0].title}» добавлен в загрузки" else "В загрузки добавлено: ${tracks.size}")
                 }
-                .onFailure { message("Не удалось начать скачивание") }
+                .onFailure { message("Не удалось начать скачивание: ${it.userMessage()}") }
         }
     }
 
@@ -123,14 +149,10 @@ class UiCoordinator @Inject constructor(
         }
         scope.launch {
             runCatching { music.rate(track.videoId, status) }
-                .onSuccess {
-                    if (status == LikeStatus.LIKE && settings.settings.value.autoDownloadLiked) {
-                        runCatching { downloads.download(listOf(track), null) }
-                    }
-                }
+                // Автоскачивание лайков делает сам DownloadRepository по событию Liked из шины.
                 .onFailure {
                     _likes.update { it + (track.videoId to previous) }
-                    message(if (it is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку")
+                    message(if (it is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку: ${it.userMessage()}")
                 }
         }
     }

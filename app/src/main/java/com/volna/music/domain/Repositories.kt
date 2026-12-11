@@ -73,6 +73,16 @@ interface MusicRepository {
     suspend fun createPlaylist(title: String): String
     suspend fun addToPlaylist(playlistId: String, videoIds: List<String>)
     suspend fun removeFromPlaylist(playlistId: String, track: Track)
+
+    /** Подписка на артиста (subscription/subscribe | unsubscribe). Требует входа. */
+    suspend fun subscribeArtist(artistId: String, subscribe: Boolean) {
+        throw UnsupportedOperationException("subscribeArtist не поддерживается")
+    }
+
+    /** Лайк альбома/плейлиста: like/like с target.playlistId (LIKE — добавить в библиотеку, NONE — убрать). Требует входа. */
+    suspend fun rateAlbumOrPlaylist(playlistId: String, status: LikeStatus) {
+        throw UnsupportedOperationException("rateAlbumOrPlaylist не поддерживается")
+    }
 }
 
 class NotLoggedInException : Exception("Требуется вход в аккаунт")

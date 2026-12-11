@@ -293,7 +293,9 @@ fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) 
 @Composable
 fun SleepTimerDialog(
     remainingMs: Long?,
+    endOfTrack: Boolean = false,
     onStart: (Int) -> Unit,
+    onEndOfTrack: () -> Unit = {},
     onCancelTimer: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -302,6 +304,13 @@ fun SleepTimerDialog(
         title = { Text("Таймер сна") },
         text = {
             Column {
+                if (endOfTrack) {
+                    Text(
+                        "Музыка остановится после этого трека",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
                 if (remainingMs != null) {
                     Text(
                         "Музыка остановится через ${(remainingMs / 60_000) + 1} мин",
@@ -315,10 +324,14 @@ fun SleepTimerDialog(
                         modifier = Modifier.fillMaxWidth().clickable { onStart(m) }.padding(vertical = 12.dp),
                     )
                 }
+                Text(
+                    "До конца трека", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.fillMaxWidth().clickable { onEndOfTrack() }.padding(vertical = 12.dp),
+                )
             }
         },
         confirmButton = {
-            if (remainingMs != null) TextButton(onClick = onCancelTimer) { Text("Выключить таймер") }
+            if (remainingMs != null || endOfTrack) TextButton(onClick = onCancelTimer) { Text("Выключить таймер") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
     )

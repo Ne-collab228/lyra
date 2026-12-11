@@ -78,10 +78,29 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class ArtistViewModel @Inject constructor(private val music: MusicRepository) : ViewModel() {
+class ArtistViewModel @Inject constructor(
+    private val music: MusicRepository,
+    private val coordinator: com.volna.music.ui.navigation.UiCoordinator,
+) : ViewModel() {
     private val _state = MutableStateFlow<Load<Artist>>(Load.Loading)
     val state: StateFlow<Load<Artist>> = _state
     private var loadedId: String? = null
+
+    /** Подписка: оптимистично, при ошибке откат и понятное сообщение. */
+    fun toggleSubscribe() {
+        val cur = (_state.value as? Load.Ready)?.data ?: return
+        val target = !cur.isSubscribed
+        _state.value = Load.Ready(cur.copy(isSubscribed = target))
+        viewModelScope.launch {
+            runCatching { music.subscribeArtist(cur.id, target) }
+                .onSuccess { coordinator.message(if (target) "Вы подписались на ${cur.name}" else "Подписка отменена") }
+                .onFailure { e ->
+                    val now = (_state.value as? Load.Ready)?.data
+                    if (now != null && now.id == cur.id) _state.value = Load.Ready(now.copy(isSubscribed = !target))
+                    coordinator.message(if (e is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы подписываться" else e.userMessage())
+                }
+        }
+    }
 
     fun load(id: String, force: Boolean = false) {
         if (!force && loadedId == id && _state.value is Load.Ready) return
@@ -113,6 +132,7 @@ fun ArtistScreen(
     ArtistContent(
         state = state, currentVideoId = now.videoId, isPlaying = now.isPlaying,
         onBack = nav.back, onRetry = { vm.load(id, force = true) },
+        onSubscribe = vm::toggleSubscribe,
         onPlay = { a -> actions.playAll(a.popularTracks()) },
         onWave = { a -> actions.playWave(WaveSeed.ByArtist(a.id, a.name)) },
         onTrack = { t, list -> actions.play(t, list) },
@@ -131,6 +151,7 @@ fun ArtistContent(
     onRetry: () -> Unit,
     onPlay: (Artist) -> Unit,
     onWave: (Artist) -> Unit,
+    onSubscribe: () -> Unit = {},
     onTrack: (Track, List<Track>) -> Unit,
     onTrackMenu: (Track) -> Unit,
     itemActions: com.volna.music.ui.components.ItemActions,
@@ -166,6 +187,11 @@ fun ArtistContent(
                                 Icon(com.volna.music.ui.components.WaveIcon, null, Modifier.size(20.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Волна артиста")
+                            }
+                            if (artist.isSubscribed) {
+                                androidx.compose.material3.OutlinedButton(onClick = onSubscribe, modifier = Modifier.height(48.dp)) { Text("Вы подписаны") }
+                            } else {
+                                androidx.compose.material3.OutlinedButton(onClick = onSubscribe, modifier = Modifier.height(48.dp)) { Text("Подписаться") }
                             }
                         }
                     }

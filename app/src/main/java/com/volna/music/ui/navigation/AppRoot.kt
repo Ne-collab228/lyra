@@ -108,8 +108,10 @@ import javax.inject.Inject
 class RootViewModel @Inject constructor(
     settingsRepo: SettingsRepository,
     val coordinator: UiCoordinator,
+    network: com.volna.music.domain.NetworkMonitor,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsRepo.settings
+    val isOnline: StateFlow<Boolean> = network.isOnline
 }
 
 @Composable
@@ -135,6 +137,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val scope = rememberCoroutineScope()
     val expansion = remember { Animatable(0f) }
     val snackbar = remember { SnackbarHostState() }
+    val online by vm.isOnline.collectAsStateWithLifecycle()
     val density = LocalDensity.current
 
     fun expand() { scope.launch { expansion.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 380f)) } }
@@ -177,6 +180,27 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             NavContent(nav, Modifier.fillMaxSize())
 
             Column(Modifier.align(Alignment.BottomCenter)) {
+        AnimatedVisibility(
+            visible = !online && chromeVisible,
+            enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer)
+                    .clickable {
+                        coordinator.requestCollection(CollectionTab.Downloads)
+                        nav.select(Tab.Collection)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Нет сети · доступно только скачанное", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f),
+                )
+                Text("Открыть", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+
                 AnimatedVisibility(
                     visible = miniVisible && expansion.value < 0.98f,
                     enter = fadeIn(tween(200)) + expandVertically(tween(250)),

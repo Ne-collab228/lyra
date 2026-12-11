@@ -303,9 +303,8 @@ class PlayerControllerImpl @Inject constructor(
         if (now == LikeStatus.DISLIKE) {
             rate(t, LikeStatus.NONE)
         } else {
+            // Переход к следующему треку делает onBusEvent (одинаково для уведомления и для UI).
             rate(t, LikeStatus.DISLIKE)
-            // Дизлайк — это и «не играть дальше»; отдельное Skipped не нужно, событие Disliked уже сказало всё.
-            skipForward(LeaveKind.SILENT)
         }
     }
 
@@ -543,7 +542,13 @@ class PlayerControllerImpl @Inject constructor(
         when (e) {
             is PlaybackEvent.Liked -> likeOverrides[e.track.videoId] = LikeStatus.LIKE
             is PlaybackEvent.Unliked -> likeOverrides[e.track.videoId] = LikeStatus.NONE
-            is PlaybackEvent.Disliked -> likeOverrides[e.track.videoId] = LikeStatus.DISLIKE
+            is PlaybackEvent.Disliked -> {
+                val wasDisliked = (likeOverrides[e.track.videoId] ?: e.track.likeStatus) == LikeStatus.DISLIKE
+                likeOverrides[e.track.videoId] = LikeStatus.DISLIKE
+                // Дизлайк текущего трека — это и «не играть дальше». Отдельное Skipped не нужно:
+                // событие Disliked уже сказало волне всё (иначе пропуск посчитался бы дважды).
+                if (!wasDisliked && e.track.videoId == currentTrack()?.videoId) skipForward(LeaveKind.SILENT)
+            }
             else -> return
         }
         publish()

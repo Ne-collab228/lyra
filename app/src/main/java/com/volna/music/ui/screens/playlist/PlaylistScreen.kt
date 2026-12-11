@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.QueueSource
 import com.volna.music.domain.WaveSeed
+import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Playlist
 import com.volna.music.domain.model.Track
 import com.volna.music.ui.components.Load
@@ -27,10 +28,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-data class PlaylistUi(val playlist: Playlist? = null, val tracks: List<Track> = emptyList(), val load: Load<Unit> = Load.Loading, val loadingMore: Boolean = false)
+data class PlaylistUi(val saved: Boolean = false, val playlist: Playlist? = null, val tracks: List<Track> = emptyList(), val load: Load<Unit> = Load.Loading, val loadingMore: Boolean = false)
 
 @HiltViewModel
-class PlaylistViewModel @Inject constructor(private val music: MusicRepository) : ViewModel() {
+class PlaylistViewModel @Inject constructor(
+    private val music: MusicRepository,
+    private val coordinator: com.volna.music.ui.navigation.UiCoordinator,
+) : ViewModel() {
     private val _state = MutableStateFlow(PlaylistUi())
     val state: StateFlow<PlaylistUi> = _state
     private var loadedId: String? = null
@@ -44,10 +48,26 @@ class PlaylistViewModel @Inject constructor(private val music: MusicRepository) 
             runCatching { music.playlist(id) }.fold(
                 { p ->
                     continuation = p.continuation
-                    _state.value = PlaylistUi(p, p.tracks, Load.Ready(Unit))
+                    _state.value = PlaylistUi(playlist = p, tracks = p.tracks, load = Load.Ready(Unit))
                 },
                 { _state.value = PlaylistUi(load = Load.Error(it.userMessage())) },
             )
+        }
+    }
+
+    /** «В библиотеку» / «Убрать»: like/like с playlistId. Состояние известно только в рамках экрана. */
+    fun toggleSaved() {
+        val st = _state.value
+        val p = st.playlist ?: return
+        val target = !st.saved
+        _state.value = st.copy(saved = target)
+        viewModelScope.launch {
+            runCatching { music.rateAlbumOrPlaylist(p.id, if (target) LikeStatus.LIKE else LikeStatus.NONE) }
+                .onSuccess { coordinator.message(if (target) "Плейлист добавлен в библиотеку" else "Плейлист убран из библиотеки") }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(saved = !target)
+                    coordinator.message(if (e is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы пополнять библиотеку" else e.userMessage())
+                }
         }
     }
 
@@ -103,6 +123,7 @@ fun PlaylistScreen(
         overflow = buildList {
             if (p != null) {
                 add(OverflowAction("Волна по плейлисту") { actions.playWave(WaveSeed.ByPlaylist(p.id, p.title)) })
+                if (!p.isEditable) add(OverflowAction(if (state.saved) "Убрать из библиотеки" else "Добавить в библиотеку") { vm.toggleSaved() })
                 add(OverflowAction("Скачать плейлист") { actions.download(tracks, p.title) })
                 add(OverflowAction("Поделиться") { shareText(context, "${p.title}\nhttps://music.youtube.com/playlist?list=${p.id}") })
             }

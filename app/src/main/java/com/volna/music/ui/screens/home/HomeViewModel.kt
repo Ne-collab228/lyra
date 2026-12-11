@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -53,7 +55,19 @@ class HomeViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUi())
 
-    init { loadForYou() }
+    init {
+        loadForYou()
+        // Вход/выход меняет рекомендации: перезагружаем главную.
+        viewModelScope.launch {
+            var first = true
+            auth.state.map { it is AuthState.LoggedIn }.distinctUntilChanged().collect {
+                if (first) { first = false; return@collect }
+                data.update { s -> s.copy(forYou = Load.Loading, trends = if (trendsRequested) Load.Loading else s.trends) }
+                loadForYouInternal()
+                if (trendsRequested) loadTrendsInternal()
+            }
+        }
+    }
 
     fun selectTab(tab: HomeTab) {
         data.update { it.copy(tab = tab) }

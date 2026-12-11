@@ -75,7 +75,7 @@ object DiagnosticsReport {
     }
 
     fun build(env: ReportEnv, reports: List<TrackReport>): String = buildString {
-        appendLine("Волна · проверка воспроизведения")
+        appendLine("Lyra · проверка воспроизведения")
         appendLine("Дата: ${env.dateText}")
         appendLine("Устройство: ${env.device}")
         appendLine("Android: ${env.android}")

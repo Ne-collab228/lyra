@@ -151,7 +151,7 @@ fun SettingsContent(
         item { ValueRow("Версия", BuildConfig.VERSION_NAME, null) }
         item {
             Text(
-                "Шрифт Manrope — SIL Open Font License 1.1. «Волна» — неофициальный клиент YouTube Music.",
+                "Шрифт Manrope — SIL Open Font License 1.1. «Lyra» — неофициальный клиент YouTube Music.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )

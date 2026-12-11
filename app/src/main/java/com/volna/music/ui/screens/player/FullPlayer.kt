@@ -176,7 +176,9 @@ fun FullPlayer(
     if (sleep) {
         SleepTimerDialog(
             remainingMs = ui.sleepRemainingMs,
+            endOfTrack = ui.sleepEndOfTrack,
             onStart = { vm.startSleep(it); sleep = false },
+            onEndOfTrack = { vm.startSleepEndOfTrack(); sleep = false },
             onCancelTimer = { vm.cancelSleep(); sleep = false },
             onDismiss = { sleep = false },
         )
@@ -431,8 +433,8 @@ private fun BottomActions(ui: PlayerUi, cb: PlayerCallbacks) {
         }
         IconButton(onClick = cb.openSleep) {
             Icon(
-                Icons.Rounded.Bedtime, if (ui.sleepRemainingMs != null) "Таймер сна включён" else "Таймер сна",
-                tint = if (ui.sleepRemainingMs != null) MaterialTheme.colorScheme.primary else c.onMedia,
+                Icons.Rounded.Bedtime, if (ui.sleepRemainingMs != null || ui.sleepEndOfTrack) "Таймер сна включён" else "Таймер сна",
+                tint = if (ui.sleepRemainingMs != null || ui.sleepEndOfTrack) MaterialTheme.colorScheme.primary else c.onMedia,
             )
         }
     }

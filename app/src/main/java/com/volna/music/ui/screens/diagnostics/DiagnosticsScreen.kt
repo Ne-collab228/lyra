@@ -103,7 +103,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         enabled = ui.reports.isNotEmpty(),
                         onClick = {
                             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Волна · отчёт", vm.reportText()))
+                            cm.setPrimaryClip(ClipData.newPlainText("Lyra · отчёт", vm.reportText()))
                             Toast.makeText(ctx, "Отчёт скопирован", Toast.LENGTH_SHORT).show()
                         },
                     ) { Text("Скопировать отчёт") }

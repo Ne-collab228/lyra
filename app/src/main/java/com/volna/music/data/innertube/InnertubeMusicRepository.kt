@@ -28,6 +28,7 @@ import com.volna.music.domain.model.Track
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -275,6 +276,25 @@ class InnertubeMusicRepository @Inject constructor(
             LikeStatus.NONE -> "like/removelike"
         }
         client.post(endpoint, body { put("target", buildJsonObject { put("videoId", videoId) }) })
+    }
+
+    override suspend fun subscribeArtist(artistId: String, subscribe: Boolean) {
+        requireLogin()
+        // Артист может приходить как UC… или MPLAUC…; подписка — всегда на канал UC….
+        val channelId = artistId.removePrefix("MPLA")
+        client.post(if (subscribe) "subscription/subscribe" else "subscription/unsubscribe", body {
+            put("channelIds", buildJsonArray { add(JsonPrimitive(channelId)) })
+        })
+    }
+
+    override suspend fun rateAlbumOrPlaylist(playlistId: String, status: LikeStatus) {
+        requireLogin()
+        val endpoint = when (status) {
+            LikeStatus.LIKE -> "like/like"
+            LikeStatus.DISLIKE -> "like/dislike"
+            LikeStatus.NONE -> "like/removelike"
+        }
+        client.post(endpoint, body { put("target", buildJsonObject { put("playlistId", ItemParser.playlistIdOf(playlistId)) }) })
     }
 
     override suspend fun createPlaylist(title: String): String {

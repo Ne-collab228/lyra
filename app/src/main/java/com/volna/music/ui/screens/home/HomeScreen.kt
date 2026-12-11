@@ -246,7 +246,7 @@ private fun HomeTopBar(greeting: String, name: String?, guest: Boolean, onProfil
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                name ?: if (guest) "Волна ждёт вас" else "Здравствуйте",
+                name ?: if (guest) "Lyra ждёт вас" else "Здравствуйте",
                 style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

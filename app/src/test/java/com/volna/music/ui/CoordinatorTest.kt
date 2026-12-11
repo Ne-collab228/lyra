@@ -76,10 +76,11 @@ class CoordinatorTest {
         assertEquals(listOf("Liked", "Unliked"), env.bus.sent.map { it::class.simpleName })
     }
 
-    @Test fun autoDownloadOnLike() = runTest {
+    @Test fun likeDoesNotDownloadByItself() = runTest {
+        // Автоскачивание лайков — забота DownloadRepository (подписка на шину), координатор не дублирует.
         val env = Env(AppSettings(autoDownloadLiked = true), this, DemoMusicRepository().apply { latencyMs = 0 })
         env.coordinator.rate(track, LikeStatus.LIKE)
         advanceUntilIdle()
-        assertEquals(1, env.downloads.requests.size)
+        assertEquals(0, env.downloads.requests.size)
     }
 }

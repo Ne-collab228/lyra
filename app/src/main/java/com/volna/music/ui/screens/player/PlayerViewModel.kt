@@ -14,6 +14,8 @@ import com.volna.music.domain.WaveSeed
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Lyrics
 import com.volna.music.domain.model.Track
+import com.volna.music.player.SleepTimer
+import com.volna.music.player.SleepTimerState
 import com.volna.music.ui.navigation.Route
 import com.volna.music.ui.navigation.UiCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -50,6 +52,7 @@ data class PlayerUi(
     val downloadStatus: DownloadStatus? = null,
     val downloadProgress: Float = 0f,
     val sleepRemainingMs: Long? = null,
+    val sleepEndOfTrack: Boolean = false,
 ) {
     val hasTrack: Boolean get() = track != null
     val progress: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -75,7 +78,7 @@ class PlayerViewModel @Inject constructor(
 ) : ViewModel() {
 
     val ui: StateFlow<PlayerUi> = combine(
-        player.state, wave.state, coordinator.likes, downloads.downloads, sleepTimer.remainingMs,
+        player.state, wave.state, coordinator.likes, downloads.downloads, sleepTimer.state,
     ) { p, w, likes, dl, sleep ->
         val t = p.current
         val item = t?.let { cur -> dl.firstOrNull { it.track.videoId == cur.videoId } }
@@ -90,7 +93,8 @@ class PlayerViewModel @Inject constructor(
             wavePlayed = if (p.source is QueueSource.Wave) w.played else emptyList(),
             offline = p.isOffline || w.offline, error = p.error,
             downloadStatus = item?.status, downloadProgress = item?.progress ?: 0f,
-            sleepRemainingMs = sleep,
+            sleepRemainingMs = (sleep as? SleepTimerState.Countdown)?.remainingMs,
+            sleepEndOfTrack = sleep is SleepTimerState.EndOfTrack,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUi())
 
@@ -122,8 +126,8 @@ class PlayerViewModel @Inject constructor(
     fun dislike() {
         val u = ui.value
         val t = u.track ?: return
+        // Переход к следующему треку делает плеер по событию Disliked (одно событие, без лишнего Skipped).
         coordinator.rate(t, LikeStatus.DISLIKE)
-        if (u.isWave) player.next()
         coordinator.message(
             if (u.isWave) "Трек пропущен, такие реже" else "Трек скрыт", "Отменить",
         ) { coordinator.rate(t, LikeStatus.NONE) }
@@ -154,5 +158,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun startSleep(minutes: Int) = sleepTimer.start(minutes)
+    fun startSleepEndOfTrack() = sleepTimer.startEndOfTrack()
+    fun extendSleep(minutes: Int) = sleepTimer.extend(minutes)
     fun cancelSleep() = sleepTimer.cancel()
 }

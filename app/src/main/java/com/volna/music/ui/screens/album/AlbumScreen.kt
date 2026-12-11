@@ -12,6 +12,7 @@ import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.QueueSource
 import com.volna.music.domain.WaveSeed
 import com.volna.music.domain.model.Album
+import com.volna.music.domain.model.LikeStatus
 import com.volna.music.ui.components.Load
 import com.volna.music.ui.components.OverflowAction
 import com.volna.music.ui.components.TracksDetailScreen
@@ -28,7 +29,10 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class AlbumViewModel @Inject constructor(private val music: MusicRepository) : ViewModel() {
+class AlbumViewModel @Inject constructor(
+    private val music: MusicRepository,
+    private val coordinator: com.volna.music.ui.navigation.UiCoordinator,
+) : ViewModel() {
     private val _state = MutableStateFlow<Load<Album>>(Load.Loading)
     val state: StateFlow<Load<Album>> = _state
     private var loadedId: String? = null
@@ -39,6 +43,22 @@ class AlbumViewModel @Inject constructor(private val music: MusicRepository) : V
         _state.value = Load.Loading
         viewModelScope.launch {
             _state.value = runCatching { music.album(id) }.fold({ Load.Ready(it) }, { Load.Error(it.userMessage()) })
+        }
+    }
+
+    /** «В библиотеку» / «Убрать из библиотеки»: like/like с playlistId альбома. */
+    fun toggleLibrary() {
+        val cur = (_state.value as? Load.Ready)?.data ?: return
+        val playlistId = cur.playlistId ?: run { coordinator.message("Этот альбом нельзя добавить в библиотеку"); return }
+        val target = !cur.isLiked
+        _state.value = Load.Ready(cur.copy(isLiked = target))
+        viewModelScope.launch {
+            runCatching { music.rateAlbumOrPlaylist(playlistId, if (target) LikeStatus.LIKE else LikeStatus.NONE) }
+                .onSuccess { coordinator.message(if (target) "Альбом добавлен в библиотеку" else "Альбом убран из библиотеки") }
+                .onFailure { e ->
+                    (_state.value as? Load.Ready)?.data?.takeIf { it.id == cur.id }?.let { _state.value = Load.Ready(it.copy(isLiked = !target)) }
+                    coordinator.message(if (e is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы пополнять библиотеку" else e.userMessage())
+                }
         }
     }
 }
@@ -79,6 +99,7 @@ fun AlbumScreen(
         overflow = buildList {
             if (album != null) {
                 add(OverflowAction("Волна по альбому") { actions.playWave(WaveSeed.ByAlbum(album.id, album.title)) })
+                add(OverflowAction(if (album.isLiked) "Убрать из библиотеки" else "Добавить в библиотеку") { vm.toggleLibrary() })
                 add(OverflowAction("Скачать альбом") { actions.download(tracks, album.title) })
                 add(OverflowAction("Поделиться") {
                     shareText(context, "${album.title} — ${album.artists.joinToString { it.name }}\nhttps://music.youtube.com/playlist?list=${album.playlistId ?: album.id}")
