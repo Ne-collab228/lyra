@@ -79,7 +79,8 @@ internal fun Preferences.toSettings(): AppSettings {
         storageLimitMb = this[SettingsRepositoryImpl.StorageLimit] ?: d.storageLimitMb,
         autoDownloadLiked = this[SettingsRepositoryImpl.AutoDownloadLiked] ?: d.autoDownloadLiked,
         sendHistoryToYoutube = this[SettingsRepositoryImpl.SendHistory] ?: d.sendHistoryToYoutube,
-        theme = this[SettingsRepositoryImpl.Theme].toEnumOrNull<ThemeMode>() ?: d.theme,
+        theme = this[SettingsRepositoryImpl.Theme].toEnumOrNull<ThemeMode>()
+            ?.let { if (it == ThemeMode.DARK) ThemeMode.BLACK else it } ?: d.theme,
         wave = WaveSettings(
             activity = this[SettingsRepositoryImpl.WaveActivityKey].toEnumOrNull<WaveActivity>(),
             character = this[SettingsRepositoryImpl.WaveCharacterKey].toEnumOrNull<WaveCharacter>() ?: WaveCharacter.DEFAULT,

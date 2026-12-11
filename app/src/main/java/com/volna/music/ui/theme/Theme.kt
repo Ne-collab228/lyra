@@ -43,14 +43,15 @@ object Dimens {
 
 @Composable
 fun VolnaTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
+    themeMode: ThemeMode = ThemeMode.BLACK,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
-        ThemeMode.DARK -> true
+        ThemeMode.DARK, ThemeMode.BLACK, ThemeMode.AURA -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
+    val aura = themeMode == ThemeMode.AURA
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -64,11 +65,11 @@ fun VolnaTheme(
     val density = LocalDensity.current
     val capped = Density(density.density, density.fontScale.coerceAtMost(1.6f))
     CompositionLocalProvider(
-        LocalVolnaColors provides (if (dark) DarkVolna else LightVolna),
+        LocalVolnaColors provides (if (!dark) LightVolna else if (aura) AuraVolna else BlackVolna),
         LocalDensity provides capped,
     ) {
         MaterialTheme(
-            colorScheme = if (dark) DarkScheme else LightScheme,
+            colorScheme = if (!dark) LightScheme else if (aura) DarkScheme else BlackScheme,
             typography = VolnaTypography,
             shapes = VolnaShapes,
             content = content,
@@ -78,3 +79,7 @@ fun VolnaTheme(
 
 val MaterialTheme.volna: VolnaColors
     @Composable get() = LocalVolnaColors.current
+
+/** Цвет шторок: на «Чёрной» — #0E0E10, иначе тёмно-графитовый. */
+val sheetContainerColor: androidx.compose.ui.graphics.Color
+    @Composable get() = if (LocalVolnaColors.current.black) androidx.compose.ui.graphics.Color(0xFF0E0E10) else androidx.compose.ui.graphics.Color(0xFF141418)

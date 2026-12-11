@@ -100,7 +100,7 @@ fun FadingTopBar(
     }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(
-        modifier.fillMaxWidth().background(com.volna.music.ui.theme.Aura.Base.copy(alpha = alpha * 0.92f)).padding(top = top),
+        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = alpha * 0.92f)).padding(top = top),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(onBack)
@@ -131,10 +131,12 @@ fun TracksHeader(
 ) {
     val palette = rememberCoverPalette(coverUrl, title)
     val glow = palette.dominant.aura(0.4f, 0.7f)
+    val glowOn = MaterialTheme.volna.glow
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Column(
         modifier.fillMaxWidth()
             .drawBehind {
+                if (!glowOn) return@drawBehind
                 val c = androidx.compose.ui.geometry.Offset(size.width / 2, statusTop.toPx() + 56.dp.toPx() + 130.dp.toPx())
                 val r = size.width * 0.95f
                 drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.75f), Color.Transparent), c, r), r, c)

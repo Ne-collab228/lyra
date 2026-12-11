@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -52,6 +54,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.graphics.toArgb
 import com.volna.music.ui.theme.Aura
 import com.volna.music.ui.theme.Lagoon
+import com.volna.music.ui.theme.LocalVolnaColors
 
 /**
  * Слой, в который записан контент экрана под «стеклом». Стеклянные плашки рисуют из него размытую копию
@@ -83,6 +86,7 @@ fun Modifier.glass(
     val blurLayer = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
     val canBlur = backdrop != null && Build.VERSION.SDK_INT >= 31
+    val black = LocalVolnaColors.current.black
     this
         .onGloballyPositioned { origin = it.positionInRoot() }
         .drawBehind {
@@ -95,15 +99,19 @@ fun Modifier.glass(
                 }
                 clipPath(clip) {
                     drawLayer(blurLayer)
-                    drawRect(Color.Black.copy(alpha = 0.30f + 0.4f * density))
+                    drawRect(Color.Black.copy(alpha = if (black) 0.66f + 0.3f * density else 0.30f + 0.4f * density))
                 }
             } else {
-                clipPath(clip) { drawRect(Color(0xFF15151A).copy(alpha = 0.82f + 0.16f * density)) }
+                clipPath(clip) {
+                    if (black) drawRect(Color(0xFF0D0D10).copy(alpha = 0.97f + 0.03f * density))
+                    else drawRect(Color(0xFF15151A).copy(alpha = 0.82f + 0.16f * density))
+                }
             }
             clipPath(clip) {
                 drawRect(
                     Brush.linearGradient(
-                        listOf(tint.copy(alpha = 0.16f), tint.copy(alpha = 0.05f)),
+                        if (black) listOf(tint.copy(alpha = 0.07f), tint.copy(alpha = 0.02f))
+                        else listOf(tint.copy(alpha = 0.16f), tint.copy(alpha = 0.05f)),
                         start = Offset.Zero, end = Offset(size.width, size.height),
                     ),
                 )
@@ -112,7 +120,8 @@ fun Modifier.glass(
             drawPath(
                 clip,
                 Brush.linearGradient(
-                    listOf(tint.copy(alpha = 0.40f), tint.copy(alpha = 0.08f), tint.copy(alpha = 0.16f)),
+                    if (black) listOf(tint.copy(alpha = 0.26f), tint.copy(alpha = 0.07f), tint.copy(alpha = 0.12f))
+                    else listOf(tint.copy(alpha = 0.40f), tint.copy(alpha = 0.08f), tint.copy(alpha = 0.16f)),
                     start = Offset.Zero, end = Offset(size.width, size.height),
                 ),
                 style = Stroke(w),
@@ -180,9 +189,19 @@ fun AuraBackground(
     colors: List<Color>,
     modifier: Modifier = Modifier,
     intensity: Float = 1f,
-    base: Color = Aura.Base,
+    /** Мягкое приглушённое свечение у краёв, которое остаётся и в «Чёрной» теме (только плеер). */
+    soft: Boolean = false,
+    base: Color? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    val volnaColors = LocalVolnaColors.current
+    val black = volnaColors.black
+    val base = base ?: if (black) Aura.Black else Aura.Base
+    val intensity = when {
+        !black -> intensity
+        soft -> intensity * 0.32f
+        else -> 0f
+    }
     val c1 by animateColorAsState(colors.getOrElse(0) { BrandAura[0] }, tween(700), label = "aura1")
     val c2 by animateColorAsState(colors.getOrElse(1) { colors.getOrElse(0) { BrandAura[1] } }, tween(700), label = "aura2")
     val c3 by animateColorAsState(colors.getOrElse(2) { colors.getOrElse(1) { BrandAura[2] } }, tween(700), label = "aura3")
@@ -197,13 +216,36 @@ fun AuraBackground(
                     radius = r, center = center,
                 )
             }
-            blob(c1, 0.05f, 0.02f, w * 1.15f, 0.55f)
-            blob(c2, 1.0f, 0.38f, w * 1.0f, 0.38f)
-            blob(c3, 0.1f, 0.88f, w * 1.05f, 0.30f)
-            // затемнение к низу — под навигацией и мини-плеером фон почти чёрный
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, base.copy(alpha = 0.55f)), startY = h * 0.45f, endY = h))
+            if (intensity > 0f) {
+                if (black) {
+                    // «Чёрная»: цвет только узкими краевыми отсветами, центр остаётся чёрным
+                    blob(c1, 0.0f, 0.12f, w * 0.85f, 0.50f)
+                    blob(c2, 1.0f, 0.55f, w * 0.80f, 0.34f)
+                    blob(c3, 0.0f, 0.95f, w * 0.80f, 0.28f)
+                } else {
+                    blob(c1, 0.05f, 0.02f, w * 1.15f, 0.55f)
+                    blob(c2, 1.0f, 0.38f, w * 1.0f, 0.38f)
+                    blob(c3, 0.1f, 0.88f, w * 1.05f, 0.30f)
+                }
+                // затемнение к низу — под навигацией и мини-плеером фон почти чёрный
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, base.copy(alpha = 0.55f)), startY = h * 0.45f, endY = h))
+            }
         },
         content = content,
+    )
+}
+
+/**
+ * Не «Аура»: плавное затемнение контента под мини-плеером и нижней навигацией, чтобы текст
+ * не просвечивал сквозь стекло. В других темах ничего не рисует.
+ */
+@Composable
+fun BoxScope.BottomChromeScrim(height: Dp) {
+    if (LocalVolnaColors.current.glow) return
+    val bg = MaterialTheme.colorScheme.background
+    Box(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height + 28.dp)
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.28f to bg.copy(alpha = 0.92f), 1f to bg)),
     )
 }
 

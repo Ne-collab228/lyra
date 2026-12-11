@@ -54,7 +54,7 @@ fun WaveSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = Color(0xFF141418),
+        containerColor = com.volna.music.ui.theme.sheetContainerColor,
         shape = SheetShape,
     ) {
         WaveSettingsContent(settings, onChange, onReset, onApply, Modifier.fillMaxWidth())

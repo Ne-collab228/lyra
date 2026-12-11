@@ -168,7 +168,8 @@ interface DownloadRepository {
 
 // ───────────── Настройки (владелец: модуль ui/settings) ─────────────
 
-enum class ThemeMode { DARK, LIGHT, SYSTEM }
+/** DARK — устаревшее значение (до появления «Чёрной»), читается как BLACK. */
+enum class ThemeMode { DARK, LIGHT, SYSTEM, BLACK, AURA }
 
 data class AppSettings(
     val streamQualityWifi: AudioQuality = AudioQuality.HIGH,
@@ -180,7 +181,7 @@ data class AppSettings(
     val storageLimitMb: Int = 0,
     val autoDownloadLiked: Boolean = false,
     val sendHistoryToYoutube: Boolean = true,
-    val theme: ThemeMode = ThemeMode.DARK,
+    val theme: ThemeMode = ThemeMode.BLACK,
     val wave: WaveSettings = WaveSettings(),
     val onboardingDone: Boolean = false,
 )

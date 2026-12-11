@@ -150,7 +150,7 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
         ModalBottomSheet(
             onDismissRequest = coordinator::dismissTrackMenu,
             sheetState = rememberModalBottomSheetState(),
-            containerColor = Color(0xFF141418), shape = SheetShape,
+            containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
         ) {
             Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -212,7 +212,7 @@ private fun AddToPlaylistSheet(track: Track, vm: TrackMenuViewModel) {
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = Color(0xFF141418), shape = SheetShape,
+        containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
     ) {
         Column(Modifier.navigationBarsPadding()) {
             Text("Добавить в плейлист", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

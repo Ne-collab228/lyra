@@ -21,6 +21,7 @@ import com.volna.music.domain.*
 import com.volna.music.domain.model.*
 import androidx.compose.ui.graphics.Color
 import com.volna.music.ui.components.AuraBackground
+import com.volna.music.ui.components.BottomChromeScrim
 import com.volna.music.ui.components.BrandAura
 import com.volna.music.ui.components.ItemActions
 import com.volna.music.ui.theme.Dimens
@@ -60,6 +61,7 @@ import com.volna.music.ui.screens.search.SearchUi
 import com.volna.music.ui.screens.settings.SettingsContent
 import com.volna.music.ui.screens.settings.SettingsUi
 import com.volna.music.ui.theme.VolnaTheme
+import com.volna.music.ui.theme.volna
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,7 +79,7 @@ class ScreenshotsTest {
 
     private val dir = File(System.getProperty("roborazzi.output.dir") ?: "build/screenshots")
 
-    private fun shot(name: String, theme: ThemeMode = ThemeMode.DARK, content: @Composable () -> Unit) {
+    private fun shot(name: String, theme: ThemeMode = ThemeMode.BLACK, content: @Composable () -> Unit) {
         rule.setContent {
             CompositionLocalProvider(
                 LocalWaveRenderMode provides WaveRenderMode.Canvas,
@@ -116,8 +118,9 @@ class ScreenshotsTest {
         // Robolectric (native graphics) не умеет RenderEffect-размытие: стекло рисуется запасной заливкой.
         Box(Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalChromeBottomPadding provides bottom) {
-                AuraBackground(glow, Modifier.fillMaxSize())
+                if (MaterialTheme.volna.isDark) AuraBackground(glow, Modifier.fillMaxSize())
                 content()
+                BottomChromeScrim(bottom)
                 Column(Modifier.align(Alignment.BottomCenter)) {
                     if (mini) MiniPlayer(playerUi, {}, {}, {}, {}, {}, Modifier.padding(bottom = Dimens.MiniPlayerGap))
                     VolnaNavigationBar(tab, {}, waveActive = mini)
@@ -130,7 +133,7 @@ class ScreenshotsTest {
     @Composable
     private fun AuraScreen(content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize()) {
-            AuraBackground(BrandAura, Modifier.fillMaxSize())
+            if (MaterialTheme.volna.isDark) AuraBackground(BrandAura, Modifier.fillMaxSize())
             content()
         }
     }
@@ -152,6 +155,23 @@ class ScreenshotsTest {
             Home(WaveUi(settings = WaveSettings(WaveActivity.WORK, WaveCharacter.DISCOVER), active = true, playing = true, trackTitle = "Midnight Current", trackArtist = "Lumen Drift"))
         }
     }
+
+    // Сравнение тем: «Аура» (свечение фона) и «Светлая».
+    @Test fun auraHome() = shot("aura_home", ThemeMode.AURA) {
+        Frame(Tab.Home, mini = true) {
+            Home(WaveUi(settings = WaveSettings(WaveActivity.WORK, WaveCharacter.DISCOVER), active = true, playing = true, trackTitle = "Midnight Current", trackArtist = "Lumen Drift"))
+        }
+    }
+
+    @Test fun auraPlayer() = shot("aura_player", ThemeMode.AURA) { FullPlayerContent(playerUi, PlayerCallbacks()) }
+
+    @Test fun lightHome() = shot("light_home", ThemeMode.LIGHT) {
+        Frame(Tab.Home, mini = true) {
+            Home(WaveUi(settings = WaveSettings(WaveActivity.ROAD, mood = WaveMood.CALM)))
+        }
+    }
+
+    @Test fun lightPlayer() = shot("light_player", ThemeMode.LIGHT) { FullPlayerContent(playerUi, PlayerCallbacks()) }
 
     @Test fun homeLoading() = shot("home_loading") {
         Frame(Tab.Home, mini = false) {
@@ -187,7 +207,7 @@ class ScreenshotsTest {
 
     /** Шторка поверх затемнённого экрана — как ModalBottomSheet в приложении. */
     @Composable
-    private fun SheetFrame(topGap: androidx.compose.ui.unit.Dp, color: Color = Color(0xFF141418), background: @Composable () -> Unit, content: @Composable () -> Unit) {
+    private fun SheetFrame(topGap: androidx.compose.ui.unit.Dp, color: Color = Color(0xFF0E0E10), background: @Composable () -> Unit, content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             background()
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))

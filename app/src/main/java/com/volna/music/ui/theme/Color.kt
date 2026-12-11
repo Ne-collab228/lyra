@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 /** Базовые тона «Ауры»: почти чёрный фон и стекло. */
 object Aura {
     val Base = Color(0xFF0A0A0C)
+    val Black = Color(0xFF000000)
     /** Фирменный градиент Lyra #2EE6C5 → #4FB2F5 → #8B7CFF. */
     val Brand = listOf(Color(0xFF2EE6C5), Color(0xFF4FB2F5), Color(0xFF8B7CFF))
     val GlassFill = Color(0x14FFFFFF)
@@ -57,6 +58,21 @@ internal val DarkScheme: ColorScheme = darkColorScheme(
     inverseSurface = Color(0xFFF2F4F8),
     inverseOnSurface = Color(0xFF12151C),
     inversePrimary = Color(0xFF007A67),
+)
+
+/** «Чёрная»: чистый #000000, плашки едва светлее (#0E0E10–#1C1C21), цвета только у бренд-акцентов. */
+internal val BlackScheme: ColorScheme = DarkScheme.copy(
+    background = Color(0xFF000000),
+    surface = Color(0xFF0E0E10),
+    surfaceVariant = Color(0xFF1C1C21),
+    onSurfaceVariant = Color(0xFF9B9DA7),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0E0E10),
+    surfaceContainer = Color(0xFF121215),
+    surfaceContainerHigh = Color(0xFF16161A),
+    surfaceContainerHighest = Color(0xFF1C1C21),
+    outline = Color(0xFF3A3A42),
+    outlineVariant = Color(0x1AFFFFFF),
 )
 
 internal val LightScheme: ColorScheme = lightColorScheme(
@@ -108,6 +124,10 @@ class VolnaColors(
     /** Всегда тёмная подложка, поверх которой белый текст (hero волны, плеер). */
     val onMedia: Color = Color(0xFFF2F4F8),
     val onMediaVariant: Color = Color(0xFFD0D5E0),
+    /** Цветное свечение фона от обложки на всех экранах (только «Аура»). */
+    val glow: Boolean = false,
+    /** Чистая чёрная тема: стекло плотнее и темнее, фон без цвета. */
+    val black: Boolean = false,
 )
 
 private val Genres = listOf(
@@ -121,10 +141,17 @@ internal val DarkVolna = VolnaColors(
     like = Color(0xFFFF6F91), accentText = Color(0xFF2EE6C5), genreTiles = Genres,
 )
 
+internal val AuraVolna = DarkVolna.copy(glow = true)
+internal val BlackVolna = DarkVolna.copy(black = true)
+
 internal val LightVolna = VolnaColors(
     isDark = false,
     waveStart = Lagoon.Aqua, waveMid = Lagoon.Blue, waveEnd = Lagoon.Violet,
     like = Color(0xFFE0457A), accentText = Color(0xFF007A67), genreTiles = Genres,
+)
+
+private fun VolnaColors.copy(glow: Boolean = this.glow, black: Boolean = this.black) = VolnaColors(
+    isDark, waveStart, waveMid, waveEnd, like, accentText, genreTiles, onMedia, onMediaVariant, glow, black,
 )
 
 val LocalVolnaColors = staticCompositionLocalOf { DarkVolna }

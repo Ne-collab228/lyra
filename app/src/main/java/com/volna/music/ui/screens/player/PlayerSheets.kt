@@ -88,7 +88,7 @@ fun QueueSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF141418), shape = SheetShape,
+        containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
     ) {
         QueueSheetContent(ui, onPlay, onRemove, onMove, onShake)
     }
@@ -253,7 +253,7 @@ fun LyricsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = bg, shape = SheetShape,
+        containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg, shape = SheetShape,
     ) {
         LyricsSheetContent(ui, lyrics, onSeek, onRetry)
     }

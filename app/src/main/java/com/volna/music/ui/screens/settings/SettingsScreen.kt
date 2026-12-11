@@ -100,7 +100,7 @@ private fun limitLabel(mb: Int) = when {
 }
 
 private val ThemeMode.label: String
-    get() = when (this) { ThemeMode.DARK -> "Тёмная"; ThemeMode.LIGHT -> "Светлая"; ThemeMode.SYSTEM -> "Как в системе" }
+    get() = when (this) { ThemeMode.DARK, ThemeMode.BLACK -> "Чёрная"; ThemeMode.AURA -> "Аура"; ThemeMode.LIGHT -> "Светлая"; ThemeMode.SYSTEM -> "Как в системе" }
 
 private enum class Dlg { StreamWifi, StreamMobile, Download, Limit, Theme, ResetWave, Logout }
 
@@ -185,7 +185,7 @@ fun SettingsContent(
             s.downloadQuality, { onUpdate { a -> a.copy(downloadQuality = it) } },
         ) { dialog = null }
         Dlg.Limit -> ChoiceDialog("Лимит памяти для загрузок", storageLimits.map { it to limitLabel(it) }, s.storageLimitMb, { onUpdate { a -> a.copy(storageLimitMb = it) } }) { dialog = null }
-        Dlg.Theme -> ChoiceDialog("Тема", ThemeMode.entries.map { it to it.label }, s.theme, { onUpdate { a -> a.copy(theme = it) } }) { dialog = null }
+        Dlg.Theme -> ChoiceDialog("Тема", listOf(ThemeMode.BLACK, ThemeMode.AURA, ThemeMode.LIGHT, ThemeMode.SYSTEM).map { it to it.label }, if (s.theme == ThemeMode.DARK) ThemeMode.BLACK else s.theme, { onUpdate { a -> a.copy(theme = it) } }) { dialog = null }
         Dlg.ResetWave -> ConfirmDialog("Сбросить статистику волны?", "Волна забудет ваши лайки, дизлайки и пропуски и начнёт подбирать музыку заново.", "Сбросить", { onResetWave(); dialog = null }) { dialog = null }
         Dlg.Logout -> ConfirmDialog("Выйти из аккаунта?", "Лайки, плейлисты и история станут недоступны, пока вы снова не войдёте.", "Выйти", { onLogout(); dialog = null }) { dialog = null }
         null -> Unit

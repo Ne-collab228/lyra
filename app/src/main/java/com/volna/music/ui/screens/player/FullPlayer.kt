@@ -215,7 +215,8 @@ fun FullPlayerContent(
 
     AuraBackground(
         auraColors,
-        modifier.fillMaxSize().semantics { contentDescription = "Плеер" },
+        soft = true,
+        modifier = modifier.fillMaxSize().semantics { contentDescription = "Плеер" },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val coverH = (maxWidth + 64.dp).coerceAtMost((maxHeight - 400.dp).coerceAtLeast(260.dp))

@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,9 +83,16 @@ fun WaveHero(
     val colors = MaterialTheme.volna
     val shape = RoundedCornerShape(38.dp)
     Box(
-        modifier.fillMaxWidth().height(height).clip(shape).glass(shape, density = 0.35f)
-            .background(Brush.linearGradient(listOf(Aura.Brand[0].copy(alpha = 0.16f), Aura.Brand[1].copy(alpha = 0.10f), Aura.Brand[2].copy(alpha = 0.26f)))),
+        modifier.fillMaxWidth().height(height).clip(shape),
     ) {
+        WaveHeroBackground(ui.playing, Modifier.fillMaxSize())
+        // затемнение снизу и слева — под текстом и кнопками (градиент остаётся ярким сверху)
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Transparent, 1f to Color(0xFF0A0420).copy(alpha = 0.55f)),
+            ),
+        )
+        Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.28f), shape))
         WaveOrb(
             ui.playing,
             Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 6.dp).size(156.dp),
@@ -143,14 +151,24 @@ fun WaveOrb(playing: Boolean, modifier: Modifier = Modifier) {
         v
     }
     Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) { drawOrb(phase) }
+        Canvas(Modifier.fillMaxSize()) { drawStarGlow(phase) }
         Icon(
             painterResource(R.drawable.ic_launcher_monochrome), null,
-            tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.fillMaxSize(0.98f),
+            tint = Color.White, modifier = Modifier.fillMaxSize(0.98f),
         )
     }
 }
 
+/** Свечение звезды Lyra: «дышащий» белый ореол и мягкая светлая капля под ней. */
+private fun DrawScope.drawStarGlow(phase: Float) {
+    val c = center
+    val r = size.minDimension * 0.36f
+    val breathe = 1f + 0.08f * sin(phase * 2f)
+    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.22f), Color.Transparent), c, r * 1.7f * breathe), r * 1.7f * breathe, c)
+    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.55f), Color.Transparent), c, r * 0.9f), r * 0.9f, c)
+}
+
+@Suppress("unused")
 private fun DrawScope.drawOrb(phase: Float) {
     val c = center
     val r = size.minDimension * 0.36f

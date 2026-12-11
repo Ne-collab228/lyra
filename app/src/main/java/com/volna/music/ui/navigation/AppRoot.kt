@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.AppSettings
 import com.volna.music.domain.SettingsRepository
 import com.volna.music.ui.components.AuraBackground
+import com.volna.music.ui.components.BottomChromeScrim
 import com.volna.music.ui.components.BrandAura
 import com.volna.music.ui.components.DownloadQualityDialog
 import com.volna.music.ui.components.LocalBackdrop
@@ -208,6 +209,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
                 if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
                 NavContent(nav, Modifier.fillMaxSize())
+                if (chromeVisible) BottomChromeScrim(bottomPadding)
             }
 
             CompositionLocalProvider(LocalBackdrop provides backdrop) {

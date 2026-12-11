@@ -75,7 +75,7 @@ fun MiniPlayer(
 ) {
     val track = ui.track ?: return
     val palette = rememberCoverPalette(track.thumbnailUrl, track.title)
-    val tint = palette.dominant.aura(0.6f, 0.7f)
+    val tint = if (MaterialTheme.volna.black) androidx.compose.ui.graphics.Color.White else palette.dominant.aura(0.6f, 0.7f)
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
     val density = LocalDensity.current
