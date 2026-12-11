@@ -12,7 +12,8 @@ local.properties
 *.iml
 .DS_Store
 
-# NB: keystore/ намеренно НЕ игнорируется (по решению владельца проекта).
+# Ключ подписи хранится вне git (только локально/в приватном хранилище).
+keystore/
 __pycache__/
 *.pyc
 docs/research/proto/newpipe/lib/
