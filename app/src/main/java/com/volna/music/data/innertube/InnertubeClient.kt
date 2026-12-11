@@ -71,7 +71,7 @@ class InnertubeClient @Inject constructor(
         kind: InnertubeClientKind,
         extraQuery: Map<String, String>,
     ): Request {
-        val visitor = runCatching { auth.visitorData() }.getOrNull()
+        val visitor = softly { auth.visitorData() }
             ?.takeIf { it.isNotBlank() }
             ?.let { if (it.contains('%')) runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) else it }
 
@@ -119,7 +119,7 @@ class InnertubeClient @Inject constructor(
             .header("Accept-Language", "${config.hl}-${config.gl},${config.hl};q=0.9,en;q=0.5")
         if (visitor != null) rb.header("X-Goog-Visitor-Id", visitor)
         // Заголовки авторизации/посетителя от AuthRepository перекрывают значения по умолчанию.
-        runCatching { auth.authHeaders(InnertubeConfig.ORIGIN) }.getOrDefault(emptyMap())
+        (softly { auth.authHeaders(InnertubeConfig.ORIGIN) } ?: emptyMap())
             .forEach { (k, v) -> rb.header(k, v) }
         return rb.build()
     }
@@ -163,6 +163,16 @@ class InnertubeClient @Inject constructor(
                 }
             }
         })
+    }
+
+    /** Сбой получения visitorData/заголовков не должен ломать запрос (уйдёт без них), но отмену пробрасываем. */
+    private inline fun <T> softly(block: () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        InnertubeLog.warn("AuthRepository: ${e.message}")
+        null
     }
 
     private data class ClientProfile(val name: String, val version: String, val id: String, val userAgent: String)
