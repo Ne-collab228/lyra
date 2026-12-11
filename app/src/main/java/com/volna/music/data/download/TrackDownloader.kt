@@ -60,14 +60,20 @@ class TrackDownloader(
         var force = false
         var attempt = 0
         var lastError: IOException? = null
+        var triedMuxedRetry = false
         var knownItag = partialItag
         while (attempt < maxAttempts) {
             coroutineContext.ensureActive()
             if (attempt > 0) sleeper(backoffBaseMs shl (attempt - 1).coerceAtMost(6))
             attempt++
             try {
-                val info = resolve(force)
+                var info = resolve(force)
                 force = false
+                // Muxed itag 18 (видео+аудио) для загрузки нежелателен: один раз пробуем получить другой поток.
+                if (info.itag == MUXED_ITAG && !triedMuxedRetry) {
+                    triedMuxedRetry = true
+                    info = resolve(true)
+                }
                 if (knownItag != null && knownItag != info.itag) partFile.delete()
                 knownItag = info.itag
                 onStarted(info)
@@ -148,6 +154,7 @@ class TrackDownloader(
     }
 
     companion object {
+        private const val MUXED_ITAG = 18
         private const val PROGRESS_STEP = 128 * 1024L
 
         fun extensionFor(mimeType: String): String = when {
