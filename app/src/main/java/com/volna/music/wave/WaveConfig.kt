@@ -112,6 +112,9 @@ data class WaveConfig(
     val artistGapDiscover: Int = 25,
     val artistMaxInWindow: Int = 3,
     val artistWindow: Int = 30,
+    /** Не более [artistMaxInLongWindow] треков одного артиста в окне [artistLongWindow] (доля самого частого артиста ≤ 7%). */
+    val artistLongWindow: Int = 50,
+    val artistMaxInLongWindow: Int = 99,
     val albumGap: Int = 15,
     val recentTracksGap: Int = 200,
     val recentDays: Int = 7,
@@ -120,6 +123,8 @@ data class WaveConfig(
     val newWindow: Int = 20,
     val newMaxShare: Double = 0.3,
     val newMaxInRow: Int = 2,
+    /** С какого трека сессии действует лимит доли нового в окне, даже если профиль ещё «холодный». */
+    val newWindowRuleFromTrack: Int = 10_000,
     val anchorWindow: Int = 8,
     val anchorAffinity: Double = 0.5,
     val familiarAffinity: Double = 0.4,
@@ -163,6 +168,10 @@ data class WaveConfig(
     val importHistoryWeight: Double = 0.5,
     val importHistoryLimit: Int = 200,
     val importLikedLimit: Int = 300,
+    /** Повторный импорт раньше этого интервала — no-op (импорт вызывается при каждом открытии приложения). */
+    val importMinIntervalMs: Long = 60_000,
+    /** Полная сверка лайков (все страницы, снятие снятых в YouTube) — не чаще, чем раз в столько минут. */
+    val importFullSyncMinutes: Int = 360,
     val importLibraryArtistWeight: Double = 1.0,
 
     // ───── кандидаты (2.3) ─────
@@ -219,7 +228,6 @@ data class WaveConfig(
     val exploreMixDecay get() = learn.exploreMixDecay
     val familiarGraph get() = learn.familiarGraph
     val failMinOutcomes get() = learn.failMinOutcomes
-    val forgetFactor get() = learn.forgetFactor
     val settingsHistoryFactor get() = learn.settingsHistoryFactor
     val settingsExploreFactor get() = learn.settingsExploreFactor
     val graphSettingsFactor get() = learn.graphSettingsFactor
@@ -385,8 +393,6 @@ data class WaveLearning(
     /** «Профиль не работает»: скользящая доля попаданий (EMA, alpha) < failHitRate после ≥ failMinOutcomes треков → больше исследования. */
     /** Буст радио после лайка/смены направления действует, только если трек в верхней доле скоров допустимых (квантиль). */
     val boostMinQuantile: Double = 0.5,
-    /** Мягкое забывание накопленного положительного при срабатывании детектора смены вкуса (1.0 — выключено). */
-    val forgetFactor: Double = 0.3,
     /** Множитель веса аффинити артиста при заданных настроении/занятии/языке. */
     val settingsHistoryFactor: Double = 0.2,
     /** Множитель Thompson-шума при заданных настроении/занятии/языке: пользователь явно сказал, чего хочет. */
@@ -400,4 +406,21 @@ data class WaveLearning(
     val outcomeAlpha: Double = 0.15,
     val epsilonFailing: Double = 0.25,
     val failExploreBoost: Double = 2.0,
+    /** Детектор смены вкуса (CUSUM по исходам знакомых/смежных выборов): доля попаданий «после смены», порог, мин. исходов. */
+    val changeRate: Double = 0.15,
+    val changeThreshold: Double = 3.5,
+    val changeMinOutcomes: Int = 12,
+    val changeRefractory: Int = 12,
+    val changeBaseAlpha: Double = 0.05,
+    val changeBaseMin: Double = 0.35,
+    val changeBaseMax: Double = 0.75,
+    /** Реакция на смену вкуса: забывание накопленного (pos и neg ×), треков режима «больше исследования». */
+    val changeForget: Double = 0.2,
+    val changeBoostTracks: Int = 15,
+    /** Порог «подозрения» (CUSUM) и забывание на каждый промах при подозрении (1.0 — выключено). */
+    val changeSuspect: Double = 1.5,
+    val changeSuspectForget: Double = 1.0,
+    val suspectExplore: Boolean = true,
+    /** Лайкнутое/дослушанное возвращается, только если по его артисту в сессии нет свежих пропусков. */
+    val returnNeedsArtistOk: Boolean = true,
 )

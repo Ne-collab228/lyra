@@ -90,6 +90,42 @@ class WaveSession(
     fun clearEvidence() { trackEv.clear(); artistEv.clear(); seedStats.clear() }
     fun noteOutcome(hit: Boolean, alpha: Double) { recentHit += alpha * ((if (hit) 1.0 else 0.0) - recentHit); outcomes++ }
 
+    /**
+     * Детектор смены вкуса (Bernoulli CUSUM) по исходам «эксплуатационных» выборов (знакомое/смежное — то, что модель
+     * считала хорошим): нулевая гипотеза — долгосрочная доля попаданий таких выборов [exploitRate], альтернатива — [changeRate].
+     * Статистика растёт на промахах и падает на попаданиях; порог → смена вкуса.
+     */
+    var exploitRate = 0.5
+        private set
+    var exploitN = 0
+        private set
+    var cusum = 0.0
+        private set
+    /** Сколько треков ещё действует режим «после смены вкуса» (больше исследования, без якорей старого). */
+    var driftBoostLeft = 0
+    var driftDetections = 0
+    /** Подкачка «разведки» других жанров при подозрении на смену вкуса (одна на эпизод подозрения). */
+    var exploreRefillDone = false
+    var exploreGenres = false
+    private var refractory = 0
+
+    /** Учесть исход эксплуатационного выбора; true — сработал детектор смены вкуса. */
+    fun noteExploitOutcome(hit: Boolean, cfg: com.volna.music.wave.WaveLearning): Boolean {
+        val p0 = exploitRate.coerceIn(cfg.changeBaseMin, cfg.changeBaseMax)
+        val q = cfg.changeRate
+        val llr = if (hit) Math.log(q / p0) else Math.log((1 - q) / (1 - p0))
+        cusum = maxOf(0.0, cusum + llr)
+        exploitN++
+        if (refractory > 0) refractory--
+        // долгосрочная база обновляется только вне подозрения на смену (иначе она «съедает» сам сдвиг)
+        if (cusum < cfg.changeThreshold / 2) exploitRate += cfg.changeBaseAlpha * ((if (hit) 1.0 else 0.0) - exploitRate)
+        if (cusum >= cfg.changeThreshold && exploitN >= cfg.changeMinOutcomes && refractory == 0) {
+            cusum = 0.0; refractory = cfg.changeRefractory; driftDetections++
+            return true
+        }
+        return false
+    }
+
     var skipStreak = 0
     var temperatureBump = 0.0
     var handedOut = 0
@@ -134,5 +170,6 @@ class WaveSession(
         while (b.hasNext()) { val e = b.next(); if (e.value <= 1) b.remove() else e.setValue(e.value - 1) }
         if (noveltyBonusLeft > 0) { noveltyBonusLeft--; if (noveltyBonusLeft == 0) noveltyBonus = 0.0 }
         if (coldStartMixLeft > 0) coldStartMixLeft--
+        if (driftBoostLeft > 0) driftBoostLeft--
     }
 }

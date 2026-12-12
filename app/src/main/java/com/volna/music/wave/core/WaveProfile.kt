@@ -317,6 +317,7 @@ class WaveProfile(private val cfg: WaveConfig) {
     fun artistLiked(key: String): Boolean = (artists[key]?.likedTracks ?: 0) > 0
     fun trackPlays(videoId: String): Int = tracks[videoId]?.plays ?: 0
     fun isLiked(videoId: String): Boolean = tracks[videoId]?.liked == true
+    fun likedTrackIds(): List<String> = tracks.filterValues { it.liked }.keys.toList()
 
     fun isTrackBanned(videoId: String, normKey: String, now: Long): Boolean {
         for (k in arrayOf("t:$videoId", "n:$normKey")) {

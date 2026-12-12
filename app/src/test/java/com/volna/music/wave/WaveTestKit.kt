@@ -119,7 +119,10 @@ class FakeMusicRepository(
     var loggedIn: Boolean = true,
     var failAll: Boolean = false,
     private val rnd: Random = Random(1),
-    val likedIds: List<String> = emptyList(),
+    var likedIds: List<String> = emptyList(),
+    /** История аккаунта (новые сверху) и размер страницы лайков — для тестов синхронизации. */
+    var historyIds: List<String> = emptyList(),
+    var likedPageSize: Int = Int.MAX_VALUE,
 ) : MusicRepository {
     val calls = HashMap<String, Int>()
     private fun hit(name: String) { calls.merge(name, 1, Int::plus); if (failAll) throw IOException("offline") }
@@ -209,9 +212,11 @@ class FakeMusicRepository(
 
     override suspend fun likedSongs(continuation: String?): Page<Track> {
         hit("liked"); if (!loggedIn) throw NotLoggedInException()
-        return Page(likedIds.mapNotNull { catalog.byId[it]?.track?.copy(likeStatus = LikeStatus.LIKE) })
+        val from = continuation?.toInt() ?: 0
+        val to = minOf(likedIds.size, from + likedPageSize)
+        return Page(likedIds.subList(from, to).mapNotNull { catalog.byId[it]?.track?.copy(likeStatus = LikeStatus.LIKE) }, if (to < likedIds.size) to.toString() else null)
     }
-    override suspend fun history(): List<Section> { hit("history"); if (!loggedIn) throw NotLoggedInException(); return listOf(Section("Today", items = catalog.tracks.take(0).map { BrowseItem.TrackItem(tr(it)) })) }
+    override suspend fun history(): List<Section> { hit("history"); if (!loggedIn) throw NotLoggedInException(); return listOf(Section("Today", items = historyIds.mapNotNull { catalog.byId[it] }.map { BrowseItem.TrackItem(tr(it)) })) }
     override suspend fun libraryArtists(): List<ArtistSummary> { hit("libArtists"); if (!loggedIn) throw NotLoggedInException(); return emptyList() }
     override suspend fun libraryPlaylists(): List<PlaylistSummary> = throw NotLoggedInException()
     override suspend fun libraryAlbums(): List<AlbumSummary> = throw NotLoggedInException()
@@ -253,7 +258,13 @@ fun debugConfig(): WaveConfig {
         "posCap" -> l = l.copy(posCap = v); "hlPos" -> l = l.copy(halfLifePosEvents = v); "hlNeg" -> l = l.copy(halfLifeNegEvents = v)
         "coMember" -> l = l.copy(graphCoMember = v); "rankTau" -> l = l.copy(graphRankTau = v); "failPen" -> l = l.copy(failedSeedPenalty = v)
         "sessLambda" -> l = l.copy(sessionEvidenceLambda = v); "sessBoost" -> l = l.copy(graphSessionBoost = v)
-        "adjGraph" -> l = l.copy(adjacentGraph = v); "mixDecay" -> l = l.copy(exploreMixDecay = v); "famGraph" -> l = l.copy(familiarGraph = v); "failRate" -> l = l.copy(failHitRate = v); "epsFail" -> l = l.copy(epsilonFailing = v); "failBoost" -> l = l.copy(failExploreBoost = v); "trkScale" -> l = l.copy(graphTrackScale = v); "graphScale" -> l = l.copy(graphScale = v); "temp" -> tempOverride = v; "gap" -> c = c.copy(artistGapDefault = v.toInt()); "maxWin" -> c = c.copy(artistMaxInWindow = v.toInt()); "newShare" -> c = c.copy(newMaxShare = v); "mix" -> c = c.copy(mmrLambda = v); "likeBoost" -> c = c.copy(likeRadioTracks = v.toInt()); "dirStreak" -> c = c.copy(directionChangeStreak = v.toInt()); "boostQ" -> l = l.copy(boostMinQuantile = v); "forget" -> l = l.copy(forgetFactor = v); "failMin" -> l = l.copy(failMinOutcomes = v.toInt()); "alpha" -> l = l.copy(outcomeAlpha = v); "aSet" -> c = c.copy(aSet = v); "histFactor" -> l = l.copy(settingsHistoryFactor = v); "returnAfter" -> l = l.copy(positiveReturnAfterTracks = v.toInt())
+        "adjGraph" -> l = l.copy(adjacentGraph = v); "mixDecay" -> l = l.copy(exploreMixDecay = v); "famGraph" -> l = l.copy(familiarGraph = v); "failRate" -> l = l.copy(failHitRate = v); "epsFail" -> l = l.copy(epsilonFailing = v); "failBoost" -> l = l.copy(failExploreBoost = v); "trkScale" -> l = l.copy(graphTrackScale = v); "graphScale" -> l = l.copy(graphScale = v); "temp" -> tempOverride = v; "gap" -> c = c.copy(artistGapDefault = v.toInt()); "maxWin" -> c = c.copy(artistMaxInWindow = v.toInt()); "newShare" -> c = c.copy(newMaxShare = v); "mix" -> c = c.copy(mmrLambda = v); "likeBoost" -> c = c.copy(likeRadioTracks = v.toInt()); "dirStreak" -> c = c.copy(directionChangeStreak = v.toInt()); "boostQ" -> l = l.copy(boostMinQuantile = v); "failMin" -> l = l.copy(failMinOutcomes = v.toInt()); "alpha" -> l = l.copy(outcomeAlpha = v); "aSet" -> c = c.copy(aSet = v); "histFactor" -> l = l.copy(settingsHistoryFactor = v); "returnAfter" -> l = l.copy(positiveReturnAfterTracks = v.toInt())
+        "longMax" -> c = c.copy(artistMaxInLongWindow = v.toInt()); "longWin" -> c = c.copy(artistLongWindow = v.toInt()); "newFrom" -> c = c.copy(newWindowRuleFromTrack = v.toInt())
+        "chRate" -> l = l.copy(changeRate = v); "chThr" -> l = l.copy(changeThreshold = v); "chMin" -> l = l.copy(changeMinOutcomes = v.toInt()); "chForget" -> l = l.copy(changeForget = v); "chBoost" -> l = l.copy(changeBoostTracks = v.toInt())
+        "retAff" -> l = l.copy(returnAffinity = v); "retAfter" -> l = l.copy(positiveReturnAfterTracks = v.toInt())
+        "chSus" -> l = l.copy(changeSuspect = v); "chSusF" -> l = l.copy(changeSuspectForget = v)
+        "safeStreak" -> c = c.copy(safeModeStreak = v.toInt()); "anchorWin" -> c = c.copy(anchorWindow = v.toInt())
+        "susExp" -> l = l.copy(suspectExplore = v > 0); "retArtOk" -> l = l.copy(returnNeedsArtistOk = v > 0)
         "eps" -> c = c.copy(epsilon = v); "classTemp" -> c = c.copy(classQualityTemp = v); "aSeedAff" -> c = c.copy(aSeedAff = v)
         "aArt" -> c = c.copy(aArt = v); "aSrc" -> c = c.copy(aSrc = v); "topK" -> c = c.copy(topK = v.toInt()); "aNov" -> c = c.copy(aNov = v)
         else -> error("unknown $k")

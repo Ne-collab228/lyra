@@ -49,6 +49,7 @@ class WaveSelector(
     private class Idx(seq: List<SeqItem>, cfg: WaveConfig) {
         val artistPos = HashMap<String, Int>()
         val artistWindowCount = HashMap<String, Int>()
+        val artistLongCount = HashMap<String, Int>()
         val albumPos = HashMap<String, Int>()
         val videoPos = HashMap<String, Int>()
         val normPos = HashMap<String, Int>()
@@ -67,6 +68,7 @@ class WaveSelector(
                 videoPos.putIfAbsent(it.videoId, pos)
                 normPos.putIfAbsent(it.meta.normKey, pos)
                 if (pos < cfg.artistWindow) artistWindowCount.merge(it.meta.artistKey, 1, Int::plus)
+                if (pos < cfg.artistLongWindow) artistLongCount.merge(it.meta.artistKey, 1, Int::plus)
                 if (it.isNew) { if (pos <= cfg.newWindow - 1) newInWindow++; if (rowOpen) newInRow++ } else rowOpen = false
             }
             // жанр последних maxSameGenreInRow треков, если он один
@@ -106,6 +108,18 @@ class WaveSelector(
         return null
     }
 
+    /** Диагностика: подходящие кандидаты на уровне [level] с их score (без шума). */
+    internal fun eligibleForTest(pool: Collection<Candidate>, session: WaveSession, scorer: Scorer, seq: List<SeqItem>, now: Long, bucket: Int, level: Int): List<Pair<Candidate, Double>> {
+        val idx = Idx(seq, cfg)
+        return pool.filter { eligible(it, level, idx, session, scorer, now, bucket) }.map { it to scorer.score(it) }
+    }
+
+    /** Диагностика: почему кандидаты не подходят на уровне [level] (правило → число). */
+    internal fun rejectStatsForTest(pool: Collection<Candidate>, session: WaveSession, scorer: Scorer, seq: List<SeqItem>, now: Long, bucket: Int, level: Int): Map<String, Int> {
+        val idx = Idx(seq, cfg)
+        return pool.groupingBy { rejectReason(it, level, idx, session, scorer, now, bucket) ?: "ok" }.eachCount()
+    }
+
     private fun isSafe(c: Candidate, session: WaveSession, now: Long, bucket: Int): Boolean {
         val good = isLikedTrack(c) || profile.trackAffinity(c.videoId, now) > 0.3 || profile.artistAffinity(c.meta.artistKey, bucket, now) > 0.4
         if (!good) return false
@@ -115,27 +129,31 @@ class WaveSelector(
     /**
      * Лестница ослабления (чем выше уровень, тем меньше правил), в порядке убывания важности правил:
      * 0 — всё; 1 — без «жанр не >3 подряд» и «не два подряд из одного радио»; 2 — + без лимита нового;
-     * 3 — + без зазора по альбому и «≤3 артиста в окне»; 4 — + зазор артиста вдвое меньше, без исключений «Незнакомого» по артисту;
+     * 3 — + без зазора по альбому и «≤3 трека артиста в окне 30 / ≤N в длинном окне»; 4 — + зазор артиста вдвое меньше, без исключений «Незнакомого» по артисту;
      * 5 — + без фильтров языка/занятия, антиповтор только последних 10, зазор 3; 6 — антиповтор последних 3, зазор 2.
      * Баны и блокировки не ослабляются никогда.
      */
-    private fun eligible(c: Candidate, level: Int, idx: Idx, session: WaveSession, scorer: Scorer, now: Long, bucket: Int): Boolean {
+    private fun eligible(c: Candidate, level: Int, idx: Idx, session: WaveSession, scorer: Scorer, now: Long, bucket: Int): Boolean =
+        rejectReason(c, level, idx, session, scorer, now, bucket) == null
+
+    /** Первое нарушенное правило (null — кандидат подходит на уровне [level]). */
+    private fun rejectReason(c: Candidate, level: Int, idx: Idx, session: WaveSession, scorer: Scorer, now: Long, bucket: Int): String? {
         val m = c.meta
         val params = scorer.params
         // всегда
-        if (profile.isTrackBanned(m.videoId, m.normKey, now)) return false
-        if (profile.isArtistBanned(m.artistKey, now)) return false
-        if (session.blockedArtists.containsKey(m.artistKey)) return false
+        if (profile.isTrackBanned(m.videoId, m.normKey, now)) return "ban"
+        if (profile.isArtistBanned(m.artistKey, now)) return "ban"
+        if (session.blockedArtists.containsKey(m.artistKey)) return "blocked"
 
         // язык / «без слов» / исключающие теги занятия
         if (level <= 4) {
-            if (!scorer.languageOk(m)) return false
-            if (scorer.activityExcluded(m)) return false
+            if (!scorer.languageOk(m)) return "lang"
+            if (scorer.activityExcluded(m)) return "activity"
         }
         // после серии пропусков — исключаем кластер пропущенных
         if (level <= 4 && session.skipExclude.isNotEmpty()) {
             for (sk in session.skipExclude) {
-                if (sk.artistKey == m.artistKey || Tags.cosine(m.tags, sk.tags) > cfg.skipSimilarRemoveCos) return false
+                if (sk.artistKey == m.artistKey || Tags.cosine(m.tags, sk.tags) > cfg.skipSimilarRemoveCos) return "skipCluster"
             }
         }
         // антиповтор
@@ -145,50 +163,55 @@ class WaveSelector(
             level <= 4 -> {
                 // положительно оценённые треки (лайк, дослушал) возвращаются через N треков сессии: на конечном каталоге
                 // антиповторы иначе выкашивают лучшее; «Любимое» возвращает раньше, «Незнакомое» не возвращает вовсе
-                val positive = isLikedTrack(c) || profile.trackAffinity(m.videoId, now) > cfg.returnAffinity
+                // лайкнутое возвращается, только пока его оценка свежа (после смены вкуса старые лайки не навязываем)
+                val aff = profile.trackAffinity(m.videoId, now)
+                val positive = aff > cfg.returnAffinity || (isLikedTrack(c) && aff > cfg.returnAffinity * 0.5)
+                val artistOk = !cfg.learn.returnNeedsArtistOk || session.sessionArtist(m.artistKey, cfg.sessionEvidenceLambda) >= 0.0
                 val returnAfter = when {
-                    !positive || params.discover -> null
+                    !positive || !artistOk || params.discover -> null
                     params.character == WaveCharacter.FAVORITE -> cfg.favoriteReturnAfterTracks
                     else -> cfg.positiveReturnAfterTracks
                 }
                 if (returnAfter != null) {
-                    if (seqPos != null && seqPos <= returnAfter) return false
-                    if (seqPos == null && last != null && now - last < cfg.favoriteReturnAfterDays * DAY_MS) return false
+                    if (seqPos != null && seqPos <= returnAfter) return "repeatPos"
+                    if (seqPos == null && last != null && now - last < cfg.favoriteReturnAfterDays * DAY_MS) return "repeatDays"
                 } else {
-                    if (seqPos != null && seqPos <= cfg.recentTracksGap) return false
-                    if (last != null && now - last < cfg.recentDays * DAY_MS) return false
+                    if (seqPos != null && seqPos <= cfg.recentTracksGap) return "repeatPos"
+                    if (last != null && now - last < cfg.recentDays * DAY_MS) return "repeatDays"
                 }
             }
-            level == 5 -> if (seqPos != null && seqPos <= 10) return false
-            else -> if (seqPos != null && seqPos <= 3) return false
+            level == 5 -> if (seqPos != null && seqPos <= 10) return "repeat"
+            else -> if (seqPos != null && seqPos <= 3) return "repeat"
         }
         // «Незнакомое»: артисты с ≥3 прослушиваний или лайком и треки с play_count > 0 исключаются
         if (params.discover) {
-            if (level <= 4 && (profile.trackPlays(m.videoId) > 0 || isLikedTrack(c))) return false
-            if (level <= 3 && (profile.artistPlays(m.artistKey) >= cfg.discoverArtistMaxPlays || profile.artistLiked(m.artistKey))) return false
+            if (level <= 4 && (profile.trackPlays(m.videoId) > 0 || isLikedTrack(c))) return "discover"
+            if (level <= 3 && (profile.artistPlays(m.artistKey) >= cfg.discoverArtistMaxPlays || profile.artistLiked(m.artistKey))) return "discover"
         }
         // разнообразие артистов
         val gap = gapFor(level, params.artistGap)
         val ap = idx.artistPos[m.artistKey]
-        if (ap != null && ap < gap) return false
+        if (ap != null && ap < gap) return "artistGap"
         if (level <= 2) {
-            if ((idx.artistWindowCount[m.artistKey] ?: 0) + 1 > cfg.artistMaxInWindow) return false
+            if ((idx.artistWindowCount[m.artistKey] ?: 0) + 1 > cfg.artistMaxInWindow) return "artist30"
+            if ((idx.artistLongCount[m.artistKey] ?: 0) + 1 > cfg.artistMaxInLongWindow) return "artistLong"
             val alb = m.albumId
-            if (alb != null) { val p = idx.albumPos[alb]; if (p != null && p < cfg.albumGap) return false }
+            if (alb != null) { val p = idx.albumPos[alb]; if (p != null && p < cfg.albumGap) return "album" }
         }
         if (level <= 1 && params.character == WaveCharacter.DEFAULT && isNew(c)) {
             // спецификация 2.4: не более 2 новых подряд — после первых coldStartTracks треков (пока всё «новое», правило бессмысленно);
-            // доля нового в окне — после холодного старта (в нём смесь намеренно «новая»)
+            // доля нового в окне — после холодного старта или с трека newWindowRuleFromTrack (к концу холодного старта окно уже в норме)
             val maxNew = (cfg.newMaxShare * cfg.newWindow).toInt()
             val rowRuleOn = !params.coldStart || session.handedOut >= cfg.coldStartTracks
-            if ((rowRuleOn && idx.newInRow >= cfg.newMaxInRow) || (!params.coldStart && idx.newInWindow + 1 > maxNew)) return false
+            val windowRuleOn = !params.coldStart || session.handedOut >= cfg.newWindowRuleFromTrack
+            if ((rowRuleOn && idx.newInRow >= cfg.newMaxInRow) || (windowRuleOn && idx.newInWindow + 1 > maxNew)) return "new"
         }
         if (level == 0) {
-            if (c.seedKey != null && c.seedKey == idx.lastSeedKey && c.source in RADIO_SOURCES) return false
+            if (c.seedKey != null && c.seedKey == idx.lastSeedKey && c.source in RADIO_SOURCES) return "sameRadio"
             val g = dominantGenre(m)
-            if (g != null && g == idx.genreRun) return false
+            if (g != null && g == idx.genreRun) return "genreRun"
         }
-        return true
+        return null
     }
 
     private fun choose(
@@ -218,7 +241,8 @@ class WaveSelector(
         // ε-исследование: убывает с уверенностью профиля
         val conf = (profile.totalEvents / cfg.matureEvents.toDouble()).coerceIn(0.0, 1.0)
         // профиль «не работает» (скользящая доля попаданий мала при зрелом профиле) — дрейф вкуса: больше исследования
-        val failing = session.outcomes >= cfg.failMinOutcomes && session.recentHit < cfg.failHitRate && profile.totalEvents >= cfg.coldStartEvents
+        val failing = session.driftBoostLeft > 0 ||
+            (session.outcomes >= cfg.failMinOutcomes && session.recentHit < cfg.failHitRate && profile.totalEvents >= cfg.coldStartEvents)
         val eps = if (failing) maxOf(cfg.epsilonFailing, cfg.epsilonMin) else maxOf(cfg.epsilonMin, cfg.epsilon * (1.0 - conf))
         if (random.nextDouble() < eps && eligible.size > 1) {
             val top = eligible.map { it to scorer.score(it) }.sortedByDescending { it.second }.take(cfg.epsilonPool)
@@ -260,7 +284,7 @@ class WaveSelector(
     private fun chooseClass(present: Set<SlotClass>, mix: com.volna.music.wave.SlotMix, session: WaveSession, seq: List<SeqItem>, quality: Map<SlotClass, Double>, settingsOn: Boolean, exploreFactor: Double = 1.0): SlotClass {
         if (session.forcedFamiliar > 0 && SlotClass.FAMILIAR in present) return SlotClass.FAMILIAR
         if (session.forcedAdjacent > 0 && SlotClass.ADJACENT in present) return SlotClass.ADJACENT
-        if (SlotClass.FAMILIAR in present && anchorNeeded(session, seq)) return SlotClass.FAMILIAR
+        if (SlotClass.FAMILIAR in present && session.driftBoostLeft == 0 && anchorNeeded(session, seq)) return SlotClass.FAMILIAR
         val classes = present.toList()
         val best = quality.values.max()
         val ws = classes.map {
