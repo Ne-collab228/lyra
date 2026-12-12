@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -85,6 +86,8 @@ class CollectionViewModel @Inject constructor(
             }
         }
         viewModelScope.launch { downloadRepo.downloads.collect { refreshUsed() } }
+        // фоновая синхронизация с аккаунтом при входе в приложение — тихо обновляем списки
+        viewModelScope.launch { coordinator.syncTick.drop(1).collect { refresh() } }
         refresh()
     }
 

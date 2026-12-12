@@ -131,15 +131,18 @@ class RootViewModel @Inject constructor(
     network: com.volna.music.domain.NetworkMonitor,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsRepo.settings
+    val settingsLoaded: StateFlow<Boolean> = settingsRepo.loaded
     val isOnline: StateFlow<Boolean> = network.isOnline
 }
 
 @Composable
 fun AppRoot(vm: RootViewModel = hiltViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val loaded by vm.settingsLoaded.collectAsStateWithLifecycle()
     VolnaTheme(settings.theme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            AppScaffold(vm, showOnboarding = !settings.onboardingDone)
+            // Пока настройки читаются с диска (доли секунды), не показываем ни онбординг, ни тему по умолчанию.
+            if (loaded) AppScaffold(vm, showOnboarding = !settings.onboardingDone)
         }
     }
 }
@@ -157,6 +160,8 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val wave by waveVm.ui.collectAsStateWithLifecycle()
     val hasTrack by playerVm.hasTrack.collectAsStateWithLifecycle()
     val currentTrack by playerVm.currentTrack.collectAsStateWithLifecycle()
+    val downloadStarted by coordinator.downloadStarted.collectAsStateWithLifecycle()
+    com.volna.music.ui.components.NotificationPermissionPrompt(ready = !showOnboarding && (hasTrack || downloadStarted))
     val backdrop = rememberBackdrop()
     val scope = rememberCoroutineScope()
     val expansion = remember { Animatable(0f) }

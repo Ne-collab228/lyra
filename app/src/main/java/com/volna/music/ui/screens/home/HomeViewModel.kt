@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -43,6 +44,7 @@ data class HomeUi(
 class HomeViewModel @Inject constructor(
     private val music: MusicRepository,
     auth: AuthRepository,
+    coordinator: com.volna.music.ui.navigation.UiCoordinator,
 ) : ViewModel() {
 
     private val data = MutableStateFlow(HomeUi())
@@ -57,6 +59,8 @@ class HomeViewModel @Inject constructor(
 
     init {
         loadForYou()
+        // фоновая синхронизация с аккаунтом при входе в приложение — тихо обновляем подборки
+        viewModelScope.launch { coordinator.syncTick.drop(1).collect { refresh() } }
         // Вход/выход меняет рекомендации: перезагружаем главную.
         viewModelScope.launch {
             var first = true

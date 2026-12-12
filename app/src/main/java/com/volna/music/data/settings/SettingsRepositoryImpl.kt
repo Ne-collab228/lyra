@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.volna.music.domain.AppSettings
@@ -16,25 +17,38 @@ import com.volna.music.domain.WaveLanguage
 import com.volna.music.domain.WaveMood
 import com.volna.music.domain.WaveSettings
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 
 /**
- * Настройки приложения на DataStore. Начальное значение читается синхронно один раз
- * (чтобы не мигал онбординг/тема), дальше — обычный StateFlow.
+ * Настройки приложения на DataStore. Начальное значение — по умолчанию, реальное подгружается асинхронно;
+ * [loaded] становится true после первого чтения (UI до этого момента не показывает онбординг/тему).
  */
 class SettingsRepositoryImpl(
     private val store: DataStore<Preferences>,
     scope: CoroutineScope,
 ) : SettingsRepository {
 
-    override val settings: StateFlow<AppSettings> = run {
-        val initial = runBlocking { store.data.first().toSettings() }
-        store.data.map { it.toSettings() }.stateIn(scope, SharingStarted.Eagerly, initial)
+    private val _settings = MutableStateFlow(AppSettings())
+    override val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _loaded = MutableStateFlow(false)
+    override val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    init {
+        scope.launch {
+            store.data
+                .catch { emit(emptyPreferences()) }
+                .map { it.toSettings() }
+                .collect {
+                    _settings.value = it
+                    _loaded.value = true
+                }
+        }
     }
 
     override suspend fun update(transform: (AppSettings) -> AppSettings) {

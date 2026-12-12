@@ -29,6 +29,8 @@ data class SettingsUi(
     val usedBytes: Long = 0,
     /** null — список ещё не запрашивали. */
     val accounts: List<Account>? = null,
+    /** Сессия Google истекла — предлагаем войти заново. */
+    val sessionExpired: Boolean = false,
 )
 
 @HiltViewModel
@@ -42,8 +44,8 @@ class SettingsViewModel @Inject constructor(
 
     private val extra = MutableStateFlow(Pair(0L, null as List<Account>?))
 
-    val ui: StateFlow<SettingsUi> = combine(settings.settings, auth.state, extra) { s, a, (used, accounts) ->
-        SettingsUi(s, a, used, accounts)
+    val ui: StateFlow<SettingsUi> = combine(settings.settings, auth.state, extra, auth.sessionExpired) { s, a, (used, accounts), expired ->
+        SettingsUi(s, a, used, accounts, expired)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUi(settings.settings.value))
 
     init {
@@ -56,7 +58,15 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {
-        viewModelScope.launch { settings.update(transform) }
+        viewModelScope.launch {
+            try {
+                settings.update(transform)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                coordinator.message("Не удалось сохранить настройки: ${e.userMessage()}")
+            }
+        }
     }
 
     fun logout() {
@@ -92,7 +102,9 @@ class SettingsViewModel @Inject constructor(
     fun clearDownloads() {
         viewModelScope.launch {
             val all = downloads.downloads.value.map { it.track.videoId }
-            runCatching { downloads.remove(all) }.onSuccess { coordinator.message("Загрузки удалены") }
+            runCatching { downloads.remove(all) }
+                .onSuccess { coordinator.message("Загрузки удалены") }
+                .onFailure { coordinator.message("Не удалось удалить загрузки: ${it.userMessage()}") }
         }
     }
 }

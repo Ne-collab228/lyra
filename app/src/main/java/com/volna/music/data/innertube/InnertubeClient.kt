@@ -1,6 +1,8 @@
 package com.volna.music.data.innertube
 
+import com.volna.music.data.auth.SessionSignals
 import com.volna.music.domain.AuthRepository
+import com.volna.music.domain.AuthState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -52,15 +54,35 @@ class InnertubeClient @Inject constructor(
         kind: InnertubeClientKind = InnertubeClientKind.WEB_REMIX,
         extraQuery: Map<String, String> = emptyMap(),
     ): JsonElement {
+        // авторизован ли запрос — фиксируем до отправки (состояние могло смениться за время ответа)
+        val authed = auth.state.value is AuthState.LoggedIn
         val request = buildRequest(endpoint, body, continuation, kind, extraQuery)
-        val (code, text) = executeWithRetry(request)
+        val resp = executeWithRetry(request)
+        val (code, text) = resp
+        if (authed) {
+            // ротация cookie (__Secure-*PSIDTS и др.); значения не логируем
+            if (resp.setCookies.isNotEmpty() && code in 200..299) softlySuspend { auth.updateCookies(resp.setCookies) }
+            if (SessionSignals.isAuthFailure(code)) auth.reportSessionExpired()
+        }
         if (code !in 200..299) throw InnertubeHttpException(code, text.take(300))
-        return withContext(Dispatchers.Default) {
+        val parsed = withContext(Dispatchers.Default) {
             try {
                 json.parseToJsonElement(text)
             } catch (e: Exception) {
                 throw InnertubeParseException("ответ не JSON (${text.take(80)})", e)
             }
+        }
+        if (authed && SessionSignals.isLoggedOut(parsed)) auth.reportSessionExpired()
+        return parsed
+    }
+
+    private suspend inline fun softlySuspend(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            InnertubeLog.warn("AuthRepository: ${e.javaClass.simpleName}")
         }
     }
 
@@ -124,15 +146,16 @@ class InnertubeClient @Inject constructor(
         return rb.build()
     }
 
-    private suspend fun executeWithRetry(request: Request): Pair<Int, String> {
+    private suspend fun executeWithRetry(request: Request): HttpResult {
         var attempt = 0
         var lastIo: IOException? = null
         while (attempt < config.maxAttempts) {
             attempt++
             try {
-                val (code, text) = execute(request)
-                val retryable = code == 429 || code in 500..599
-                if (!retryable || attempt >= config.maxAttempts) return code to text
+                val r = execute(request)
+                val retryable = r.code == 429 || r.code in 500..599
+                if (!retryable || attempt >= config.maxAttempts) return r
+                val code = r.code
                 InnertubeLog.debug("HTTP $code, повтор $attempt/${config.maxAttempts}")
             } catch (e: IOException) {
                 lastIo = e
@@ -144,7 +167,7 @@ class InnertubeClient @Inject constructor(
         throw InnertubeNetworkException(lastIo ?: IOException("нет ответа"))
     }
 
-    private suspend fun execute(request: Request): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+    private suspend fun execute(request: Request): HttpResult = suspendCancellableCoroutine { cont ->
         val call = http.newCall(request)
         cont.invokeOnCancellation { runCatching { call.cancel() } }
         call.enqueue(object : Callback {
@@ -154,8 +177,9 @@ class InnertubeClient @Inject constructor(
 
             override fun onResponse(call: Call, response: Response) {
                 try {
+                    val cookies = response.headers("Set-Cookie")
                     val text = response.use { it.body.string() }
-                    if (cont.isActive) cont.resume(response.code to text)
+                    if (cont.isActive) cont.resume(HttpResult(response.code, text, cookies))
                 } catch (e: IOException) {
                     if (cont.isActive) cont.resumeWithException(e)
                 } catch (e: CancellationException) {
@@ -174,6 +198,8 @@ class InnertubeClient @Inject constructor(
         InnertubeLog.warn("AuthRepository: ${e.message}")
         null
     }
+
+    private data class HttpResult(val code: Int, val text: String, val setCookies: List<String> = emptyList())
 
     private data class ClientProfile(val name: String, val version: String, val id: String, val userAgent: String)
 

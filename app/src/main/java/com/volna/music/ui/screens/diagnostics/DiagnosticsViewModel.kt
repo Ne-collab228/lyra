@@ -56,6 +56,7 @@ class DiagnosticsViewModel @Inject constructor(
     resolver: StreamResolver,
     extras: StreamResolverExtras,
     http: OkHttpClient,
+    private val player: com.volna.music.domain.PlayerController,
 ) : ViewModel() {
     private val runner = DiagnosticsRunner(context, resolver, extras, http)
     private val _ui = MutableStateFlow(DiagUiState(auth = auth.state.value))
@@ -81,6 +82,9 @@ class DiagnosticsViewModel @Inject constructor(
             if (tracks.none { it.videoId == id }) tracks = tracks + DiagTrack(id, "Свой трек")
         }
         _ui.update { it.copy(running = true, reports = emptyList(), tracks = tracks, progress = "Старт…") }
+        // тест воспроизведения не должен звучать поверх основной музыки: ставим её на паузу и потом возобновляем
+        val pausedMain = st.playback && player.state.value.isPlaying
+        if (pausedMain) player.togglePlayPause()
         job = viewModelScope.launch {
             try {
                 for ((i, t) in tracks.withIndex()) {
@@ -93,6 +97,7 @@ class DiagnosticsViewModel @Inject constructor(
             } catch (e: Exception) {
                 _ui.update { it.copy(progress = "Сбой: ${e.message}") }
             } finally {
+                if (pausedMain && !player.state.value.isPlaying) player.togglePlayPause()
                 _ui.update { it.copy(running = false) }
             }
         }

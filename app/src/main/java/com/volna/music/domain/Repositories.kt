@@ -17,8 +17,23 @@ sealed interface AuthState {
     data class LoggedIn(val account: Account) : AuthState
 }
 
+private val NEVER_EXPIRED: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)
+private val ALWAYS_LOADED: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(true)
+
 interface AuthRepository {
     val state: StateFlow<AuthState>
+
+    /** true, если сессия Google протухла (401/403 или loggedOut): состояние при этом — Guest, UI предлагает войти заново. */
+    val sessionExpired: StateFlow<Boolean> get() = NEVER_EXPIRED
+
+    /** Дождаться восстановления сохранённой сессии (читается асинхронно при старте). */
+    suspend fun awaitRestored() {}
+
+    /** Сообщить, что авторизованный запрос показал: сессия больше недействительна. */
+    fun reportSessionExpired() {}
+
+    /** Обновить cookie сессии из Set-Cookie ответов music.youtube.com (значения не логируются). */
+    suspend fun updateCookies(setCookieHeaders: List<String>) {}
 
     /** Вызывается экраном входа, когда WebView получил cookie music.youtube.com. */
     suspend fun completeLogin(cookies: String)
@@ -188,5 +203,8 @@ data class AppSettings(
 
 interface SettingsRepository {
     val settings: StateFlow<AppSettings>
+
+    /** false, пока настройки читаются с диска (до этого [settings] — значения по умолчанию). */
+    val loaded: StateFlow<Boolean> get() = ALWAYS_LOADED
     suspend fun update(transform: (AppSettings) -> AppSettings)
 }
