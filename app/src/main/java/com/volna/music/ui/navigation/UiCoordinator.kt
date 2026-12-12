@@ -46,7 +46,8 @@ class UiCoordinator @Inject constructor(
     private val player: PlayerController,
     private val bus: PlaybackEventBus,
     @AppScope private val scope: CoroutineScope,
-    private val likeRater: com.volna.music.util.LikeRater = com.volna.music.util.LikeRater(music, bus, scope),
+    private val likeStore: com.volna.music.data.likes.LikeStateStore = com.volna.music.data.likes.LikeStateStore.forTest(),
+    private val likeRater: com.volna.music.util.LikeRater = com.volna.music.util.LikeRater(music, bus, scope, likeStore),
 ) {
     private val _menuTrack = MutableStateFlow<Track?>(null)
     val menuTrack: StateFlow<Track?> = _menuTrack.asStateFlow()
@@ -77,8 +78,8 @@ class UiCoordinator @Inject constructor(
     val syncTick: StateFlow<Int> = _syncTick.asStateFlow()
     fun requestRefresh() { _syncTick.update { it + 1 } }
 
-    private val _likes = MutableStateFlow<Map<String, LikeStatus>>(emptyMap())
-    val likes: StateFlow<Map<String, LikeStatus>> = _likes.asStateFlow()
+    /** Известные статусы лайков (единое хранилище [LikeStateStore]: синк с аккаунтом, парсинг, оценки). */
+    val likes: StateFlow<Map<String, LikeStatus>> get() = likeStore.statuses
 
     /**
      * Синхронизация оценок с шиной: лайк из уведомления плеера (и любой другой источник) должен
@@ -90,9 +91,9 @@ class UiCoordinator @Inject constructor(
         scope.launch {
             bus.events.collect { e ->
                 when (e) {
-                    is PlaybackEvent.Liked -> _likes.update { it + (e.track.videoId to LikeStatus.LIKE) }
-                    is PlaybackEvent.Unliked -> _likes.update { it + (e.track.videoId to LikeStatus.NONE) }
-                    is PlaybackEvent.Disliked -> _likes.update { it + (e.track.videoId to LikeStatus.DISLIKE) }
+                    is PlaybackEvent.Liked -> likeStore.recordRated(e.track.videoId, LikeStatus.LIKE)
+                    is PlaybackEvent.Unliked -> likeStore.recordRated(e.track.videoId, LikeStatus.NONE)
+                    is PlaybackEvent.Disliked -> likeStore.recordRated(e.track.videoId, LikeStatus.DISLIKE)
                     else -> Unit
                 }
             }
@@ -101,7 +102,7 @@ class UiCoordinator @Inject constructor(
     private var synced = false
 
     /** После выхода из аккаунта оптимистичные оценки больше не актуальны. */
-    fun resetLikes() { _likes.value = emptyMap() }
+    fun resetLikes() { likeStore.clear() }
 
     fun message(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         _messages.trySend(UiMessage(text, actionLabel, onAction))
@@ -116,7 +117,7 @@ class UiCoordinator @Inject constructor(
     fun requestCollection(tab: CollectionTab) { _collectionRequest.value = tab }
     fun consumeCollectionRequest() { _collectionRequest.value = null }
 
-    fun effectiveLike(track: Track, overrides: Map<String, LikeStatus> = _likes.value): LikeStatus =
+    fun effectiveLike(track: Track, overrides: Map<String, LikeStatus> = likeStore.statuses.value): LikeStatus =
         overrides[track.videoId] ?: track.likeStatus
 
     /** Скачать: если в настройках «Спрашивать каждый раз» — сначала диалог качества. */
@@ -156,11 +157,9 @@ class UiCoordinator @Inject constructor(
     fun rate(track: Track, status: LikeStatus) {
         val previous = effectiveLike(track)
         if (previous == status) return
-        _likes.update { it + (track.videoId to status) }
         val source = player.state.value.source
         if (status == LikeStatus.DISLIKE && player.state.value.current?.videoId == track.videoId) player.skipDisliked(track.videoId)
         likeRater.rate(track, status, previous, source) { rollbackTo, error ->
-            _likes.update { m -> m + (track.videoId to rollbackTo) }
             message(if (error is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку: ${error.userMessage()}")
         }
     }

@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,6 +83,8 @@ class PlayerControllerImpl @Inject constructor(
     val sleepTimer: SleepTimer,
     json: Json,
     private val likeRater: com.volna.music.util.LikeRater,
+    private val likeStore: com.volna.music.data.likes.LikeStateStore,
+    private val likeResolver: com.volna.music.data.likes.LikeStatusResolver,
 ) : PlayerController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -124,7 +127,7 @@ class PlayerControllerImpl @Inject constructor(
     private var pendingLeave: LeaveKind? = null
     private var lastDurationMs = 0L
     private var downloadedIds: Set<String> = emptySet()
-    private val likeOverrides = HashMap<String, LikeStatus>()
+    private var likeEnsuredFor: String? = null
     private var userTouched = false
 
     private var waveStartJob: Job? = null
@@ -168,6 +171,8 @@ class PlayerControllerImpl @Inject constructor(
             publish()
         } } }
         scope.launch { bus.events.collect { e -> safely(TAG) { onBusEvent(e) } } }
+        // синк с аккаунтом/ответ next/оценки из других мест меняют хранилище → обновляем состояние и кнопки уведомления
+        scope.launch { likeStore.statuses.drop(1).collect { safely(TAG) { publish() } } }
         scope.launch { network.isOnline.collect { online -> safely(TAG) { if (online) feeder.refill() } } }
         scope.launch { sleepTimer.fired.collect { safely(TAG) { player.pause() } } }
         scope.launch { sleepTimer.state.map { it is SleepTimerState.EndOfTrack }.distinctUntilChanged()
@@ -302,13 +307,13 @@ class PlayerControllerImpl @Inject constructor(
     /** Лайк из уведомления: то же, что делает UI (MusicRepository.rate + событие в шину). */
     fun toggleLikeCurrent() = onMain {
         val t = currentTrack() ?: return@onMain
-        val now = likeOverrides[t.videoId] ?: t.likeStatus
+        val now = likeStore.resolve(t)
         if (now == LikeStatus.LIKE) rate(t, LikeStatus.NONE) else rate(t, LikeStatus.LIKE)
     }
 
     fun dislikeCurrent() = onMain {
         val t = currentTrack() ?: return@onMain
-        val now = likeOverrides[t.videoId] ?: t.likeStatus
+        val now = likeStore.resolve(t)
         if (now == LikeStatus.DISLIKE) {
             rate(t, LikeStatus.NONE)
         } else {
@@ -542,17 +547,12 @@ class PlayerControllerImpl @Inject constructor(
     // ───────────── Лайки ─────────────
 
     private fun rate(track: Track, status: LikeStatus) {
-        val previous = likeOverrides[track.videoId] ?: track.likeStatus
+        val previous = likeStore.resolve(track)
         if (previous == status) return
-        likeOverrides[track.videoId] = status
+        // LikeRater сразу пишет оптимистичный статус в хранилище (publish() подхватит его через подписку),
+        // откат при ошибке — тоже через хранилище; события Liked/Disliked/Unliked уйдут в шину после успеха сервера
+        likeRater.rate(track, status, previous, source)
         publish()
-        // события Liked/Disliked/Unliked уйдут в шину только после успеха сервера; при ошибке откатываем только отображение
-        likeRater.rate(track, status, previous, source) { rollbackTo, _ ->
-            scope.launch {
-                likeOverrides[track.videoId] = rollbackTo
-                publish()
-            }
-        }
     }
 
     override fun skipDisliked(videoId: String) = onMain {
@@ -561,9 +561,9 @@ class PlayerControllerImpl @Inject constructor(
 
     private fun onBusEvent(e: PlaybackEvent) {
         when (e) {
-            is PlaybackEvent.Liked -> likeOverrides[e.track.videoId] = LikeStatus.LIKE
-            is PlaybackEvent.Unliked -> likeOverrides[e.track.videoId] = LikeStatus.NONE
-            is PlaybackEvent.Disliked -> likeOverrides[e.track.videoId] = LikeStatus.DISLIKE
+            is PlaybackEvent.Liked -> likeStore.recordRated(e.track.videoId, LikeStatus.LIKE)
+            is PlaybackEvent.Unliked -> likeStore.recordRated(e.track.videoId, LikeStatus.NONE)
+            is PlaybackEvent.Disliked -> likeStore.recordRated(e.track.videoId, LikeStatus.DISLIKE)
             else -> return
         }
         publish()
@@ -572,7 +572,7 @@ class PlayerControllerImpl @Inject constructor(
     private fun updateButtons() {
         val s = session ?: return
         val t = currentTrack()
-        val like = t?.let { likeOverrides[it.videoId] ?: it.likeStatus } ?: LikeStatus.NONE
+        val like = t?.let { likeStore.resolve(it) } ?: LikeStatus.NONE
         val key = t?.videoId to like
         if (key == lastButtonsKey) return
         lastButtonsKey = key
@@ -584,7 +584,11 @@ class PlayerControllerImpl @Inject constructor(
     private fun publish() {
         val idx = player.currentMediaItemIndex
         val raw = tracks.getOrNull(idx)
-        val current = raw?.let { it.copy(likeStatus = likeOverrides[it.videoId] ?: it.likeStatus) }
+        val current = raw?.let { it.copy(likeStatus = likeStore.resolve(it)) }
+        if (raw != null && raw.videoId != likeEnsuredFor) {
+            likeEnsuredFor = raw.videoId
+            likeResolver.ensure(raw.videoId) // статус неизвестен → спросим YouTube в фоне (один раз на трек)
+        }
         val st = player.playbackState
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: current?.durationMs ?: 0L
         _state.value = PlayerState(

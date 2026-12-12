@@ -178,6 +178,21 @@ internal fun mapLikeStatus(s: String?): LikeStatus? = when (s) {
 internal fun JsonElement?.likeStatusIn(): LikeStatus? =
     mapLikeStatus(this.findFirst("likeStatus").str)
 
+/**
+ * Лайк-статус текущего трека из ответа `next`: `playerOverlays.playerOverlayRenderer.actions[].likeButtonRenderer`
+ * (`target.videoId` + `likeStatus`). Если рендерер указывает на другой videoId — null.
+ */
+internal fun parseWatchLikeStatus(root: JsonElement?, videoId: String): LikeStatus? {
+    val actions = root["playerOverlays"]["playerOverlayRenderer"]["actions"].list()
+    for (a in actions) {
+        val r = a["likeButtonRenderer"] ?: continue
+        val target = r["target"]["videoId"].str
+        if (target != null && target != videoId) continue
+        mapLikeStatus(r["likeStatus"].str)?.let { return it }
+    }
+    return null
+}
+
 internal fun BrowseEndpoint?.orNullIfBlank(): BrowseEndpoint? = this?.takeIf { it.browseId.isNotBlank() }
 
 /** Выполнить [block], при исключении записать в лог и вернуть null — парсинг не должен падать. */

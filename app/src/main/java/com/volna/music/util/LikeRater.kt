@@ -28,6 +28,7 @@ class LikeRater @Inject constructor(
     private val music: MusicRepository,
     private val bus: PlaybackEventBus,
     @AppScope private val scope: CoroutineScope,
+    private val store: com.volna.music.data.likes.LikeStateStore? = null,
 ) {
     private class Entry(var confirmed: LikeStatus) {
         val mutex = Mutex()
@@ -47,6 +48,7 @@ class LikeRater @Inject constructor(
         onFailure: (rollbackTo: LikeStatus, error: Throwable) -> Unit = { _, _ -> },
     ) {
         val id = track.videoId
+        store?.recordRated(id, status) // оптимистично; источник правды для UI/плеера/уведомления
         val at = System.currentTimeMillis()
         val entry: Entry
         val version: Int
@@ -62,6 +64,7 @@ class LikeRater @Inject constructor(
                     val result = runCatchingCancellable { music.rate(id, status) }
                     val error = result.exceptionOrNull()
                     if (error == null) {
+                        if (synchronized(lock) { entry.version } == version) store?.recordRated(id, status)
                         val old = synchronized(lock) { entry.confirmed.also { entry.confirmed = status } }
                         when {
                             status == LikeStatus.LIKE && old != LikeStatus.LIKE -> bus.emit(PlaybackEvent.Liked(track, source, at))
@@ -70,7 +73,10 @@ class LikeRater @Inject constructor(
                         }
                     } else {
                         val rollback = synchronized(lock) { if (entry.version == version) entry.confirmed else null }
-                        if (rollback != null) onFailure(rollback, error)
+                        if (rollback != null) {
+                            store?.recordRated(id, rollback)
+                            onFailure(rollback, error)
+                        }
                     }
                 }
             } finally {

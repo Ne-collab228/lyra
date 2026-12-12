@@ -2,7 +2,10 @@ package com.volna.music.data.innertube
 
 import com.volna.music.data.innertube.parse.ItemParser
 import com.volna.music.data.innertube.parse.PageParsers
+import com.volna.music.data.innertube.parse.LikeSink
 import com.volna.music.data.innertube.parse.ShelfParser
+import com.volna.music.data.innertube.parse.parseWatchLikeStatus
+import com.volna.music.data.likes.LikeStateStore
 import com.volna.music.data.innertube.parse.get
 import com.volna.music.data.innertube.parse.str
 import com.volna.music.domain.AuthRepository
@@ -43,7 +46,29 @@ import javax.inject.Singleton
 class InnertubeMusicRepository @Inject constructor(
     private val client: InnertubeClient,
     private val auth: AuthRepository,
+    private val likes: LikeStateStore? = null,
 ) : MusicRepository {
+
+    init {
+        if (likes != null) {
+            LikeSink.target = { id, st -> if (auth.state.value is AuthState.LoggedIn) likes.recordParsed(id, st) }
+        }
+    }
+
+    /** Незавершённые проходы по списку лайков: токен следующей страницы → проход (чтобы параллельные загрузки не мешались). */
+    private val likedPasses = object : LinkedHashMap<String, LikeStateStore.LikedPass>(8, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LikeStateStore.LikedPass>?) = size > 8
+    }
+
+    private fun trackLikedPage(page: Page<Track>, pass: LikeStateStore.LikedPass?): Page<Track> {
+        val store = likes ?: return page
+        val p = pass ?: store.beginLikedPass()
+        store.applyLikedPage(p, page.items.map { it.videoId })
+        val next = page.continuation
+        if (next != null) synchronized(likedPasses) { likedPasses[next] = p }
+        else if (pass != null) store.completeLikedPass(p) // полный список — только если шли с первой страницы
+        return page
+    }
 
     // ───────── Главная / поиск ─────────
 
@@ -227,12 +252,16 @@ class InnertubeMusicRepository @Inject constructor(
     override suspend fun likedSongs(continuation: String?): Page<Track> {
         requireLogin()
         if (continuation != null) {
-            return PageParsers.parseTrackPage(client.post("browse", JsonObject(emptyMap()), continuation), LikeStatus.LIKE)
+            val pass = synchronized(likedPasses) { likedPasses.remove(continuation) }
+            val page = PageParsers.parseTrackPage(client.post("browse", JsonObject(emptyMap()), continuation), LikeStatus.LIKE)
+            // неизвестный токен (проход начат не здесь): лайки добавляем, снятые не определяем
+            return if (pass != null) trackLikedPage(page, pass) else trackLikedPage(page, null)
         }
+        val pass = likes?.beginLikedPass()
         val page = PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "FEmusic_liked_videos") }), LikeStatus.LIKE)
-        if (page.items.isNotEmpty() || page.continuation != null) return page
+        if (page.items.isNotEmpty() || page.continuation != null) return trackLikedPage(page, pass)
         // Запасной путь: «VLLM» — тот же плейлист «Понравившиеся» в виде обычной страницы плейлиста.
-        return PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "VLLM") }), LikeStatus.LIKE)
+        return trackLikedPage(PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "VLLM") }), LikeStatus.LIKE), pass)
     }
 
     override suspend fun history(): List<Section> {
@@ -276,6 +305,13 @@ class InnertubeMusicRepository @Inject constructor(
             LikeStatus.NONE -> "like/removelike"
         }
         client.post(endpoint, body { put("target", buildJsonObject { put("videoId", videoId) }) })
+    }
+
+    override suspend fun likeStatusOf(videoId: String): LikeStatus? {
+        if (auth.state.value !is AuthState.LoggedIn) return null
+        val id = YoutubeLinks.videoIdOrSelf(videoId)
+        val resp = client.post("next", body { put("videoId", id); put("isAudioOnly", true) })
+        return parseWatchLikeStatus(resp, id)
     }
 
     override suspend fun subscribeArtist(artistId: String, subscribe: Boolean) {

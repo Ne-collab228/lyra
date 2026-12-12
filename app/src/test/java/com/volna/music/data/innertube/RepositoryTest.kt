@@ -60,7 +60,7 @@ class RepositoryTest {
     /** handler получает запрос и возвращает (код, тело) либо бросает IOException. */
     private var handler: (Recorded) -> Pair<Int, String> = { 200 to "{}" }
 
-    private fun repo(logged: Boolean = false, cfg: InnertubeConfig = InnertubeConfig(gl = "RU", retryBaseDelayMs = 1)): InnertubeMusicRepository {
+    private fun repo(logged: Boolean = false, cfg: InnertubeConfig = InnertubeConfig(gl = "RU", retryBaseDelayMs = 1), likes: com.volna.music.data.likes.LikeStateStore? = null): InnertubeMusicRepository {
         val http = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             val req: Request = chain.request()
             val buf = Buffer()
@@ -72,7 +72,7 @@ class RepositoryTest {
                 .body(text.toResponseBody("application/json".toMediaType())).build()
         }).build()
         val auth = FakeAuth(logged)
-        return InnertubeMusicRepository(InnertubeClient(http, json, auth, cfg), auth)
+        return InnertubeMusicRepository(InnertubeClient(http, json, auth, cfg), auth, likes)
     }
 
     @Before fun setUp() {
@@ -416,6 +416,76 @@ class RepositoryTest {
         val p2 = r.likedSongs(p1.continuation)
         assertEquals("LIKED_TOKEN_1", requests[1].url.queryParameter("ctoken"))
         assertEquals(listOf("lk3"), p2.items.map { it.videoId })
+    }
+
+    // ───────── единое хранилище лайков ─────────
+
+    private fun liked(rec: Recorded) = 200 to
+        if (rec.url.queryParameter("ctoken") != null) fx("synthetic_liked_continuation.json") else fx("synthetic_liked.json")
+
+    @Test fun wave_track_without_likeStatus_is_LIKE_when_in_youtube_liked_list() = runBlocking {
+        val store = com.volna.music.data.likes.LikeStateStore.forTest()
+        handler = ::liked
+        val r = repo(logged = true, likes = store)
+        val waveTrack = Track("lk2", "From wave") // как из радио/волны: likeStatus не пришёл
+        assertEquals(LikeStatus.NONE, store.resolve(waveTrack))
+        r.likedSongs()
+        assertEquals(LikeStatus.LIKE, store.resolve(waveTrack))
+    }
+
+    @Test fun like_removed_in_youtube_becomes_NONE_after_full_sync_only() = runBlocking {
+        val store = com.volna.music.data.likes.LikeStateStore.forTest(ratedGraceMs = 0)
+        handler = ::liked
+        val r = repo(logged = true, likes = store)
+        store.recordParsed("gone", LikeStatus.LIKE) // знали как лайк, в списке YouTube его уже нет
+        Thread.sleep(5)
+        // неполный проход (только первая страница) ничего не снимает
+        val p1 = r.likedSongs()
+        assertEquals(LikeStatus.LIKE, store.get("gone"))
+        // полный: первая страница + продолжение до конца
+        val p2 = r.likedSongs(p1.continuation)
+        assertEquals(null, p2.continuation)
+        assertEquals(LikeStatus.NONE, store.get("gone"))
+        assertEquals(LikeStatus.LIKE, store.get("lk1")); assertEquals(LikeStatus.LIKE, store.get("lk3"))
+    }
+
+    @Test fun continuation_with_unknown_token_does_not_remove_likes() = runBlocking {
+        val store = com.volna.music.data.likes.LikeStateStore.forTest()
+        handler = ::liked
+        val r = repo(logged = true, likes = store)
+        store.recordParsed("gone", LikeStatus.LIKE)
+        Thread.sleep(5)
+        r.likedSongs("LIKED_TOKEN_1")
+        assertEquals(LikeStatus.LIKE, store.get("gone"))
+        assertEquals(LikeStatus.LIKE, store.get("lk3"))
+    }
+
+    @Test fun likeStatusOf_reads_next_overlay_actions_likeButtonRenderer() = runBlocking {
+        handler = { 200 to fx("next_track.json").replace("\"likeStatus\":\"INDIFFERENT\"", "\"likeStatus\":\"LIKE\"") }
+        assertEquals(LikeStatus.LIKE, repo(logged = true).likeStatusOf("FGBhQbmPwH8"))
+        val q = requests.single()
+        assertEquals("next", q.path)
+        assertEquals("FGBhQbmPwH8", q.body["videoId"]!!.jsonPrimitive.content)
+        handler = { 200 to fx("next_track.json") }
+        assertEquals(LikeStatus.NONE, repo(logged = true).likeStatusOf("FGBhQbmPwH8"))
+        // чужой videoId в рендерере — не наш статус
+        assertEquals(null, repo(logged = true).likeStatusOf("other_video"))
+    }
+
+    @Test fun likeStatusOf_guest_makes_no_request() = runBlocking {
+        assertEquals(null, repo(logged = false).likeStatusOf("FGBhQbmPwH8"))
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun parsed_menu_likeStatus_goes_to_store_for_logged_in_user() = runBlocking {
+        val store = com.volna.music.data.likes.LikeStateStore.forTest()
+        val body = fx("next_track.json").replace(
+            "\"menu\":{\"menuRenderer\":{\"items\":[",
+            "\"menu\":{\"menuRenderer\":{\"items\":[{\"toggleMenuServiceItemRenderer\":{\"defaultServiceEndpoint\":{\"likeEndpoint\":{\"status\":\"LIKE\"}}}},{\"likeButtonRenderer\":{\"likeStatus\":\"LIKE\",\"target\":{\"videoId\":\"FGBhQbmPwH8\"}}},",
+        )
+        handler = { 200 to body }
+        repo(logged = true, likes = store).radio(videoId = "FGBhQbmPwH8")
+        assertEquals(LikeStatus.LIKE, store.get("FGBhQbmPwH8"))
     }
 
     @Test fun liked_songs_falls_back_to_VLLM_when_empty() = runBlocking {

@@ -24,6 +24,13 @@ internal object ItemParser {
         val year: String? = null,
     )
 
+    /** Статус из меню строки; реально распарсенный (не дефолт) уходит в [LikeSink] — единое хранилище лайков. */
+    private fun likeOf(videoId: String, menu: JsonElement?, d: Defaults): LikeStatus {
+        val parsed = menu.likeStatusIn()
+        if (parsed != null) LikeSink.report(videoId, parsed)
+        return parsed ?: d.likeStatus
+    }
+
     private fun isExplicit(r: JsonElement?): Boolean =
         r["badges"].list().any { it.findFirst("iconType").str == EXPLICIT_ICON }
 
@@ -44,7 +51,7 @@ internal object ItemParser {
             isExplicit = isExplicit(r),
             isVideo = isVideoType(type),
             setVideoId = r["playlistSetVideoId"].str,
-            likeStatus = r["menu"].likeStatusIn() ?: d.likeStatus,
+            likeStatus = likeOf(videoId, r["menu"], d),
         )
     }
 
@@ -92,7 +99,7 @@ internal object ItemParser {
                     isExplicit = isExplicit(r),
                     isVideo = isVideoType(type),
                     setVideoId = r["playlistItemData"]["playlistSetVideoId"].str,
-                    likeStatus = r["menu"].likeStatusIn() ?: d.likeStatus,
+                    likeStatus = likeOf(videoId, r["menu"], d),
                 ),
             )
         }
@@ -153,7 +160,7 @@ internal object ItemParser {
                         thumbnailUrl = thumb ?: d.thumbnailUrl,
                         isExplicit = isExplicit(container),
                         isVideo = isVideoType(we.musicVideoType()),
-                        likeStatus = container?.get("menu").likeStatusIn() ?: d.likeStatus,
+                        likeStatus = likeOf(videoId, container?.get("menu"), d),
                     ),
                 )
             }

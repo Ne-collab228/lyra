@@ -94,6 +94,9 @@ interface MusicRepository {
     suspend fun libraryAlbums(): List<AlbumSummary>
     suspend fun libraryArtists(): List<ArtistSummary>
     suspend fun rate(videoId: String, status: LikeStatus)
+
+    /** Лайк-статус трека для текущего аккаунта (ответ `next`); null — неизвестен или гость. */
+    suspend fun likeStatusOf(videoId: String): LikeStatus? = null
     suspend fun createPlaylist(title: String): String
     suspend fun addToPlaylist(playlistId: String, videoIds: List<String>)
     suspend fun removeFromPlaylist(playlistId: String, track: Track)
