@@ -20,10 +20,56 @@ class RadioGraph(private val cfg: WaveConfig) {
         private set
 
     val size: Int get() = lists.size
+
+    /** Артист трека (по videoId) — задаёт движок; без него граф артистов не строится. */
+    var artistOf: ((String) -> String?)? = null
+    /** Совстречаемость артистов в одних радио (вес пар seed→сосед и сосед↔сосед по рангам). */
+    private val artistCooc = HashMap<String, HashMap<String, Float>>()
+    private val artistMaxOther = HashMap<String, Float>()
+    private var artistVersion = 0
+    private var maxVersion = -1
+
+    private fun addArtistPair(a: String, b: String, w: Float) {
+        if (a == b) return
+        artistCooc.getOrPut(a) { HashMap() }.merge(b, w) { x, y -> (x + y).coerceAtLeast(0f) }
+        artistCooc.getOrPut(b) { HashMap() }.merge(a, w) { x, y -> (x + y).coerceAtLeast(0f) }
+    }
+
+    /** Вклад одного списка в граф артистов (sign = +1 добавить, −1 убрать). */
+    private fun contribute(seedId: String, ns: List<String>, sign: Float) {
+        val f = artistOf ?: return
+        val sa = f(seedId)
+        val arts = ArrayList<Pair<String?, Float>>(ns.size)
+        for ((rank, id) in ns.withIndex()) arts += f(id) to weight(rank).toFloat()
+        if (sa != null) for ((a, w) in arts) if (a != null) addArtistPair(sa, a, sign * w)
+        // сосед↔сосед по верхушке списка: общий «стиль» радио
+        val top = arts.take(ARTIST_PAIR_TOP)
+        for (i in top.indices) { val (ai, wi) = top[i]; if (ai == null) continue
+            for (j in i + 1 until top.size) { val (aj, wj) = top[j]; if (aj != null) addArtistPair(ai, aj, sign * 0.5f * wi * wj) } }
+        artistVersion++
+    }
+
+    /** Пересчитать граф артистов с нуля (после загрузки кандидатов, когда стали известны артисты треков). */
+    fun rebuildArtists() {
+        artistCooc.clear(); artistMaxOther.clear()
+        for ((seed, e) in lists) contribute(seed, e.neighbours, 1f)
+    }
+
+    /** Близость артистов 0..1: совстречаемость в радио, нормированная на самого близкого соседа артиста [a]. */
+    fun artistSim(a: String, b: String): Double {
+        if (a == b) return 1.0
+        val row = artistCooc[a] ?: return 0.0
+        val v = row[b] ?: return 0.0
+        if (maxVersion != artistVersion) { artistMaxOther.clear(); maxVersion = artistVersion }
+        val mx = artistMaxOther.getOrPut(a) { row.values.maxOrNull() ?: 0f }
+        return if (mx <= 0f) 0.0 else (v / mx).toDouble().coerceIn(0.0, 1.0)
+    }
     fun has(seedId: String) = lists.containsKey(seedId)
 
     /** Первые [n] соседей сида в порядке выдачи радио (пусто, если радио не запрашивали). */
     fun neighbours(seedId: String, n: Int): List<String> = lists[seedId]?.neighbours?.take(n).orEmpty()
+
+    private companion object { const val ARTIST_PAIR_TOP = 20 }
 
     fun weight(rank: Int): Double = exp(-rank.toDouble() / cfg.graphRankTau)
 
@@ -31,10 +77,11 @@ class RadioGraph(private val cfg: WaveConfig) {
     fun put(seedId: String, neighbours: List<String>, at: Long) {
         val clean = neighbours.filter { it != seedId }.distinct()
         if (clean.isEmpty()) return
-        lists.remove(seedId)
+        lists.remove(seedId)?.let { contribute(seedId, it.neighbours, -1f) }
         lists[seedId] = Entry(clean, at)
+        contribute(seedId, clean, 1f)
         version++
-        while (lists.size > cfg.radioGraphMaxSeeds) lists.remove(lists.keys.first())
+        while (lists.size > cfg.radioGraphMaxSeeds) { val k = lists.keys.first(); lists.remove(k)?.let { contribute(k, it.neighbours, -1f) } }
     }
 
     fun load(all: Map<String, List<String>>, at: Long) { for ((k, v) in all) put(k, v, at) }
