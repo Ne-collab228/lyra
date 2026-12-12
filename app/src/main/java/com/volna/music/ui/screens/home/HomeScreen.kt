@@ -41,7 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
@@ -51,6 +51,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.volna.music.ui.components.cascadeIn
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -130,7 +132,7 @@ fun HomeScreen(
 }
 
 enum class QuickTarget(val label: String, val icon: ImageVector, val tab: CollectionTab?) {
-    Liked("Мне нравится", Icons.Rounded.Favorite, null),
+    Liked("Мне нравится", Icons.Rounded.ThumbUp, null),
     History("История", Icons.Rounded.History, CollectionTab.History),
     Downloads("Скачанное", Icons.Rounded.Download, CollectionTab.Downloads),
     Playlists("Плейлисты", Icons.Rounded.LibraryMusic, CollectionTab.Playlists),
@@ -178,15 +180,19 @@ fun HomeContent(
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             item(key = "top") {
-                HomeTopBar(ui.userName, ui.isGuest, ui.tab, onTab, onProfile, onNewPlaylist, onSettings)
+                Box(Modifier.cascadeIn("home/top", 0)) {
+                    HomeTopBar(ui.userName, ui.isGuest, ui.tab, onTab, onProfile, onNewPlaylist, onSettings)
+                }
             }
             item(key = "hero") {
-                WaveHero(
-                    wave, onWavePlay, onWaveSettings,
-                    Modifier.padding(horizontal = 16.dp).heroParallax(listState),
-                )
+                Box(Modifier.cascadeIn("home/hero", 1)) {
+                    WaveHero(
+                        wave, onWavePlay, onWaveSettings,
+                        Modifier.padding(horizontal = 16.dp).heroParallax(listState),
+                    )
+                }
             }
-            item(key = "quick") { QuickAccess(onQuick) }
+            item(key = "quick") { Box(Modifier.cascadeIn("home/quick", 2)) { QuickAccess(onQuick) } }
 
             when (ui.tab) {
                 HomeTab.ForYou -> forYouItems(ui.forYou, actions, onRetry)
@@ -211,7 +217,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.forYouItems(
     when (load) {
         Load.Loading -> items(3) { ShelfSkeleton() }
         is Load.Error -> item { ErrorState(load.message, onRetry) }
-        is Load.Ready -> items(load.data, key = { it.title + it.subtitle }) { Shelf(it, actions) }
+        is Load.Ready -> itemsIndexed(load.data, key = { _, it -> it.title + it.subtitle }) { i, it ->
+            Shelf(it, actions, Modifier.cascadeIn("home/shelf/${it.title}", i + 3))
+        }
     }
 }
 
@@ -224,7 +232,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.moodItems(
         is Load.Error -> item { ErrorState(load.message, onRetry) }
         is Load.Ready -> {
             if (load.data.moods.isNotEmpty()) item(key = "moods") {
-                Column {
+                Column(Modifier.cascadeIn("home/moods", 3)) {
                     SectionHeader("Настроения и жанры", subtitle = "Выберите по вкусу")
                     Spacer(Modifier.height(14.dp))
                     MoodGrid(load.data.moods.take(12), onMood, Modifier.padding(horizontal = 16.dp))
@@ -241,7 +249,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trendsItems(
         Load.Loading -> items(3) { ShelfSkeleton() }
         is Load.Error -> item { ErrorState(load.message, onRetry) }
         is Load.Ready -> {
-            items(load.data.sections, key = { "t_" + it.title }) { Shelf(it, actions) }
+            itemsIndexed(load.data.sections, key = { _, it -> "t_" + it.title }) { i, it ->
+                Shelf(it, actions, Modifier.cascadeIn("home/trend/${it.title}", i + 3))
+            }
             if (load.data.sections.isEmpty()) {
                 item { EmptyState(Icons.Rounded.LibraryMusic, "Пока пусто", "Трендов нет — загляните позже") }
             }
@@ -287,7 +297,7 @@ private fun HomeTopBar(
             Modifier.weight(1f).fadeEdge(end = 36.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            HomeTab.entries.forEach { t -> PillChip(t.title, t == tab, { onTab(t) }, height = 40.dp) }
+            HomeTab.entries.forEachIndexed { i, t -> PillChip(t.title, t == tab, { onTab(t) }, Modifier.cascadeIn("home/chip/$i", i + 1, shiftDp = 0f), height = 40.dp) }
         }
         Spacer(Modifier.width(8.dp))
         GlassCapsule(Modifier.height(44.dp)) {
@@ -310,9 +320,9 @@ private fun QuickAccess(onClick: (QuickTarget) -> Unit) {
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(QuickTarget.entries.toList()) { t ->
+        itemsIndexed(QuickTarget.entries.toList()) { i, t ->
             Row(
-                Modifier.height(52.dp).glass(CircleShape, density = 0.45f).clickableScale { onClick(t) }.padding(horizontal = 18.dp),
+                Modifier.cascadeIn("home/quickItem/$i", i + 2, shiftDp = 0f).height(52.dp).glass(CircleShape, density = 0.45f).clickableScale { onClick(t) }.padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(

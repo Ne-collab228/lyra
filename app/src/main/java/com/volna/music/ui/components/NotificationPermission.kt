@@ -79,6 +79,7 @@ fun NotificationPermissionPrompt(ready: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ASKED, true).apply()
     }
     AlertDialog(
+        modifier = androidx.compose.ui.Modifier.popIn(),
         onDismissRequest = { markAsked() },
         title = { Text("Включить уведомления?") },
         text = { Text("Они нужны, чтобы управлять музыкой из шторки и с экрана блокировки и видеть ход загрузок. Это можно изменить в настройках.") },

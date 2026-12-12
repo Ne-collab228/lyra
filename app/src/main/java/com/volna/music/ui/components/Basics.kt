@@ -105,12 +105,14 @@ fun Throwable.userMessage(): String = when (this) {
 // ───────────── Shimmer / скелетоны ─────────────
 
 fun Modifier.shimmer(): Modifier = composed {
+    val motion = com.volna.music.ui.theme.LocalMotionEnabled.current
     val transition = rememberInfiniteTransition(label = "shimmer")
-    val progress by transition.animateFloat(
+    val running by transition.animateFloat(
         initialValue = -1f, targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
         label = "shimmerX",
     )
+    val progress = if (motion) running else 0.5f
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     val highlight = MaterialTheme.colorScheme.surfaceContainerHighest
     drawBehind {
@@ -233,7 +235,7 @@ fun Modifier.clickableScale(
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(100), label = "press")
+    val scale by animateFloatAsState(if (pressed) com.volna.music.ui.theme.Motion.PressScale else 1f, com.volna.music.ui.theme.Motion.press(), label = "press")
     graphicsLayer { scaleX = scale; scaleY = scale }
         .combinedClickable(
             interactionSource = source, indication = null, enabled = enabled,

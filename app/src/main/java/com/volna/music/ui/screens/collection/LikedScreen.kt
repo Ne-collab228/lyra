@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,7 +84,7 @@ fun LikedScreen(
     if (state.guest) {
         androidx.compose.foundation.layout.Box {
             EmptyState(
-                Icons.Rounded.Favorite, "Войдите, чтобы увидеть лайки",
+                Icons.Rounded.ThumbUp, "Войдите, чтобы увидеть лайки",
                 "«Мне нравится» хранится в вашем аккаунте YouTube Music",
                 actionLabel = "Войти", onAction = { nav.push(Route.Login) },
             )
@@ -109,6 +109,6 @@ fun LikedScreen(
         overflow = listOf(
             OverflowAction("Волна по любимому") { actions.playWave(WaveSeed.MyWave, WaveSettings(character = WaveCharacter.FAVORITE)) },
         ),
-        coverIcon = Icons.Rounded.Favorite,
+        coverIcon = Icons.Rounded.ThumbUp,
     )
 }

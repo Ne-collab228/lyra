@@ -71,6 +71,7 @@ fun DownloadQualityDialog(
 ) {
     var selected by remember { mutableStateOf(AudioQuality.HIGH) }
     AlertDialog(
+        modifier = Modifier.popIn(),
         onDismissRequest = onDismiss,
         title = { Text("Качество загрузки") },
         text = {

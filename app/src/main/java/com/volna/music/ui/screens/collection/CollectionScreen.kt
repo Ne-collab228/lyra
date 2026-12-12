@@ -27,7 +27,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lock
@@ -50,6 +50,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.volna.music.ui.components.popIn
+import com.volna.music.ui.components.cascadeIn
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,6 +159,7 @@ fun CollectionContent(
     if (creating) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
+            modifier = Modifier.popIn(),
             onDismissRequest = { creating = false },
             title = { Text("Новый плейлист") },
             text = { OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("Название") }) },
@@ -166,6 +169,7 @@ fun CollectionContent(
     }
     if (confirmClear) {
         AlertDialog(
+            modifier = Modifier.popIn(),
             onDismissRequest = { confirmClear = false },
             title = { Text("Удалить все загрузки?") },
             text = { Text("Скачанные треки (${ui.downloads.size}) будут удалены с устройства. Это освободит ${formatBytes(ui.usedBytes)}.") },
@@ -187,7 +191,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
                 .clickableScale(onClick = onOpen).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Favorite, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(28.dp))
+            Icon(Icons.Rounded.ThumbUp, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("Мне нравится", style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = androidx.compose.ui.graphics.Color.White)

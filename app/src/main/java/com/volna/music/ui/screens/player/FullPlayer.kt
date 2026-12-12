@@ -1,6 +1,18 @@
 package com.volna.music.ui.screens.player
 
 import androidx.compose.animation.AnimatedContent
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import com.volna.music.ui.components.PlayPauseIcon
+import com.volna.music.ui.components.revealWith
+import com.volna.music.ui.components.shakeOn
+import com.volna.music.ui.components.stageOf
+import com.volna.music.ui.theme.Motion
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -31,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Headphones
@@ -46,6 +59,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -90,7 +104,7 @@ import com.volna.music.domain.RepeatMode
 import com.volna.music.domain.DownloadStatus
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.ui.components.Cover
-import com.volna.music.ui.components.HeartBurst
+import com.volna.music.ui.components.LikeBurst
 import com.volna.music.ui.components.LikeButton
 import com.volna.music.ui.components.AuraBackground
 import com.volna.music.ui.components.GlassCapsule
@@ -151,6 +165,8 @@ fun FullPlayer(
     modifier: Modifier = Modifier,
     vm: PlayerViewModel = hiltViewModel(),
     waveVm: WaveViewModel = hiltViewModel(),
+    expansion: () -> Float = { 1f },
+    coverAlpha: () -> Float = { 1f },
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
@@ -170,7 +186,7 @@ fun FullPlayer(
             openArtist = { vm.openArtist()?.let { r -> onCollapse(); vm.navigate(r) } },
         )
     }
-    FullPlayerContent(ui, callbacks, modifier)
+    FullPlayerContent(ui, callbacks, modifier, expansion, coverAlpha)
 
     if (queue) {
         QueueSheet(
@@ -200,12 +216,22 @@ fun FullPlayer(
     }
 }
 
-/** Раскладка плеера без состояния — используется и в скриншотных тестах. */
+/** Высота обложки в полноэкранном плеере; нужна и раскрытию (полёт обложки из мини-плеера). */
+fun fullPlayerCoverHeight(maxWidth: androidx.compose.ui.unit.Dp, maxHeight: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
+    (maxWidth + 64.dp).coerceAtMost((maxHeight - 400.dp).coerceAtLeast(260.dp))
+
+/**
+ * Раскладка плеера без состояния — используется и в скриншотных тестах.
+ * [expansion] (0..1) — степень раскрытия плеера, по ней поэтапно проявляются блоки; [coverAlpha] — прозрачность
+ * обложки (пока летит «призрак» обложки из мини-плеера, настоящая скрыта). Оба читаются только в graphicsLayer.
+ */
 @Composable
 fun FullPlayerContent(
     ui: PlayerUi,
     cb: PlayerCallbacks,
     modifier: Modifier = Modifier,
+    expansion: () -> Float = { 1f },
+    coverAlpha: () -> Float = { 1f },
 ) {
     val track = ui.track
     val palette = rememberCoverPalette(track?.thumbnailUrl, track?.title ?: "lyra")
@@ -219,11 +245,17 @@ fun FullPlayerContent(
         modifier = modifier.fillMaxSize().semantics { contentDescription = "Плеер" },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val coverH = (maxWidth + 64.dp).coerceAtMost((maxHeight - 400.dp).coerceAtLeast(260.dp))
+            val coverH = fullPlayerCoverHeight(maxWidth, maxHeight)
+            // направление последней смены трека (для анимации подписей)
+            val dirHolder = remember { intArrayOf(1, ui.currentIndex) }
+            if (ui.currentIndex != dirHolder[1]) {
+                dirHolder[0] = if (ui.currentIndex > dirHolder[1]) 1 else -1
+                dirHolder[1] = ui.currentIndex
+            }
             // обложка во всю ширину, снизу растворяется в фон
             Box(
                 Modifier.fillMaxWidth().height(coverH)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = coverAlpha() }
                     .drawWithContent {
                         drawContent()
                         drawRect(
@@ -242,26 +274,26 @@ fun FullPlayerContent(
                     )
                 }
             }
-            if (track != null) HeartBurst(heartTick, Modifier.align(Alignment.TopCenter).padding(top = coverH / 2 - 48.dp))
+            if (track != null) LikeBurst(heartTick, Modifier.align(Alignment.TopCenter).padding(top = coverH / 2 - 48.dp))
             // «хват»
             Box(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 10.dp)
+                Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = stageOf(expansion(), 0.6f, 1f) }.statusBarsPadding().padding(top = 10.dp)
                     .size(width = 44.dp, height = 5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.45f))
                     .clickable(onClick = cb.collapse).semantics { contentDescription = "Свернуть плеер" },
             )
 
             Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                 Spacer(Modifier.height(coverH - 44.dp))
-                TrackInfo(ui, cb)
+                Box(Modifier.revealWith(expansion, 0.50f, 0.85f)) { TrackInfo(ui, cb, dirHolder[0]) }
                 Spacer(Modifier.height(14.dp))
-                Column(Modifier.padding(horizontal = 24.dp)) {
+                Column(Modifier.padding(horizontal = 24.dp).revealWith(expansion, 0.56f, 0.90f)) {
                     SeekBar(ui.positionMs, ui.durationMs, ui.bufferedMs, cb.seekTo)
                     TimeRow(ui)
                 }
                 Spacer(Modifier.weight(1f))
-                Transport(ui, cb)
+                Box(Modifier.revealWith(expansion, 0.62f, 0.95f)) { Transport(ui, cb) }
                 Spacer(Modifier.weight(1f))
-                BottomActions(ui, cb, onOutput = { openOutputSwitcher(context) })
+                Box(Modifier.revealWith(expansion, 0.70f, 1f)) { BottomActions(ui, cb, onOutput = { openOutputSwitcher(context) }) }
                 Spacer(Modifier.height(10.dp))
             }
         }
@@ -298,38 +330,70 @@ fun StreamTech.label(): String? {
 }
 
 @Composable
-private fun CoverPager(
+internal fun CoverPager(
     ui: PlayerUi,
     onSkipTo: (Int) -> Unit, onNext: () -> Unit, onDoubleTap: () -> Unit,
+    onPagerState: (androidx.compose.foundation.pager.PagerState) -> Unit = {},
 ) {
     val queue = ui.queue
     val extra = if (ui.isWave && queue.isNotEmpty()) 1 else 0
     val pageCount = queue.size.coerceAtLeast(1) + extra
     val index = ui.currentIndex.coerceIn(0, pageCount - 1)
     val pager = rememberPagerState(initialPage = index) { pageCount }
+    androidx.compose.runtime.SideEffect { onPagerState(pager) }
     val currentIndex by rememberUpdatedState(index)
+    val currentPageCount by rememberUpdatedState(pageCount)
     val currentQueueSize by rememberUpdatedState(queue.size)
+    // true, пока прокрутку начал палец пользователя (а не программная синхронизация с очередью)
+    val userDrag = remember { booleanArrayOf(false) }
 
-    LaunchedEffect(index, pageCount) {
-        if (pager.currentPage != index) pager.animateScrollToPage(index)
-    }
     LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.collect { p ->
-            if (p != currentIndex && currentQueueSize > 0) {
-                if (p >= currentQueueSize) onNext() else onSkipTo(p)
+        pager.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) userDrag[0] = true }
+    }
+    // Программная синхронизация: страница всегда доводится до целой. Любое изменение индекса или размера очереди
+    // (волна дописывает/обрезает очередь прямо во время анимации) перезапускает довод от текущего дробного положения.
+    LaunchedEffect(pager) {
+        snapshotFlow { currentIndex to currentPageCount }.collectLatest { (target, _) ->
+            if (userDrag[0] && pager.isScrollInProgress) return@collectLatest // палец ведёт — не мешаем
+            if (pager.currentPage != target || pager.currentPageOffsetFraction != 0f) pager.animateScrollToPage(target)
+            if (pager.currentPage != target || pager.currentPageOffsetFraction != 0f) {
+                withContext(NonCancellable) { pager.scrollToPage(target) }
             }
         }
+    }
+    // Смена трека — только по жесту пользователя: реагируем на остановку прокрутки, начатой пальцем.
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && userDrag[0]) {
+                userDrag[0] = false
+                val p = pager.currentPage
+                if (p != currentIndex && currentQueueSize > 0) {
+                    if (p >= currentQueueSize) onNext() else onSkipTo(p)
+                }
+            }
+        }
+    }
+    // ключи страниц — по videoId (с номером вхождения на случай дублей), а не по индексу
+    val pageKeys = remember(queue) {
+        val seen = HashMap<String, Int>()
+        queue.map { t -> "${t.videoId}#${seen.merge(t.videoId, 1, Int::plus)}" }
     }
     HorizontalPager(
         state = pager,
         beyondViewportPageCount = 1,
+        key = { page -> pageKeys.getOrNull(page) ?: "extra#$page" },
         modifier = Modifier.fillMaxSize(),
     ) { page ->
         val t = queue.getOrNull(page) ?: ui.track?.takeIf { queue.isEmpty() }
         val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
         Box(
             Modifier.fillMaxSize()
-                .graphicsLayer { alpha = 1f - 0.5f * offset }
+                .graphicsLayer {
+                    // соседние обложки чуть меньше и прозрачнее — «карусель»
+                    alpha = 1f - 0.55f * offset
+                    val sc = 1f - 0.06f * offset
+                    scaleX = sc; scaleY = sc
+                }
                 .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onDoubleTap() }) },
             contentAlignment = Alignment.Center,
         ) {
@@ -346,8 +410,14 @@ private fun CoverPager(
     }
 }
 
+/** Подпись трека: новая «приезжает» со стороны смены (вперёд — справа), старая уезжает в противоположную. */
+private fun trackTextTransition(direction: Int): ContentTransform =
+    (fadeIn(tween(Motion.Medium, delayMillis = 60, easing = Motion.Decelerate)) +
+        slideInHorizontally(tween(Motion.Medium, easing = Motion.Emphasized)) { (it / 5) * direction }) togetherWith
+        (fadeOut(tween(Motion.Fast)) + slideOutHorizontally(tween(Motion.Medium, easing = Motion.Emphasized)) { -(it / 6) * direction })
+
 @Composable
-private fun TrackInfo(ui: PlayerUi, cb: PlayerCallbacks) {
+private fun TrackInfo(ui: PlayerUi, cb: PlayerCallbacks, direction: Int = 1) {
     val c = MaterialTheme.volna
     val t = ui.track
     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -359,20 +429,25 @@ private fun TrackInfo(ui: PlayerUi, cb: PlayerCallbacks) {
             Spacer(Modifier.height(2.dp))
             AnimatedContent(
                 targetState = t?.title ?: "Ничего не играет",
-                transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "title",
+                transitionSpec = { trackTextTransition(direction) }, label = "title",
             ) { title ->
                 Text(
                     title, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold),
                     color = c.onMedia, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                t?.artistsText?.ifBlank { null } ?: if (t?.isVideo == true) "Видео YouTube" else " ",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                color = c.onMediaVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(enabled = t?.artists?.any { it.id != null } == true, onClick = cb.openArtist),
-            )
+            AnimatedContent(
+                targetState = t?.artistsText?.ifBlank { null } ?: if (t?.isVideo == true) "Видео YouTube" else " ",
+                transitionSpec = { trackTextTransition(direction) }, label = "artist",
+            ) { artist ->
+                Text(
+                    artist,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = c.onMediaVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(enabled = t?.artists?.any { it.id != null } == true, onClick = cb.openArtist),
+                )
+            }
         }
         LikeButton(
             liked = ui.like == LikeStatus.LIKE, onClick = cb.like, size = 48.dp, iconSize = 28.dp, idleTint = c.onMedia,
@@ -391,10 +466,13 @@ private fun Transport(ui: PlayerUi, cb: PlayerCallbacks) {
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
     ) {
         if (ui.isWave) {
-            IconButton(onClick = cb.dislike, Modifier.size(48.dp), enabled = ui.track != null) {
+            val dislikeTint by animateColorAsState(
+                if (ui.like == LikeStatus.DISLIKE) MaterialTheme.colorScheme.error else c.onMediaVariant, tween(Motion.Short), label = "dislikeTint",
+            )
+            IconButton(onClick = cb.dislike, Modifier.size(48.dp).shakeOn(ui.like == LikeStatus.DISLIKE), enabled = ui.track != null) {
                 Icon(
-                    Icons.Rounded.ThumbDown, "Не нравится", Modifier.size(26.dp),
-                    tint = if (ui.like == LikeStatus.DISLIKE) MaterialTheme.colorScheme.error else c.onMediaVariant,
+                    if (ui.like == LikeStatus.DISLIKE) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                    "Не нравится", Modifier.size(26.dp), tint = dislikeTint,
                 )
             }
         } else {
@@ -412,7 +490,7 @@ private fun Transport(ui: PlayerUi, cb: PlayerCallbacks) {
             if (ui.isBuffering && !ui.isPlaying) {
                 CircularProgressIndicator(Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
             } else {
-                Icon(if (ui.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.size(76.dp), tint = Color.White)
+                PlayPauseIcon(ui.isPlaying, Color.White, size = 76.dp)
             }
         }
         IconButton(onClick = cb.next, Modifier.size(64.dp)) { Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(48.dp), tint = c.onMedia) }
@@ -455,7 +533,8 @@ private fun BottomActions(ui: PlayerUi, cb: PlayerCallbacks, onOutput: () -> Uni
                 }
                 CapsuleDivider()
                 CapsuleButton(cb.openSleep, if (ui.sleepRemainingMs != null || ui.sleepEndOfTrack) "Таймер сна включён" else "Таймер сна") {
-                    Icon(Icons.Rounded.Bedtime, null, tint = if (ui.sleepRemainingMs != null || ui.sleepEndOfTrack) MaterialTheme.colorScheme.primary else c.onMedia)
+                    val sleepOn = ui.sleepRemainingMs != null || ui.sleepEndOfTrack
+                    Icon(if (sleepOn) Icons.Rounded.Bedtime else Icons.Outlined.Bedtime, null, tint = if (sleepOn) MaterialTheme.colorScheme.primary else c.onMedia)
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {

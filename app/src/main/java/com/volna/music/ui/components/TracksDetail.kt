@@ -231,6 +231,7 @@ fun TracksDetailScreen(
                         val d = downloads[t.videoId]
                         TrackRow(
                             t, onClick = { onPlay(t) }, onMore = { onTrackMenu(t) },
+                            modifier = if (i < 10) Modifier.cascadeIn("tracks/${t.videoId}#$i", i) else Modifier,
                             isCurrent = t.videoId == currentVideoId, isPlaying = isPlaying,
                             index = if (numbered) i + 1 else null, showCover = !numbered,
                             downloadStatus = d?.status, downloadProgress = d?.progress ?: 0f,

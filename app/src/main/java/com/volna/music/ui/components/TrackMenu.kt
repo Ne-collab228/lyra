@@ -17,14 +17,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.Color
@@ -162,21 +162,21 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                     }
                 }
                 val close = coordinator::dismissTrackMenu
-                MenuItem(Icons.Rounded.PlaylistPlay, "Играть следом") { vm.playNext(t); close() }
-                MenuItem(Icons.Rounded.QueueMusic, "Добавить в очередь") { vm.addToQueue(t); close() }
-                MenuItem(com.volna.music.ui.components.WaveIcon, "Волна по треку") { vm.wave(t); close() }
-                MenuItem(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Убрать из «Мне нравится»" else "В «Мне нравится»") { vm.toggleLike(t); close() }
-                MenuItem(Icons.Rounded.Download, "Скачать") { vm.download(t); close() }
-                MenuItem(Icons.Rounded.PlaylistAdd, "Добавить в плейлист") { close(); vm.loadPlaylists(); coordinator.showAddToPlaylist(t) }
+                MenuItem(Icons.Rounded.PlaylistPlay, "Играть следом", 1) { vm.playNext(t); close() }
+                MenuItem(Icons.Rounded.QueueMusic, "Добавить в очередь", 2) { vm.addToQueue(t); close() }
+                MenuItem(com.volna.music.ui.components.WaveIcon, "Волна по треку", 3) { vm.wave(t); close() }
+                MenuItem(if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt, if (liked) "Убрать из «Мне нравится»" else "В «Мне нравится»", 4) { vm.toggleLike(t); close() }
+                MenuItem(Icons.Rounded.Download, "Скачать", 5) { vm.download(t); close() }
+                MenuItem(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", 6) { close(); vm.loadPlaylists(); coordinator.showAddToPlaylist(t) }
                 t.artists.firstOrNull { it.id != null }?.let { a ->
-                    MenuItem(Icons.Rounded.Person, "К артисту: ${a.name}") { close(); coordinator.navigate(Route.Artist(a.id!!)) }
+                    MenuItem(Icons.Rounded.Person, "К артисту: ${a.name}", 7) { close(); coordinator.navigate(Route.Artist(a.id!!)) }
                 }
                 t.album?.let { al ->
-                    MenuItem(Icons.Rounded.Album, "К альбому: ${al.title}") { close(); coordinator.navigate(Route.Album(al.id)) }
+                    MenuItem(Icons.Rounded.Album, "К альбому: ${al.title}", 8) { close(); coordinator.navigate(Route.Album(al.id)) }
                 }
-                MenuItem(Icons.Rounded.ThumbDown, "Не нравится") { vm.dislike(t); close() }
-                MenuItem(Icons.Rounded.GraphicEq, "Качество потока") { close(); streamQuality = true }
-                MenuItem(Icons.Rounded.Share, "Поделиться") {
+                MenuItem(Icons.Rounded.ThumbDownOffAlt, "Не нравится", 9) { vm.dislike(t); close() }
+                MenuItem(Icons.Rounded.GraphicEq, "Качество потока", 10) { close(); streamQuality = true }
+                MenuItem(Icons.Rounded.Share, "Поделиться", 11) {
                     close()
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -192,9 +192,9 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun MenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun MenuItem(icon: ImageVector, label: String, index: Int = 0, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().staggerIn(index).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -231,6 +231,7 @@ private fun AddToPlaylistSheet(track: Track, vm: TrackMenuViewModel) {
     if (creating) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
+            modifier = Modifier.popIn(),
             onDismissRequest = { creating = false },
             title = { Text("Новый плейлист") },
             text = { OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("Название") }) },
@@ -247,6 +248,7 @@ private fun AddToPlaylistSheet(track: Track, vm: TrackMenuViewModel) {
 private fun StreamQualityDialog(vm: TrackMenuViewModel, onDismiss: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     AlertDialog(
+        modifier = Modifier.popIn(),
         onDismissRequest = onDismiss,
         title = { Text("Качество потока") },
         text = {

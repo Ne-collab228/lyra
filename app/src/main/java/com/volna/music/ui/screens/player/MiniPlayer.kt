@@ -30,6 +30,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import com.volna.music.ui.components.PlayPauseIcon
+import com.volna.music.ui.components.PlayingBars
+import com.volna.music.ui.components.rememberSmoothProgress
+import com.volna.music.ui.theme.Motion
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -122,7 +129,15 @@ fun MiniPlayer(
             Modifier.fillMaxSize().padding(start = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(track.thumbnailUrl, track.title, Modifier.size(48.dp), RoundedCornerShape(15.dp))
+            Box(contentAlignment = Alignment.Center) {
+                Cover(track.thumbnailUrl, track.title, Modifier.size(48.dp), RoundedCornerShape(15.dp))
+                // «сейчас играет»: затемнение и эквалайзер поверх обложки
+                val dim by animateFloatAsState(if (ui.isPlaying) 1f else 0f, tween(Motion.Medium), label = "miniDim")
+                Box(
+                    Modifier.size(48.dp).graphicsLayer { alpha = dim }.clip(RoundedCornerShape(15.dp)).background(Color.Black.copy(alpha = 0.38f)),
+                    contentAlignment = Alignment.Center,
+                ) { PlayingBars(ui.isPlaying, color = Color.White) }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -143,20 +158,20 @@ fun MiniPlayer(
                 if (ui.isBuffering && !ui.isPlaying) {
                     CircularProgressIndicator(Modifier.size(24.dp), color = MaterialTheme.volna.onMedia, strokeWidth = 2.dp)
                 } else {
-                    Icon(
-                        if (ui.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (ui.isPlaying) "Пауза" else "Играть",
-                        Modifier.size(30.dp), tint = MaterialTheme.volna.onMedia,
+                    PlayPauseIcon(
+                        ui.isPlaying, MaterialTheme.volna.onMedia,
+                        Modifier.semantics { contentDescription = if (ui.isPlaying) "Пауза" else "Играть" }, size = 32.dp,
                     )
                 }
             }
         }
-        // тонкая линия прогресса внутри капсулы
+        // тонкая линия прогресса внутри капсулы (значение сглажено и читается только в draw)
+        val progress = rememberSmoothProgress(ui.progress)
         Box(
             Modifier.align(Alignment.BottomStart).padding(horizontal = 26.dp).padding(bottom = 5.dp).fillMaxWidth().height(2.dp)
                 .clip(CircleShape).drawBehind {
                     drawRect(Color.White.copy(alpha = 0.14f))
-                    drawRect(Brush.horizontalGradient(Aura.Brand), size = Size(size.width * ui.progress, size.height))
+                    drawRect(Brush.horizontalGradient(Aura.Brand), size = Size(size.width * progress.value, size.height))
                 },
         )
     }

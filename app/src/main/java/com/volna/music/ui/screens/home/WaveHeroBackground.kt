@@ -41,8 +41,8 @@ private val Orange = Color(0xFFFF9F43)
  * Фаза зациклена (период ≈ 26 с), поэтому переливание бесшовное.
  */
 @Composable
-fun WaveHeroBackground(playing: Boolean, modifier: Modifier = Modifier) {
-    val phase = rememberHeroPhase(playing)
+fun WaveHeroBackground(playing: Boolean, modifier: Modifier = Modifier, livePhase: State<Float>? = null) {
+    val phase = livePhase ?: rememberHeroPhase(playing)
     var mode = defaultWaveMode()
     val shaderOk = remember { Build.VERSION.SDK_INT >= 33 && runCatching { HeroShader.create() }.isSuccess }
     if (mode == WaveRenderMode.Shader && !shaderOk) mode = WaveRenderMode.Canvas
