@@ -76,6 +76,15 @@ import com.volna.music.ui.theme.volna
 
 // ───────────── Очередь ─────────────
 
+/** Уникальные ключи для LazyColumn: один и тот же videoId может встречаться в очереди/истории несколько раз. */
+internal fun uniqueQueueKeys(prefix: String, tracks: List<Track>): List<String> {
+    val seen = HashMap<String, Int>()
+    return tracks.map { t ->
+        val n = seen.merge(t.videoId, 1, Int::plus) ?: 1
+        if (n == 1) "$prefix${t.videoId}" else "$prefix${t.videoId}#$n"
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueSheet(
@@ -131,7 +140,9 @@ private fun WaveQueue(ui: PlayerUi, onShake: () -> Unit) {
         }
         if (ui.wavePlayed.isNotEmpty()) {
             item { QueueHeader("История") }
-            items(ui.wavePlayed.takeLast(8), key = { "p_" + it.videoId }) { t ->
+            val played = ui.wavePlayed.takeLast(8)
+            val playedKeys = uniqueQueueKeys("p_", played)
+            itemsIndexed(played, key = { i, _ -> playedKeys.getOrElse(i) { "p_#$i" } }) { _, t ->
                 Box(Modifier.graphicsLayer { alpha = 0.6f }) { TrackRow(t, onClick = {}) }
             }
         }
@@ -149,7 +160,9 @@ private fun WaveQueue(ui: PlayerUi, onShake: () -> Unit) {
                 )
             }
         }
-        items(ui.waveUpcoming.take(5), key = { "u_" + it.videoId }) { t -> TrackRow(t, onClick = {}) }
+        val upcoming = ui.waveUpcoming.take(5)
+        val upcomingKeys = uniqueQueueKeys("u_", upcoming)
+        itemsIndexed(upcoming, key = { i, _ -> upcomingKeys.getOrElse(i) { "u_#$i" } }) { _, t -> TrackRow(t, onClick = {}) }
     }
 }
 
@@ -173,18 +186,16 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
     var dragging by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val state = rememberLazyListState()
-    LaunchedEffect(Unit) { state.scrollToItem((ui.currentIndex - 1).coerceAtLeast(0)) }
-    val keys = remember(queue) {
-        val seen = HashMap<String, Int>()
-        queue.map { t -> val n = seen.merge(t.videoId, 1, Int::plus)!!; if (n == 1) t.videoId else "${t.videoId}#$n" }
-    }
+    LaunchedEffect(Unit) { state.scrollToItem((ui.currentIndex - 1).coerceIn(0, (queue.size - 1).coerceAtLeast(0))) }
+    val keys = remember(queue) { uniqueQueueKeys("q_", queue) }
+    val queueSize by rememberUpdatedState(queue.size)
     Column {
         Text(
             "Очередь · ${queue.size}", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold),
             modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 8.dp),
         )
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(queue, key = { i, _ -> keys[i] }) { i, t ->
+            itemsIndexed(queue, key = { i, _ -> keys.getOrElse(i) { "q_#$i" } }) { i, t ->
                 val index by rememberUpdatedState(i)
                 val swipe = rememberSwipeToDismissBoxState(
                     confirmValueChange = { v ->
@@ -218,7 +229,7 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
                                             onDrag = { change, d ->
                                                 change.consume()
                                                 dragOffset += d.y
-                                                if (dragOffset > rowPx * 0.6f && dragging < queue.lastIndex) {
+                                                if (dragOffset > rowPx * 0.6f && dragging < queueSize - 1) {
                                                     onMove(dragging, dragging + 1); dragging += 1; dragOffset -= rowPx
                                                 } else if (dragOffset < -rowPx * 0.6f && dragging > 0) {
                                                     onMove(dragging, dragging - 1); dragging -= 1; dragOffset += rowPx

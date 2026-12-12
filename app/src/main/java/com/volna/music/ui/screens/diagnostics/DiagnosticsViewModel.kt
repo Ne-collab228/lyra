@@ -21,6 +21,7 @@ import okhttp3.OkHttpClient
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.volna.music.BuildConfig
 import javax.inject.Inject
 
 /** 10 популярных треков разных жанров (в т.ч. русские хиты) для проверки. */
@@ -104,6 +105,12 @@ class DiagnosticsViewModel @Inject constructor(
     }
 
     fun stop() { job?.cancel() }
+
+    private val crash = CrashReporter(java.io.File(context.filesDir, "crash/last_crash.txt"), BuildConfig.VERSION_NAME)
+    private val _lastCrash = MutableStateFlow(crash.read())
+    val lastCrash: StateFlow<String?> = _lastCrash.asStateFlow()
+    fun clearCrash() { crash.clear(); _lastCrash.value = null }
+
 
     fun reportText(): String {
         val s = _ui.value

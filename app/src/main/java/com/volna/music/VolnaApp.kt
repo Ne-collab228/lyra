@@ -10,6 +10,7 @@ class VolnaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.volna.music.ui.screens.diagnostics.CrashReporter(java.io.File(filesDir, "crash/last_crash.txt"), BuildConfig.VERSION_NAME).install()
         session.start()
     }
 }

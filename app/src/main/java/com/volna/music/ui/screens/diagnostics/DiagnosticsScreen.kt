@@ -50,6 +50,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val vm: DiagnosticsViewModel = hiltViewModel()
     val ui by vm.ui.collectAsState()
     val ctx = LocalContext.current
+    val lastCrash by vm.lastCrash.collectAsState()
 
     if (ui.showLogin) {
         LoginScreen(onDone = { vm.showLogin(false) })
@@ -75,6 +76,32 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         }
                         if (a is AuthState.LoggedIn) OutlinedButton(onClick = { vm.logout() }) { Text("Выйти") }
                         else Button(onClick = { vm.showLogin(true) }) { Text("Войти") }
+                    }
+                }
+            }
+            lastCrash?.let { crashText ->
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Последний сбой", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                crashText.take(1500), fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Lyra · сбой", crashText))
+                                    Toast.makeText(ctx, "Скопировано", Toast.LENGTH_SHORT).show()
+                                }) { Text("Скопировать") }
+                                OutlinedButton(onClick = {
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                                        .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, crashText)
+                                    ctx.startActivity(android.content.Intent.createChooser(send, "Поделиться").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }) { Text("Поделиться") }
+                                OutlinedButton(onClick = vm::clearCrash) { Text("Очистить") }
+                            }
+                        }
                     }
                 }
             }
