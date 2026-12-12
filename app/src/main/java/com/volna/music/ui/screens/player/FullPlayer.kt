@@ -59,7 +59,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.outlined.ThumbDown as ThumbDownOutline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -471,7 +471,7 @@ private fun Transport(ui: PlayerUi, cb: PlayerCallbacks) {
             )
             IconButton(onClick = cb.dislike, Modifier.size(48.dp).shakeOn(ui.like == LikeStatus.DISLIKE), enabled = ui.track != null) {
                 Icon(
-                    if (ui.like == LikeStatus.DISLIKE) Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt,
+                    if (ui.like == LikeStatus.DISLIKE) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDownOutline,
                     "Не нравится", Modifier.size(26.dp), tint = dislikeTint,
                 )
             }

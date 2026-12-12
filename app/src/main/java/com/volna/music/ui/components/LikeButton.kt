@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.outlined.ThumbUp as ThumbUpOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -101,7 +101,7 @@ fun LikeButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+            if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUpOutline,
             contentDescription = null,
             tint = if (liked) likeColor else idleTint,
             modifier = Modifier.size(iconSize).graphicsLayer { scaleX = scale.value; scaleY = scale.value },

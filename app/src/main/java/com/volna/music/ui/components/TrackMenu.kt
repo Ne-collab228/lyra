@@ -18,13 +18,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.outlined.ThumbUp as ThumbUpOutline
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.outlined.ThumbDown as ThumbDownOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.Color
@@ -165,7 +165,7 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                 MenuItem(Icons.Rounded.PlaylistPlay, "Играть следом", 1) { vm.playNext(t); close() }
                 MenuItem(Icons.Rounded.QueueMusic, "Добавить в очередь", 2) { vm.addToQueue(t); close() }
                 MenuItem(com.volna.music.ui.components.WaveIcon, "Волна по треку", 3) { vm.wave(t); close() }
-                MenuItem(if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt, if (liked) "Убрать из «Мне нравится»" else "В «Мне нравится»", 4) { vm.toggleLike(t); close() }
+                MenuItem(if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUpOutline, if (liked) "Убрать из «Мне нравится»" else "В «Мне нравится»", 4) { vm.toggleLike(t); close() }
                 MenuItem(Icons.Rounded.Download, "Скачать", 5) { vm.download(t); close() }
                 MenuItem(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", 6) { close(); vm.loadPlaylists(); coordinator.showAddToPlaylist(t) }
                 t.artists.firstOrNull { it.id != null }?.let { a ->
@@ -174,7 +174,7 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                 t.album?.let { al ->
                     MenuItem(Icons.Rounded.Album, "К альбому: ${al.title}", 8) { close(); coordinator.navigate(Route.Album(al.id)) }
                 }
-                MenuItem(Icons.Rounded.ThumbDownOffAlt, "Не нравится", 9) { vm.dislike(t); close() }
+                MenuItem(Icons.Outlined.ThumbDownOutline, "Не нравится", 9) { vm.dislike(t); close() }
                 MenuItem(Icons.Rounded.GraphicEq, "Качество потока", 10) { close(); streamQuality = true }
                 MenuItem(Icons.Rounded.Share, "Поделиться", 11) {
                     close()
