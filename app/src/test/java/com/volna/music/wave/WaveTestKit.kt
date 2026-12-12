@@ -19,11 +19,12 @@ private fun normalize(v: DoubleArray): DoubleArray { val n = sqrt(v.sumOf { it *
 fun cosLatent(a: DoubleArray, b: DoubleArray): Double { var d = 0.0; for (i in a.indices) d += a[i] * b[i]; return d }
 
 /**
+ * (Параметры [perGenre]/[tracksPerArtist]: по умолчанию 5 артистов на жанр и 7–8 треков; «реалистичный» каталог симуляции — 10 и 20–22.)
  * Каталог ~300 треков / 40 артистов со скрытыми свойствами (жанр, язык, настроение, «без слов») и латентными векторами вкуса
  * ([DIM] измерений): жанр = центр кластера, артист = центр + шум, трек = артист + шум. Радио/related фейка строятся
  * по латентной близости, предпочтения синтетического пользователя — в том же пространстве. Движок латентных векторов не видит.
  */
-class Catalog(seed: Long = 7, val perGenre: Int = 5) {
+class Catalog(seed: Long = 7, val perGenre: Int = 5, val tracksPerArtist: Int = 0) {
     class CArtist(val id: String, val name: String, val genre: String, val ru: Boolean, val mood: String, val instrumental: Boolean, val vec: DoubleArray = DoubleArray(0))
     class CTrack(val track: Track, val artist: CArtist, val pop: Double, val albumIdx: Int, val vec: DoubleArray = DoubleArray(0))
     val genreCenter = HashMap<String, DoubleArray>()
@@ -71,7 +72,7 @@ class Catalog(seed: Long = 7, val perGenre: Int = 5) {
         val trs = ArrayList<CTrack>()
         var n = 0
         for (a in artists) {
-            val cnt = 7 + r.nextInt(2)
+            val cnt = if (tracksPerArtist == 0) 7 + r.nextInt(2) else tracksPerArtist + r.nextInt(3)
             for (i in 0 until cnt) {
                 val title = when {
                     a.instrumental -> "${neutral[r.nextInt(neutral.size)]} No. ${i + 1}" + if (i % 2 == 0) " (Piano Sonata)" else " - Nocturne"
