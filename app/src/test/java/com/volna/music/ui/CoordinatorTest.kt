@@ -56,8 +56,9 @@ class CoordinatorTest {
         val env = Env(AppSettings(), this, DemoMusicRepository().apply { latencyMs = 0 })
         env.coordinator.rate(track, LikeStatus.LIKE)
         assertEquals(LikeStatus.LIKE, env.coordinator.effectiveLike(track))
-        assertTrue(env.bus.sent.single() is PlaybackEvent.Liked)
+        assertTrue(env.bus.sent.isEmpty()) // событие — только после ответа сервера
         advanceUntilIdle()
+        assertTrue(env.bus.sent.single() is PlaybackEvent.Liked)
         assertEquals(LikeStatus.LIKE, env.coordinator.effectiveLike(track))
     }
 
@@ -66,14 +67,25 @@ class CoordinatorTest {
         env.coordinator.rate(track, LikeStatus.LIKE)
         advanceUntilIdle()
         assertEquals(LikeStatus.NONE, env.coordinator.effectiveLike(track))
+        assertTrue("волна не должна получать Liked при ошибке", env.bus.sent.isEmpty())
     }
 
     @Test fun toggleLikeUnlikesAndEmitsUnliked() = runTest {
         val env = Env(AppSettings(), this, DemoMusicRepository().apply { latencyMs = 0 })
         env.coordinator.toggleLike(track)
+        advanceUntilIdle()
         env.coordinator.toggleLike(track)
         advanceUntilIdle()
         assertEquals(listOf("Liked", "Unliked"), env.bus.sent.map { it::class.simpleName })
+    }
+
+    @Test fun rapidToggleDoesNotEmitStaleEvent() = runTest {
+        val env = Env(AppSettings(), this, DemoMusicRepository().apply { latencyMs = 0 })
+        env.coordinator.toggleLike(track)
+        env.coordinator.toggleLike(track)
+        advanceUntilIdle()
+        assertEquals(LikeStatus.NONE, env.coordinator.effectiveLike(track))
+        assertTrue(env.bus.sent.none { it is PlaybackEvent.Liked })
     }
 
     @Test fun likeDoesNotDownloadByItself() = runTest {

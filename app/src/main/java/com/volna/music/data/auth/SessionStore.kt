@@ -26,16 +26,28 @@ data class StoredSession(
 
 /** Зашифрованный файл сессии (cookie + visitorData + выбранный аккаунт). */
 class SessionStore(private val file: File, private val box: SecretBox, private val json: Json) {
+    /** Есть ли файл сессии (нужно, чтобы отличить «входа нет» от «не удалось прочитать сейчас»). */
+    fun exists(): Boolean = file.exists()
+
+    /**
+     * Файл удаляется только если он заведомо непригоден: ключ потерян/не подходит (AEADBadTagException,
+     * InvalidKeyException), блоб повреждён или JSON не разбирается. Любая другая ошибка (ввод-вывод, временный
+     * сбой Keystore) — файл сохраняется, возвращается null, вызывающий может повторить позже.
+     */
     @Synchronized
     fun load(): StoredSession? {
         if (!file.exists()) return null
         return try {
             json.decodeFromString(StoredSession.serializer(), String(box.decrypt(file.readBytes()), Charsets.UTF_8))
         } catch (e: Exception) {
-            // ключ потерян/файл повреждён — считаем, что входа нет
-            file.delete()
+            if (e.isPermanent()) file.delete()
             null
         }
+    }
+
+    private fun Throwable.isPermanent(): Boolean = generateSequence(this) { it.cause }.take(5).any {
+        it is javax.crypto.BadPaddingException || it is java.security.InvalidKeyException ||
+            it is IllegalArgumentException || it is kotlinx.serialization.SerializationException
     }
 
     @Synchronized

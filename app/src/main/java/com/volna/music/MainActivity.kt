@@ -2,6 +2,7 @@ package com.volna.music
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,7 +20,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { AppRoot() }
         // При пересоздании (поворот) ссылку повторно не открываем.
-        if (savedInstanceState == null) handleLink(intent)
+        if (savedInstanceState == null) handleLink(intent, coldStart = true)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -28,7 +29,14 @@ class MainActivity : ComponentActivity() {
         handleLink(intent)
     }
 
-    private fun handleLink(intent: Intent?) {
+    private fun handleLink(intent: Intent?, coldStart: Boolean = false) {
+        // «Поделиться» любым текстом: если ссылки YouTube нет — короткий тост и тихо закрываемся (без экрана ошибки)
+        if (intent?.action == Intent.ACTION_SEND && links.extractText(intent)?.let { LinkHandler.findLink(it) } == null) {
+            Toast.makeText(this, "Ссылка YouTube не найдена", Toast.LENGTH_SHORT).show()
+            setIntent(Intent(Intent.ACTION_MAIN))
+            if (coldStart) finish()
+            return
+        }
         if (links.handle(intent)) setIntent(Intent(Intent.ACTION_MAIN))
     }
 }

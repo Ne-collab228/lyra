@@ -4,7 +4,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 /** История поисковых запросов (только локально). */
@@ -18,7 +20,7 @@ interface SearchHistoryStore {
 class SearchHistoryStoreImpl(private val store: DataStore<Preferences>) : SearchHistoryStore {
     private val key = stringPreferencesKey("search_history")
 
-    override val queries: Flow<List<String>> = store.data.map { decode(it[key]) }
+    override val queries: Flow<List<String>> = store.data.catch { emit(emptyPreferences()) }.map { decode(it[key]) }
 
     override suspend fun add(query: String) {
         val q = query.trim()

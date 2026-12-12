@@ -28,8 +28,10 @@ class SettingsRepositoryTest {
     private fun store() =
         PreferenceDataStoreFactory.create(scope = scope) { java.io.File(tmp.root, "${java.util.UUID.randomUUID()}.preferences_pb") }
 
-    @Test fun defaultsWhenEmpty() {
+    @Test fun defaultsWhenEmpty() = runBlocking {
         val repo = SettingsRepositoryImpl(store(), scope)
+        assertEquals(AppSettings(), repo.settings.value) // до загрузки — значения по умолчанию
+        repo.loaded.first { it }
         assertEquals(AppSettings(), repo.settings.value)
     }
 
@@ -45,6 +47,7 @@ class SettingsRepositoryTest {
         )
         repo.update { want }
         val again = SettingsRepositoryImpl(ds, scope)
+        again.loaded.first { it }
         assertEquals(want, again.settings.value)
     }
 
@@ -68,5 +71,25 @@ class SettingsRepositoryTest {
         assertFalse(h.queries.first().contains("q30"))
         h.clear()
         assertTrue(h.queries.first().isEmpty())
+    }
+}
+
+class SettingsRepositoryCorruptionTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @After fun tearDown() { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() }
+
+    @Test fun corruptedFileFallsBackToDefaults() = runBlocking {
+        val f = java.io.File(tmp.root, "bad.preferences_pb").apply { writeBytes(ByteArray(40) { 0x7f }) }
+        val ds = PreferenceDataStoreFactory.create(
+            corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() },
+            scope = scope,
+        ) { f }
+        val repo = SettingsRepositoryImpl(ds, scope)
+        kotlinx.coroutines.withTimeout(5_000) { repo.loaded.first { it } }
+        assertEquals(AppSettings(), repo.settings.value)
+        repo.update { it.copy(onboardingDone = true) }
+        assertTrue(repo.settings.first { it.onboardingDone }.onboardingDone)
     }
 }

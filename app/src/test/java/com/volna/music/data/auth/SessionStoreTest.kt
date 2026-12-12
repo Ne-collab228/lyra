@@ -41,4 +41,36 @@ class SessionStoreTest {
         assertNull(SessionStore(f, softwareAesBox(ByteArray(32) { 7 }), json).load())
         assertTrue(!f.exists())
     }
+
+    @Test fun corruptedBlobIsDeleted() {
+        val f = File(tmp.root, "s.bin")
+        f.writeBytes(ByteArray(64) { 1 })
+        assertNull(SessionStore(f, softwareAesBox(key), json).load())
+        assertFalse(f.exists())
+    }
+
+    @Test fun transientFailureKeepsFile() {
+        val f = File(tmp.root, "s.bin")
+        SessionStore(f, softwareAesBox(key), json).save(StoredSession("SAPISID=abc"))
+        val flaky = object : SecretBox {
+            override fun encrypt(plain: ByteArray) = plain
+            override fun decrypt(blob: ByteArray): ByteArray = throw java.security.ProviderException("keystore busy")
+        }
+        val store = SessionStore(f, flaky, json)
+        assertNull(store.load())
+        assertTrue(f.exists())
+        // позже Keystore отвечает — сессия восстановилась
+        assertEquals("SAPISID=abc", SessionStore(f, softwareAesBox(key), json).load()?.cookies)
+    }
+
+    @Test fun invalidKeyDeletesFile() {
+        val f = File(tmp.root, "s.bin")
+        SessionStore(f, softwareAesBox(key), json).save(StoredSession("SAPISID=abc"))
+        val lost = object : SecretBox {
+            override fun encrypt(plain: ByteArray) = plain
+            override fun decrypt(blob: ByteArray): ByteArray = throw java.security.InvalidKeyException("key permanently invalidated")
+        }
+        assertNull(SessionStore(f, lost, json).load())
+        assertFalse(f.exists())
+    }
 }

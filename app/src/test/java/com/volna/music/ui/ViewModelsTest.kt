@@ -30,12 +30,14 @@ import org.junit.Test
 class ViewModelsTest {
     @get:Rule val main = MainDispatcherRule()
 
+    private fun coord() = UiCoordinator(music(), FakeDownloads(), FakeSettings(), FakePlayer(), RecordingBus(), kotlinx.coroutines.MainScope())
+
     private fun music() = DemoMusicRepository().apply { latencyMs = 10 }
 
     // ───────── Home ─────────
 
     @Test fun homeLoadsForYouAndTrendsLazily() = runTest {
-        val vm = HomeViewModel(music(), FakeAuth())
+        val vm = HomeViewModel(music(), FakeAuth(), coord())
         val job = vm.ui.onEach { }.launchIn(backgroundScope)
         assertTrue(vm.ui.value.forYou is Load.Loading)
         advanceUntilIdle()
@@ -57,7 +59,7 @@ class ViewModelsTest {
                 return Page(listOf(Section("A", null, DemoData.trackItems(0, 2))))
             }
         }
-        val vm = HomeViewModel(repo, FakeAuth())
+        val vm = HomeViewModel(repo, FakeAuth(), coord())
         vm.ui.onEach { }.launchIn(backgroundScope)
         advanceUntilIdle()
         assertEquals("Нет соединения с сетью. Проверьте интернет и попробуйте снова", (vm.ui.value.forYou as Load.Error).message)
@@ -68,7 +70,7 @@ class ViewModelsTest {
     }
 
     @Test fun homeGreetsLoggedInUserByFirstName() = runTest {
-        val vm = HomeViewModel(music(), FakeAuth(AuthState.LoggedIn(Account("Алексей Морозов"))))
+        val vm = HomeViewModel(music(), FakeAuth(AuthState.LoggedIn(Account("Алексей Морозов"))), coord())
         vm.ui.onEach { }.launchIn(backgroundScope)
         advanceUntilIdle()
         assertEquals("Алексей", vm.ui.value.userName)
@@ -81,7 +83,7 @@ class ViewModelsTest {
         val player = FakePlayer()
         val wave = FakeWave()
         val settings = FakeSettings()
-        val vm = WaveViewModel(player, wave, settings)
+        val vm = WaveViewModel(player, wave, settings, UiCoordinator(DemoMusicRepository(), FakeDownloads(), settings, player, RecordingBus(), scope))
     }
 
     @Test fun playPauseStartsWaveWhenIdleAndTogglesWhenActive() = runTest {

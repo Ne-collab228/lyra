@@ -9,6 +9,10 @@ import com.volna.music.domain.AuthState
 import com.volna.music.domain.model.Account
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +44,7 @@ class AuthRepositoryImpl(
     private val json: Json,
     private val store: SessionStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : AuthRepository {
 
     private val _state = MutableStateFlow<AuthState>(AuthState.Guest)
@@ -47,21 +52,58 @@ class AuthRepositoryImpl(
 
     @Volatile private var session: StoredSession? = null
     @Volatile private var guestVisitor: String? = null
-    private val prefs = context.getSharedPreferences("volna_auth_guest", Context.MODE_PRIVATE)
+    private val _expired = MutableStateFlow(false)
+    override val sessionExpired: StateFlow<Boolean> = _expired.asStateFlow()
+    private val prefs by lazy { context.getSharedPreferences("volna_auth_guest", Context.MODE_PRIVATE) }
     private val visitorMutex = Mutex()
+    private val storeMutex = Mutex()
 
-    init {
-        guestVisitor = prefs.getString("visitorData", null)
-        store.load()?.let { s ->
-            session = s.copy(visitorData = s.visitorData?.let(WebRemix::normalizeVisitor))
-            _state.value = AuthState.LoggedIn(s.account.toAccount())
+    /** Keystore, чтение файла сессии и SharedPreferences — на IO, не в конструкторе (его вызывает main). */
+    private val loadJob: Job = scope.launch(Dispatchers.IO) {
+        if (guestVisitor == null) guestVisitor = runCatching { prefs.getString("visitorData", null) }.getOrNull()
+        var attempt = 0
+        while (true) {
+            val s = store.load()
+            if (s != null) {
+                // вход мог завершиться, пока читали файл — не затираем
+                if (session == null) {
+                    session = s.copy(visitorData = s.visitorData?.let(WebRemix::normalizeVisitor))
+                    _state.value = AuthState.LoggedIn(s.account.toAccount())
+                }
+                break
+            }
+            // файл есть, но прочитать не удалось (временный сбой Keystore/IO) — повторим позже
+            if (!store.exists() || ++attempt >= LOAD_RETRIES) break
+            delay(LOAD_RETRY_DELAY_MS * attempt)
         }
+    }
+
+    override suspend fun awaitRestored() { loadJob.join() }
+
+    override fun reportSessionExpired() {
+        // во время самого входа (state ещё Guest) 401 не считается протуханием
+        if (session == null || _state.value !is AuthState.LoggedIn) return
+        Log.w(TAG, "сессия недействительна (401/403/loggedOut)")
+        session = null
+        _expired.value = true
+        _state.value = AuthState.Guest
+        scope.launch(Dispatchers.IO) { storeMutex.withLock { store.clear() } }
+    }
+
+    override suspend fun updateCookies(setCookieHeaders: List<String>) {
+        if (setCookieHeaders.isEmpty()) return
+        val s = session ?: return
+        val merged = SessionSignals.mergeSetCookies(s.cookies, setCookieHeaders) ?: return
+        val ns = (session ?: return).copy(cookies = merged)
+        session = ns
+        withContext(Dispatchers.IO) { storeMutex.withLock { runCatching { store.save(ns) } } }
     }
 
     override suspend fun completeLogin(cookies: String) = completeLogin(cookies, null, null)
 
     /** [visitorData]/[dataSyncId] — из `ytcfg` страницы music.youtube.com (если WebView смог их прочитать). */
     suspend fun completeLogin(cookies: String, visitorData: String?, dataSyncId: String?) {
+        loadJob.join()
         val map = parseCookies(cookies)
         require(SapisidAuth.hasSigningCookie(map)) { "В cookie нет SAPISID — вход не завершён" }
         var s = StoredSession(cookies = cookies, visitorData = visitorData?.takeIf { it.isNotBlank() }?.let(WebRemix::normalizeVisitor), dataSyncId = dataSyncId?.takeIf { it.isNotBlank() })
@@ -74,13 +116,16 @@ class AuthRepositoryImpl(
         val chosen = accounts.firstOrNull { it.isSelected } ?: accounts.firstOrNull()
         s = s.copy(account = chosen?.account?.toStored() ?: StoredAccount(name = "Аккаунт YouTube"))
         session = s
-        store.save(s)
+        withContext(Dispatchers.IO) { storeMutex.withLock { store.save(s) } }
+        _expired.value = false
         _state.value = AuthState.LoggedIn(s.account.toAccount())
     }
 
     override suspend fun logout() {
+        loadJob.join()
         session = null
-        store.clear()
+        _expired.value = false
+        withContext(Dispatchers.IO) { storeMutex.withLock { store.clear() } }
         _state.value = AuthState.Guest
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { c -> CookieManager.getInstance().removeAllCookies { c.resume(Unit) } }
@@ -90,19 +135,22 @@ class AuthRepositoryImpl(
     }
 
     override suspend fun availableAccounts(): List<Account> {
+        loadJob.join()
         if (session == null) return emptyList()
         return fetchAccounts().map { it.account }
     }
 
     override suspend fun selectAccount(account: Account) {
+        loadJob.join()
         val s = session ?: return
         val ns = s.copy(account = account.toStored())
         session = ns
-        store.save(ns)
+        withContext(Dispatchers.IO) { storeMutex.withLock { store.save(ns) } }
         _state.value = AuthState.LoggedIn(account)
     }
 
     override suspend fun authHeaders(origin: String): Map<String, String> {
+        loadJob.join()
         val vd = visitorData()
         val s = session
         val h = LinkedHashMap<String, String>()
@@ -118,20 +166,22 @@ class AuthRepositoryImpl(
     }
 
     override suspend fun visitorData(): String {
+        loadJob.join()
         (session?.visitorData ?: guestVisitor)?.let { return it }
         return visitorMutex.withLock {
             (session?.visitorData ?: guestVisitor)?.let { return@withLock it }
             val vd = fetchVisitorData(authed = false)
             guestVisitor = vd
-            prefs.edit().putString("visitorData", vd).apply()
+            withContext(Dispatchers.IO) { prefs.edit().putString("visitorData", vd).apply() }
             vd
         }
     }
 
     /** Сбросить visitorData (например, после «Sign in to confirm you're not a bot»). */
     suspend fun refreshVisitorData(): String {
+        loadJob.join()
         guestVisitor = null
-        prefs.edit().remove("visitorData").apply()
+        withContext(Dispatchers.IO) { prefs.edit().remove("visitorData").apply() }
         session = session?.copy(visitorData = null)
         return visitorData()
     }
@@ -169,6 +219,7 @@ class AuthRepositoryImpl(
             val text = r.body.string()
             if (!r.isSuccessful) {
                 Log.w(TAG, "$endpoint -> HTTP ${r.code}")
+                if (authed && s != null && SessionSignals.isAuthFailure(r.code)) reportSessionExpired()
                 throw java.io.IOException("HTTP ${r.code} на $endpoint")
             }
             json.parseToJsonElement(text).jsonObject
@@ -183,6 +234,8 @@ class AuthRepositoryImpl(
     /** Файл сессии по умолчанию. */
     companion object {
         private const val TAG = "VolnaAuth"
+        private const val LOAD_RETRIES = 4
+        private const val LOAD_RETRY_DELAY_MS = 2_000L
         fun defaultStore(context: Context, json: Json) =
             SessionStore(File(context.filesDir, "volna_session.bin"), KeystoreSecretBox(), json)
     }

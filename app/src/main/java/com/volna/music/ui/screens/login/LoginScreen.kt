@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -32,6 +33,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.volna.music.data.auth.SapisidAuth
 import com.volna.music.data.auth.parseCookies
 import kotlinx.coroutines.launch
+import kotlin.coroutines.resume
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -54,10 +56,12 @@ fun LoginScreen(onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var progress by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf("Войдите в аккаунт Google") }
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    // WebView не кладём в Compose-состояние: держим ссылку отдельно, а «можно ли назад» — отдельным состоянием.
+    val webViewRef = remember { arrayOfNulls<WebView>(1) }
+    var canGoBack by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = webView?.canGoBack() == true) { webView?.goBack() }
+    BackHandler(enabled = canGoBack) { webViewRef[0]?.goBack() }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -79,6 +83,10 @@ fun LoginScreen(onDone: () -> Unit) {
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { progress = true }
 
+                        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                            canGoBack = view.canGoBack()
+                        }
+
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = false
 
                         override fun onPageFinished(view: WebView, url: String?) {
@@ -94,7 +102,11 @@ fun LoginScreen(onDone: () -> Unit) {
                                     // cookie могли дописаться за время загрузки страницы — читаем заново
                                     val fresh = CookieManager.getInstance().getCookie(MUSIC_URL).orEmpty().ifBlank { cookies }
                                     val r = vm.complete(fresh, vd, ds)
-                                    if (r.isSuccess) onDone() else {
+                                    if (r.isSuccess) {
+                                        // сессия уже в зашифрованном хранилище — открытые cookie в WebView больше не нужны
+                                        clearWebSession()
+                                        onDone()
+                                    } else {
                                         finished = false
                                         status = "Не удалось войти: ${r.exceptionOrNull()?.message}"
                                     }
@@ -103,11 +115,21 @@ fun LoginScreen(onDone: () -> Unit) {
                         }
                     }
                     loadUrl(LOGIN_URL)
-                    webView = this
+                    webViewRef[0] = this
                 }
             },
-            onRelease = { it.stopLoading(); it.destroy() },
+            onRelease = { webViewRef[0] = null; it.stopLoading(); it.destroy() },
         )
+    }
+}
+
+/** Стираем cookie и веб-хранилище WebView (иначе вход остаётся там в открытом виде). */
+private suspend fun clearWebSession() {
+    runCatching {
+        val cm = CookieManager.getInstance()
+        kotlinx.coroutines.suspendCancellableCoroutine<Unit> { c -> cm.removeAllCookies { c.resume(Unit) } }
+        cm.flush()
+        WebStorage.getInstance().deleteAllData()
     }
 }
 

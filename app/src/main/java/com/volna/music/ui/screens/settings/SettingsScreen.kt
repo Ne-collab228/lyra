@@ -125,10 +125,18 @@ fun SettingsContent(
     val tick = LocalReselectTick.current
     LaunchedEffect(tick) { if (tick > 0) listState.animateScrollToItem(0) }
     var dialog by remember { mutableStateOf<Dlg?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val notificationsEnabled by com.volna.music.ui.components.rememberNotificationsEnabled()
 
     LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = top, bottom = bottom + 24.dp)) {
         item { ScreenTitle("Настройки") }
-        item { AccountCard(ui.auth, onLogin, onSwitchAccount, { dialog = Dlg.Logout }) }
+        item { AccountCard(ui.auth, ui.sessionExpired, onLogin, onSwitchAccount, { dialog = Dlg.Logout }) }
+
+        if (!notificationsEnabled) item {
+            SettingsGroup("Уведомления") {
+                ValueRow("Уведомления выключены", "Включить") { com.volna.music.ui.components.openNotificationSettings(context) }
+            }
+        }
 
         item {
             SettingsGroup("Воспроизведение") {
@@ -245,7 +253,7 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChan
 }
 
 @Composable
-private fun AccountCard(auth: AuthState, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit) {
+private fun AccountCard(auth: AuthState, sessionExpired: Boolean, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit) {
     Column(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp))
             .glass(RoundedCornerShape(32.dp), density = 0.45f).padding(20.dp),
@@ -257,7 +265,8 @@ private fun AccountCard(auth: AuthState, onLogin: () -> Unit, onSwitch: () -> Un
             Column(Modifier.weight(1f)) {
                 Text(account?.name ?: "Гость", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    account?.email ?: account?.handle ?: "Войдите, чтобы видеть лайки, плейлисты и историю",
+                    account?.email ?: account?.handle
+                        ?: if (sessionExpired) "Сессия Google истекла — войдите снова" else "Войдите, чтобы видеть лайки, плейлисты и историю",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -269,7 +278,7 @@ private fun AccountCard(auth: AuthState, onLogin: () -> Unit, onSwitch: () -> Un
                 OutlinedButton(onClick = onLogout, Modifier.weight(1f)) { Text("Выйти") }
             }
         } else {
-            Button(onClick = onLogin, Modifier.fillMaxWidth().height(52.dp)) { Text("Войти через YouTube") }
+            Button(onClick = onLogin, Modifier.fillMaxWidth().height(52.dp)) { Text(if (sessionExpired) "Войти снова" else "Войти через YouTube") }
         }
     }
 }

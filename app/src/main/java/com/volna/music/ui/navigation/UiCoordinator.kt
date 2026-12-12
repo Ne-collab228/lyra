@@ -67,6 +67,15 @@ class UiCoordinator @Inject constructor(
     private val _collectionRequest = MutableStateFlow<CollectionTab?>(null)
     val collectionRequest: StateFlow<CollectionTab?> = _collectionRequest.asStateFlow()
 
+    /** true после первого запуска загрузки — повод попросить разрешение на уведомления. */
+    private val _downloadStarted = MutableStateFlow(false)
+    val downloadStarted: StateFlow<Boolean> = _downloadStarted.asStateFlow()
+
+    /** Растёт после фоновой синхронизации с аккаунтом: экраны (главная, коллекция) перезагружают данные. */
+    private val _syncTick = MutableStateFlow(0)
+    val syncTick: StateFlow<Int> = _syncTick.asStateFlow()
+    fun requestRefresh() { _syncTick.update { it + 1 } }
+
     private val _likes = MutableStateFlow<Map<String, LikeStatus>>(emptyMap())
     val likes: StateFlow<Map<String, LikeStatus>> = _likes.asStateFlow()
 
@@ -89,6 +98,7 @@ class UiCoordinator @Inject constructor(
         }
     }
     private var synced = false
+    private val rateVersions = HashMap<String, Int>()
 
     /** После выхода из аккаунта оптимистичные оценки больше не актуальны. */
     fun resetLikes() { _likes.value = emptyMap() }
@@ -128,6 +138,7 @@ class UiCoordinator @Inject constructor(
     fun dismissDownloadPrompt() { _downloadPrompt.value = null }
 
     private fun startDownload(tracks: List<Track>, quality: AudioQuality?) {
+        _downloadStarted.value = true
         scope.launch {
             runCatching { downloads.download(tracks, quality) }
                 .onSuccess {
@@ -137,22 +148,33 @@ class UiCoordinator @Inject constructor(
         }
     }
 
-    /** Лайк/дизлайк: оптимистично, с событием в шину для волны. */
+    /**
+     * Лайк/дизлайк: UI меняется сразу (оптимистично), а событие в шину (волна, автоскачивание) уходит
+     * только после успешного ответа сервера — при ошибке откат UI не расходится с волной.
+     */
     fun rate(track: Track, status: LikeStatus) {
         val previous = effectiveLike(track)
         if (previous == status) return
         _likes.update { it + (track.videoId to status) }
         val source = player.state.value.source
-        when {
-            status == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Liked(track, source))
-            status == LikeStatus.DISLIKE -> bus.emit(PlaybackEvent.Disliked(track, source))
-            previous == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Unliked(track, source))
-        }
+        val version = synchronized(rateVersions) { (rateVersions[track.videoId] ?: 0) + 1 }
+            .also { synchronized(rateVersions) { rateVersions[track.videoId] = it } }
         scope.launch {
             runCatching { music.rate(track.videoId, status) }
-                // Автоскачивание лайков делает сам DownloadRepository по событию Liked из шины.
+                .onSuccess {
+                    // уже поставили более новую оценку — старое событие в шине устарело
+                    if (synchronized(rateVersions) { rateVersions[track.videoId] } != version) return@onSuccess
+                    when {
+                        status == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Liked(track, source))
+                        status == LikeStatus.DISLIKE -> bus.emit(PlaybackEvent.Disliked(track, source))
+                        previous == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Unliked(track, source))
+                    }
+                }
                 .onFailure {
-                    _likes.update { it + (track.videoId to previous) }
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    // откатываем только если за время запроса не поставили более новую оценку
+                    if (synchronized(rateVersions) { rateVersions[track.videoId] } != version) return@onFailure
+                    _likes.update { m -> m + (track.videoId to previous) }
                     message(if (it is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку: ${it.userMessage()}")
                 }
         }

@@ -9,6 +9,8 @@ import com.volna.music.domain.SettingsRepository
 import com.volna.music.domain.WaveEngine
 import com.volna.music.domain.WaveSeed
 import com.volna.music.domain.WaveSettings
+import com.volna.music.ui.components.userMessage
+import com.volna.music.ui.navigation.UiCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -42,6 +44,7 @@ class WaveViewModel @Inject constructor(
     private val player: PlayerController,
     private val wave: WaveEngine,
     private val settings: SettingsRepository,
+    private val coordinator: UiCoordinator,
 ) : ViewModel() {
 
     val ui: StateFlow<WaveUi> = combine(settings.settings, wave.state, player.state) { s, w, p ->
@@ -73,11 +76,11 @@ class WaveViewModel @Inject constructor(
     fun update(transform: (WaveSettings) -> WaveSettings) {
         val next = transform(latest)
         latest = next
-        viewModelScope.launch { settings.update { it.copy(wave = next) } }
+        viewModelScope.launch { guarded("Не удалось сохранить настройки волны") { settings.update { it.copy(wave = next) } } }
         applyJob?.cancel()
         applyJob = viewModelScope.launch {
             delay(APPLY_DEBOUNCE_MS)
-            if (ui.value.active) wave.updateSettings(latest)
+            if (ui.value.active) guarded("Не удалось применить настройки волны") { wave.updateSettings(latest) }
         }
     }
 
@@ -97,7 +100,17 @@ class WaveViewModel @Inject constructor(
     }
 
     fun shake() {
-        viewModelScope.launch { wave.shake() }
+        viewModelScope.launch { guarded("Не удалось перемешать волну") { wave.shake() } }
+    }
+
+    private suspend fun guarded(prefix: String, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            coordinator.message("$prefix: ${e.userMessage()}")
+        }
     }
 
     companion object { const val APPLY_DEBOUNCE_MS = 400L }
