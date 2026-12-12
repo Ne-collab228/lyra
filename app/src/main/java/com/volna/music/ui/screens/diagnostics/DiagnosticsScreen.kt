@@ -49,6 +49,7 @@ import com.volna.music.ui.screens.login.LoginScreen
 fun DiagnosticsScreen(onBack: () -> Unit) {
     val vm: DiagnosticsViewModel = hiltViewModel()
     val ui by vm.ui.collectAsState()
+    val wave by vm.wave.collectAsState()
     val ctx = LocalContext.current
 
     if (ui.showLogin) {
@@ -78,6 +79,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            item { WaveDiagCard(wave) }
             item {
                 OutlinedTextField(
                     value = ui.input,
@@ -141,6 +143,34 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Раздел «Волна»: что дали источники кандидатов при последнем пополнении, ошибки, доли слотов (для скриншота). */
+@Composable
+private fun WaveDiagCard(w: com.volna.music.wave.WaveDiagSnapshot) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Волна", style = MaterialTheme.typography.titleSmall)
+            if (w.refillCount == 0) Text("Пополнений ещё не было (запустите «Мою волну»)", style = MaterialTheme.typography.bodySmall)
+            else {
+                Text("Пополнений: ${w.refillCount}, пул: ${w.poolSize} (лайкнутых ${w.poolLiked})", style = MaterialTheme.typography.bodySmall)
+                val lines = w.sources.joinToString("\n") { st ->
+                    val r = if (st.count >= 0) "${st.count}" else "ошибка"
+                    "%-22s %-7s %d мс".format(st.name.take(22), r, st.ms) + (st.error?.let { " — $it" } ?: "")
+                }
+                Text(lines, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.horizontalScroll(rememberScrollState()))
+            }
+            val sl = w.slots
+            if (sl.total > 0) {
+                fun pct(n: Int) = "${n * 100 / sl.total}%"
+                Text("Слоты сессии (${sl.total}): знакомое ${pct(sl.familiar)}, смежное ${pct(sl.adjacent)}, новое ${pct(sl.novel)}, прочее ${pct(sl.other)}; из лайков ${pct(sl.liked)}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (w.errors.isNotEmpty()) {
+                Text("Последние ошибки:", style = MaterialTheme.typography.labelMedium)
+                Text(w.errors.joinToString("\n"), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
             }
         }
     }

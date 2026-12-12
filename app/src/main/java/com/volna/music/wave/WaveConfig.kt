@@ -185,6 +185,14 @@ data class WaveConfig(
     val refillNewAlbums: Int = 3,
     val seedRefetchMinutes: Int = 360,
     val sourceBackoffMinutes: Int = 10,
+    /** Повторы источника кандидатов при сбое сети (не для гостя) и пауза перед повтором. */
+    val sourceRetries: Int = 1,
+    val sourceRetryDelayMs: Long = 700,
+    /** Сколько ждёт start() первого сетевого пополнения, если «не лайкнутых» кандидатов мало. */
+    val startRefillWaitMs: Long = 6_000,
+    /** Лайкнутые треки пользователя: не больше [likedMaxShare] в скользящем окне [likedShareWindow] (кроме «Любимого»). */
+    val likedMaxShare: Double = 0.30,
+    val likedShareWindow: Int = 10,
     val moodCategoryTtlDays: Int = 3,
     val radioPropMinTagged: Int = 3,
     val minPoolForHardFilters: Int = 12,
