@@ -72,6 +72,8 @@ class SettingsRepositoryImpl(
         val WaveMoodKey = stringPreferencesKey("wave_mood")
         val WaveLanguageKey = stringPreferencesKey("wave_language")
         val OnboardingDone = booleanPreferencesKey("onboarding_done")
+        val CrossfadeSeconds = intPreferencesKey("crossfade_seconds")
+        val CrossfadeSkipAlbum = booleanPreferencesKey("crossfade_skip_same_album")
         const val ASK = "ASK"
     }
 }
@@ -102,6 +104,8 @@ internal fun Preferences.toSettings(): AppSettings {
             language = this[SettingsRepositoryImpl.WaveLanguageKey].toEnumOrNull<WaveLanguage>(),
         ),
         onboardingDone = this[SettingsRepositoryImpl.OnboardingDone] ?: d.onboardingDone,
+        crossfadeSeconds = (this[SettingsRepositoryImpl.CrossfadeSeconds] ?: d.crossfadeSeconds).coerceIn(0, 12),
+        crossfadeSkipSameAlbum = this[SettingsRepositoryImpl.CrossfadeSkipAlbum] ?: d.crossfadeSkipSameAlbum,
     )
 }
 
@@ -125,4 +129,6 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.write(s: App
     put(SettingsRepositoryImpl.WaveMoodKey, s.wave.mood?.name)
     put(SettingsRepositoryImpl.WaveLanguageKey, s.wave.language?.name)
     this[SettingsRepositoryImpl.OnboardingDone] = s.onboardingDone
+    this[SettingsRepositoryImpl.CrossfadeSeconds] = s.crossfadeSeconds.coerceIn(0, 12)
+    this[SettingsRepositoryImpl.CrossfadeSkipAlbum] = s.crossfadeSkipSameAlbum
 }

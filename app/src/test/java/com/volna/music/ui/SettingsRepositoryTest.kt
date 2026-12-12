@@ -43,7 +43,7 @@ class SettingsRepositoryTest {
             downloadQuality = null, downloadWifiOnly = false, storageLimitMb = 2048,
             autoDownloadLiked = true, sendHistoryToYoutube = false, theme = ThemeMode.LIGHT,
             wave = WaveSettings(WaveActivity.WORK, WaveCharacter.DISCOVER, WaveMood.CALM, WaveLanguage.INSTRUMENTAL),
-            onboardingDone = true,
+            onboardingDone = true, crossfadeSeconds = 9, crossfadeSkipSameAlbum = false,
         )
         repo.update { want }
         val again = SettingsRepositoryImpl(ds, scope)
