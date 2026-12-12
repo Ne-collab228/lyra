@@ -57,7 +57,11 @@ class DiagnosticsViewModel @Inject constructor(
     extras: StreamResolverExtras,
     http: OkHttpClient,
     private val player: com.volna.music.domain.PlayerController,
+    waveDiagnostics: com.volna.music.wave.WaveDiagnostics,
 ) : ViewModel() {
+    /** Раздел «Волна»: источники кандидатов, ошибки, доли слотов. */
+    val wave: StateFlow<com.volna.music.wave.WaveDiagSnapshot> = waveDiagnostics.snapshot
+
     private val runner = DiagnosticsRunner(context, resolver, extras, http)
     private val _ui = MutableStateFlow(DiagUiState(auth = auth.state.value))
     val ui: StateFlow<DiagUiState> = _ui.asStateFlow()

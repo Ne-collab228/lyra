@@ -39,7 +39,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -69,12 +71,13 @@ class WaveEngineImpl internal constructor(
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val random: Random,
+    internal val diag: WaveDiagnostics = WaveDiagnostics(),
 ) : WaveEngine {
 
     @Inject constructor(
         music: MusicRepository, downloads: DownloadRepository, network: NetworkMonitor, bus: PlaybackEventBus,
-        store: WaveStore, cfg: WaveConfig, @AppScope scope: CoroutineScope,
-    ) : this(music, downloads, network, bus, store, cfg, scope, { System.currentTimeMillis() }, Random.Default)
+        store: WaveStore, cfg: WaveConfig, @AppScope scope: CoroutineScope, diag: WaveDiagnostics,
+    ) : this(music, downloads, network, bus, store, cfg, scope, { System.currentTimeMillis() }, Random.Default, diag)
 
     private val _state = MutableStateFlow(WaveState())
     override val state: StateFlow<WaveState> = _state.asStateFlow()
@@ -190,8 +193,15 @@ class WaveEngineImpl internal constructor(
             applySeedLocked(s, seed, seedResult)
         }
         if (!offline) {
-            val need = lock.withLock { eligibleCountLocked() < cfg.minBuffer }
-            if (need) refillMutex.withLock { doRefill(force = false) }
+            // Пул из лайков (library/профиль) большой, поэтому одного «eligible ≥ minBuffer» мало: без радио/артистов волна
+            // превращается в «Моё любимое». Ждём первое сетевое пополнение (ограниченно), если незнакомых кандидатов мало.
+            val need = lock.withLock { eligibleCountLocked() < cfg.minBuffer || unfamiliarCountLocked() < cfg.minBuffer / 2 }
+            if (need) {
+                val job = scope.launch { guarded("подкачка при старте") { refillMutex.withLock { doRefill(force = true) } } }
+                refillJob = job
+                val done = withTimeoutOrNull(cfg.startRefillWaitMs) { job.join(); true } ?: false
+                if (!done) WaveLog.warn("start: первое пополнение не уложилось в ${cfg.startRefillWaitMs} мс — волна стартует с тем, что есть")
+            }
         }
         val out = lock.withLock {
             if (session !== s) return emptyList()
@@ -777,8 +787,22 @@ class WaveEngineImpl internal constructor(
             val q = QItem(c, SlotClass.FAMILIAR, false, true, 0.0)
             queue += q; seq += seqItemOf(q)
         }
+        // Лайкнутые пользователем треки — меньшинство волны: не больше likedMaxShare в окне likedShareWindow
+        // (иначе сотни импортированных лайков с высоким скором вытесняют незнакомое; «Любимое» — без ограничения).
+        val capLiked = params.character != WaveCharacter.FAVORITE && cfg.likedMaxShare < 1.0
+        val likedWin = ArrayDeque<Boolean>()
+        if (capLiked) {
+            for (it in (s.sequence.map { it.meta } + queue.map { it.cand.meta }).takeLast(cfg.likedShareWindow - 1)) likedWin.addLast(isLikedMeta(it))
+        }
+        val nonLiked by lazy { cands.filter { !isLikedMeta(it.meta) } }
         while (queue.size < cfg.queueSize) {
-            val pick = selector.pick(cands, s, scorer, seq, now, bucket, seedPicks) ?: break
+            var source: Collection<Candidate> = cands
+            if (capLiked) {
+                val allowed = Math.round(cfg.likedMaxShare * (likedWin.size + 1)).toInt().coerceAtLeast(1)
+                if (likedWin.count { it } + 1 > allowed && nonLiked.isNotEmpty()) source = nonLiked
+            }
+            val pick = selector.pick(source, s, scorer, seq, now, bucket, seedPicks) ?: (if (source !== cands) selector.pick(cands, s, scorer, seq, now, bucket, seedPicks) else null) ?: break
+            if (capLiked) { likedWin.addLast(isLikedMeta(pick.candidate.meta)); while (likedWin.size > cfg.likedShareWindow - 1) likedWin.removeFirst() }
             levelCounts[pick.level]++
             val q = QItem(pick.candidate, pick.cls, pick.isNew, false, pick.score, pick.level)
             queue += q; seq += SeqItem(pick.candidate.meta, pick.cls, pick.isNew, pick.candidate.seedKey, pick.candidate.source, level = pick.level)
@@ -818,8 +842,21 @@ class WaveEngineImpl internal constructor(
             s.boostSeeds.removeAll { it.remaining <= 0 }
             out += q.cand.meta.track
         }
+        publishSlotsLocked(s)
         publishLocked()
         return out
+    }
+
+    private fun publishSlotsLocked(s: WaveSession) {
+        val seq = s.sequence
+        diag.recordSlots(WaveSlotShares(
+            total = seq.size,
+            familiar = seq.count { it.cls == SlotClass.FAMILIAR },
+            adjacent = seq.count { it.cls == SlotClass.ADJACENT },
+            novel = seq.count { it.cls == SlotClass.NOVEL },
+            other = seq.count { it.cls != SlotClass.FAMILIAR && it.cls != SlotClass.ADJACENT && it.cls != SlotClass.NOVEL },
+            liked = seq.count { isLikedMeta(it.meta) },
+        ))
     }
 
     private fun publishLocked() {
@@ -1020,7 +1057,7 @@ class WaveEngineImpl internal constructor(
     private fun scheduleRefillIfLow() {
         scope.launch {
             guarded("проверка буфера") {
-                val low = lock.withLock { session != null && !offline && eligibleCountLocked() < cfg.minBuffer }
+                val low = lock.withLock { session != null && !offline && (eligibleCountLocked() < cfg.minBuffer || unfamiliarCountLocked() < cfg.minBuffer / 2) }
                 if (low) launchRefill(force = false)
             }
         }
@@ -1053,6 +1090,15 @@ class WaveEngineImpl internal constructor(
         try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { WaveLog.warn("$what: ${e.message}", e) }
     }
 
+    private fun isLikedMeta(m: TrackMeta): Boolean = profile.isLiked(m.videoId) || m.track.likeStatus == com.volna.music.domain.model.LikeStatus.LIKE
+
+    /** Кандидаты, не являющиеся лайкнутыми треками пользователя (радио, артисты, новинки…), не запрещённые и не сыгранные недавно. */
+    internal fun unfamiliarCountLocked(): Int {
+        val s = session
+        val recent = s?.sequence?.takeLast(cfg.recentTracksGap)?.map { it.videoId }?.toHashSet() ?: emptySet()
+        return activePoolLocked().count { it.videoId !in recent && !isLikedMeta(it.meta) }
+    }
+
     internal suspend fun bufferSize(): Int = lock.withLock { eligibleCountLocked() }
 
     /** Ждёт завершения фоновой подкачки (для тестов и симуляции). */
@@ -1066,31 +1112,57 @@ class WaveEngineImpl internal constructor(
         val tasks = lock.withLock { loadLocalLibLocked(); buildPlanLocked(force) }
         if (tasks.isEmpty()) return
         val results = supervisorScope {
-            tasks.map { t -> async { t to runTask(t) } }.awaitAll()
+            tasks.map { t -> async { runTask(t) } }.awaitAll()
         }
         lock.withLock {
             val all = ArrayList<Candidate>()
             for ((_, r) in results) all += r
             addToPoolLocked(all)
+            val live = activePoolLocked()
+            diag.recordRefill(clock(), results.map { it.first }, live.size, live.count { isLikedMeta(it.meta) })
+            val empty = results.count { it.first.count <= 0 }
+            if (empty == results.size) WaveLog.warn("пополнение: все ${results.size} источников пусты/упали — волна остаётся на известных треках: " +
+                results.joinToString { "${it.first.name}=${it.first.error ?: "0"}" })
             // новые кандидаты (в т.ч. под новые настройки) — сразу учитываем в хвосте очереди
             if (session != null) { if (all.isNotEmpty()) rebuildTailLocked() else fillQueueLocked() }
         }
     }
 
-    private suspend fun runTask(t: RefillTask): List<Candidate> {
-        return try {
-            val r = withTimeout(cfg.refillTimeoutMs) { t.run() }
-            lock.withLock { fetchedAt[t.name] = clock() }
-            r
-        } catch (e: TimeoutCancellationException) {
-            lock.withLock { downUntil[t.group] = clock() + cfg.sourceBackoffMinutes * 60_000L }
-            emptyList()
-        } catch (e: CancellationException) { throw e
-        } catch (e: Exception) {
-            // гость (NotLoggedInException), сеть, разбор — источник временно отключаем, остальные работают
-            lock.withLock { downUntil[t.group] = clock() + cfg.sourceBackoffMinutes * 60_000L }
-            emptyList()
+    /** Один источник с ретраями; ошибки логируются с причиной (WaveLog) и попадают в диагностику, источник уходит в бэкофф. */
+    private suspend fun runTask(t: RefillTask): Pair<WaveSourceStat, List<Candidate>> {
+        val t0 = clock()
+        var attempt = 0
+        var lastError: Throwable? = null
+        while (true) {
+            attempt++
+            try {
+                val r = withTimeout(cfg.refillTimeoutMs) { t.run() }
+                lock.withLock { fetchedAt[t.name] = clock() }
+                if (r.isEmpty()) {
+                    WaveLog.warn("источник ${t.name}: пусто (0 кандидатов)")
+                    diag.recordError(clock(), "${t.name}: пустой ответ")
+                }
+                return WaveSourceStat(t.name, t.group, r.size, null, clock() - t0, attempt, clock()) to r
+            } catch (e: TimeoutCancellationException) {
+                lastError = e
+            } catch (e: CancellationException) { throw e
+            } catch (e: com.volna.music.domain.NotLoggedInException) {
+                lastError = e; break      // гость: повтор бессмысленен
+            } catch (e: Exception) {
+                lastError = e
+            }
+            if (attempt > cfg.sourceRetries) break
+            delay(cfg.sourceRetryDelayMs * attempt)
         }
+        val e = lastError
+        val why = when (e) {
+            is TimeoutCancellationException -> "таймаут ${cfg.refillTimeoutMs} мс"
+            else -> "${e?.javaClass?.simpleName}: ${e?.message?.take(120)}"
+        }
+        WaveLog.warn("источник ${t.name} (${t.group}) не отработал после $attempt поп.: $why; отключён на ${cfg.sourceBackoffMinutes} мин", e)
+        diag.recordError(clock(), "${t.name}: $why")
+        lock.withLock { downUntil[t.group] = clock() + cfg.sourceBackoffMinutes * 60_000L }
+        return WaveSourceStat(t.name, t.group, -1, why, clock() - t0, attempt, clock()) to emptyList()
     }
 
     private fun gateOpen(name: String, ttlMs: Long, force: Boolean, now: Long): Boolean =
