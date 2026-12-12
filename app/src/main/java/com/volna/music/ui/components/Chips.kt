@@ -19,6 +19,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +52,12 @@ fun PillChip(
     val content by animateColorAsState(
         if (selected) Color(0xFF06141A) else MaterialTheme.colorScheme.onSurface, tween(150), label = "chipFg",
     )
-    val scale by animateFloatAsState(if (selected) 1.03f else 1f, tween(150), label = "chipScale")
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) com.volna.music.ui.theme.Motion.PressScale else if (selected) 1.03f else 1f,
+        com.volna.music.ui.theme.Motion.press(), label = "chipScale",
+    )
     val light = !MaterialTheme.volna.isDark
     Row(
         modifier
@@ -63,7 +70,7 @@ fun PillChip(
                     BorderStroke(1.dp, if (light) Color(0x22000000) else Color(0x24FFFFFF)), CircleShape,
                 ),
             )
-            .selectable(selected = selected, role = Role.Button, onClick = {
+            .selectable(selected = selected, role = Role.Button, interactionSource = source, indication = null, onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()
             })

@@ -1,6 +1,14 @@
 package com.volna.music.ui.components
 
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import com.volna.music.ui.theme.LocalMotionEnabled
+import com.volna.music.ui.theme.Motion
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -19,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -121,35 +130,44 @@ fun Shelf(section: Section, actions: ItemActions, modifier: Modifier = Modifier)
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(section.items) { item -> BrowseCard(item, tracks, actions) }
+            itemsIndexed(section.items) { i, item ->
+                BrowseCard(
+                    item, tracks, actions,
+                    if (i < 5) Modifier.cascadeIn("shelf/${section.title}/${section.subtitle}/$i", i) else Modifier,
+                )
+            }
         }
     }
 }
 
 @Composable
-fun BrowseCard(item: BrowseItem, queue: List<Track>, actions: ItemActions) {
+fun BrowseCard(item: BrowseItem, queue: List<Track>, actions: ItemActions, modifier: Modifier = Modifier) {
     when (item) {
         is BrowseItem.TrackItem -> CoverCard(
             url = item.track.thumbnailUrl, seed = item.track.title,
             title = item.track.title, subtitle = item.track.artistsText,
             onClick = { actions.playTrack(item.track, queue.ifEmpty { listOf(item.track) }) },
             onLongClick = { actions.trackMenu(item.track) },
+            modifier = modifier,
         )
         is BrowseItem.AlbumItem -> CoverCard(
             url = item.album.thumbnailUrl, seed = item.album.title, title = item.album.title,
             subtitle = listOfNotNull(item.album.type, item.album.year, item.album.artists.joinToString { it.name }.ifBlank { null })
                 .joinToString(" · "),
             onClick = { actions.openAlbum(item.album.id) },
+            modifier = modifier,
         )
         is BrowseItem.PlaylistItem -> CoverCard(
             url = item.playlist.thumbnailUrl, seed = item.playlist.title, title = item.playlist.title,
             subtitle = item.playlist.subtitle ?: "Плейлист",
             onClick = { actions.openPlaylist(item.playlist.id) },
             mosaic = true,
+            modifier = modifier,
         )
         is BrowseItem.ArtistItem -> ArtistCircle(
             url = item.artist.thumbnailUrl, name = item.artist.name,
             subtitle = item.artist.subtitle, onClick = { actions.openArtist(item.artist.id) },
+            modifier = modifier,
         )
     }
 }
@@ -199,22 +217,35 @@ fun ArtistCircle(
     }
 }
 
-/** Маленький «эквалайзер» у текущего трека. */
+/**
+ * Маленький «эквалайзер» у текущего трека: три полоски. Играет — ходят с разными периодами,
+ * пауза — плавно опускаются в «покой». Один бесконечный цикл, значения читаются только в draw.
+ */
 @Composable
 fun PlayingBars(active: Boolean, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
-    val t = rememberInfiniteTransition(label = "bars")
-    val a by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "a")
-    val b by t.animateFloat(1f, 0.35f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "b")
-    val c by t.animateFloat(0.5f, 0.9f, infiniteRepeatable(tween(360), RepeatMode.Reverse), label = "c")
+    val motion = LocalMotionEnabled.current
+    val live by animateFloatAsState(if (active) 1f else 0f, tween(Motion.Medium), label = "barsLive")
+    val frozen = LocalWaveFrozenTime.current
+    val phase: State<Float> = if (frozen != null || !motion) {
+        remember(frozen) { mutableFloatStateOf(frozen ?: 0f) }
+    } else {
+        rememberInfiniteTransition(label = "bars").animateFloat(
+            0f, (2 * PI).toFloat(), infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "barsPhase",
+        )
+    }
     Box(
         modifier.size(18.dp).drawBehind {
             val w = size.width / 5f
-            val hs = if (active) listOf(a, b, c) else listOf(0.4f, 0.7f, 0.5f)
-            hs.forEachIndexed { i, hFrac ->
+            val ph = phase.value
+            val k = live
+            val rest = floatArrayOf(0.40f, 0.70f, 0.50f)
+            for (i in 0 until 3) {
+                // разные целые кратные частоты — цикл бесшовный
+                val wave = 0.5f + 0.5f * sin(ph * (i + 2) + i * 1.9f)
+                val moving = 0.28f + 0.72f * wave
+                val hFrac = rest[i] + (moving - rest[i]) * k
                 val h = size.height * hFrac
-                drawRoundRect(
-                    color, Offset(i * 2 * w, size.height - h), Size(w, h), CornerRadius(w / 2),
-                )
+                drawRoundRect(color, Offset(i * 2 * w, size.height - h), Size(w, h), CornerRadius(w / 2))
             }
         },
     )

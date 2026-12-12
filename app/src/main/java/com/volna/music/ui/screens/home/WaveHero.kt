@@ -59,7 +59,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.volna.music.R
-import com.volna.music.ui.components.LocalWaveFrozenTime
+import com.volna.music.ui.components.PlayPauseIcon
+import com.volna.music.ui.components.WaveBlobs
+import com.volna.music.ui.components.rememberLivePhase
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.graphicsLayer
 import com.volna.music.ui.components.clickableScale
 import com.volna.music.ui.components.glass
 import com.volna.music.ui.theme.Aura
@@ -85,7 +89,9 @@ fun WaveHero(
     Box(
         modifier.fillMaxWidth().height(height).clip(shape),
     ) {
-        WaveHeroBackground(ui.playing, Modifier.fillMaxSize())
+        val phase = rememberLivePhase(ui.playing)
+        WaveHeroBackground(ui.playing, Modifier.fillMaxSize(), phase)
+        WaveBlobs(ui.playing, phase, Modifier.fillMaxSize())
         // затемнение снизу и слева — под текстом и кнопками (градиент остаётся ярким сверху)
         Box(
             Modifier.fillMaxSize().background(
@@ -96,6 +102,7 @@ fun WaveHero(
         WaveOrb(
             ui.playing,
             Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 6.dp).size(156.dp),
+            phase,
         )
         LiveBadge(ui.active, Modifier.align(Alignment.TopStart).padding(start = 22.dp, top = 22.dp))
 
@@ -137,33 +144,29 @@ private fun LiveBadge(active: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** Живая капля: контур «дышит» (морфинг гармоник), внутри — звезда Lyra. */
+/** Живая звезда Lyra: ореол и сама звезда «дышат» в такт общей фазе блока (медленно в паузе, активнее при игре). */
 @Composable
-fun WaveOrb(playing: Boolean, modifier: Modifier = Modifier) {
-    val frozen = LocalWaveFrozenTime.current
-    val phase: Float = if (frozen != null) frozen else {
-        val t = rememberInfiniteTransition(label = "orb")
-        val v by t.animateFloat(
-            0f, (2 * PI).toFloat(),
-            infiniteRepeatable(tween(if (playing) 6000 else 11000, easing = LinearEasing), RepeatMode.Restart),
-            label = "orbPhase",
-        )
-        v
-    }
+fun WaveOrb(playing: Boolean, modifier: Modifier = Modifier, livePhase: State<Float>? = null) {
+    val phase = livePhase ?: rememberLivePhase(playing)
+    val energy by animateFloatAsState(if (playing) 1f else 0f, tween(1200), label = "orbEnergy")
     Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) { drawStarGlow(phase) }
+        Canvas(Modifier.fillMaxSize()) { drawStarGlow(phase.value, energy) }
         Icon(
             painterResource(R.drawable.ic_launcher_monochrome), null,
-            tint = Color.White, modifier = Modifier.fillMaxSize(0.98f),
+            tint = Color.White,
+            modifier = Modifier.fillMaxSize(0.98f).graphicsLayer {
+                val s = 1f + (0.015f + 0.025f * energy) * sin(phase.value * 3f)
+                scaleX = s; scaleY = s
+            },
         )
     }
 }
 
 /** Свечение звезды Lyra: «дышащий» белый ореол и мягкая светлая капля под ней. */
-private fun DrawScope.drawStarGlow(phase: Float) {
+private fun DrawScope.drawStarGlow(phase: Float, energy: Float) {
     val c = center
     val r = size.minDimension * 0.36f
-    val breathe = 1f + 0.08f * sin(phase * 2f)
+    val breathe = 1f + (0.05f + 0.06f * energy) * sin(phase * 3f)
     drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.22f), Color.Transparent), c, r * 1.7f * breathe), r * 1.7f * breathe, c)
     drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.55f), Color.Transparent), c, r * 0.9f), r * 0.9f, c)
 }
@@ -222,16 +225,7 @@ private fun PlayButton(ui: WaveUi, onClick: () -> Unit) {
             if (ui.loading) {
                 CircularProgressIndicator(Modifier.size(28.dp), color = Color(0xFF0A0A0C), strokeWidth = 3.dp)
             } else {
-                AnimatedContent(
-                    targetState = ui.playing,
-                    transitionSpec = { (fadeIn(tween(220)) + scaleIn(tween(220), 0.6f)) togetherWith (fadeOut(tween(120)) + scaleOut(tween(120), 0.6f)) },
-                    label = "heroPlayIcon",
-                ) { playing ->
-                    Icon(
-                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
-                        tint = Color(0xFF0A0A0C), modifier = Modifier.size((34 * pulse).dp),
-                    )
-                }
+                PlayPauseIcon(ui.playing, Color(0xFF0A0A0C), size = (36 * pulse).dp)
             }
         }
     }

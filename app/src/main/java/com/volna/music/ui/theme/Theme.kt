@@ -66,6 +66,7 @@ fun VolnaTheme(
     val capped = Density(density.density, density.fontScale.coerceAtMost(1.6f))
     CompositionLocalProvider(
         LocalVolnaColors provides (if (!dark) LightVolna else if (aura) AuraVolna else BlackVolna),
+        LocalMotionEnabled provides rememberMotionEnabled(),
         LocalDensity provides capped,
     ) {
         MaterialTheme(

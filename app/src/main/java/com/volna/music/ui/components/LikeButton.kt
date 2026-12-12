@@ -8,8 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -40,7 +40,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Сердце с пружиной и частицами. */
+/** «Палец вверх» (как в YouTube Music): контур — нет лайка, залитый акцентом — лайк; пружина, кольцо и частицы. */
 @Composable
 fun LikeButton(
     liked: Boolean,
@@ -54,15 +54,15 @@ fun LikeButton(
     val burst = remember { Animatable(1f) }
     var first by remember { mutableStateOf(true) }
     val haptic = LocalHapticFeedback.current
-    val likeColor = MaterialTheme.volna.like
+    val likeColor = MaterialTheme.colorScheme.primary
     LaunchedEffect(liked) {
         if (first) { first = false; return@LaunchedEffect }
         if (liked) {
             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
             burst.snapTo(0f)
             launch { burst.animateTo(1f, tween(600)) }
-            scale.snapTo(0.7f)
-            scale.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium))
+            scale.snapTo(0.6f)
+            scale.animateTo(1f, com.volna.music.ui.theme.Motion.pop())
         } else {
             scale.snapTo(0.85f)
             scale.animateTo(1f, spring(dampingRatio = 0.6f))
@@ -81,6 +81,11 @@ fun LikeButton(
                 val p = burst.value
                 if (p < 1f) {
                     val c = center
+                    // расходящееся кольцо
+                    drawCircle(
+                        likeColor.copy(alpha = 0.5f * (1f - p)), radius = this.size.minDimension * (0.25f + 0.45f * p),
+                        center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx() * (1f - p) + 0.5f),
+                    )
                     val n = 8
                     for (i in 0 until n) {
                         val ang = (2 * PI * i / n).toFloat()
@@ -96,7 +101,7 @@ fun LikeButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
             contentDescription = null,
             tint = if (liked) likeColor else idleTint,
             modifier = Modifier.size(iconSize).graphicsLayer { scaleX = scale.value; scaleY = scale.value },
@@ -106,9 +111,9 @@ fun LikeButton(
 
 fun LikeStatus.isLiked() = this == LikeStatus.LIKE
 
-/** Большое сердце по двойному тапу на обложке. [trigger] меняется при каждом лайке. */
+/** Большой палец вверх по двойному тапу на обложке. [trigger] меняется при каждом лайке. */
 @Composable
-fun HeartBurst(trigger: Int, modifier: Modifier = Modifier) {
+fun LikeBurst(trigger: Int, modifier: Modifier = Modifier) {
     val p = remember { Animatable(1f) }
     var first by remember { mutableStateOf(true) }
     LaunchedEffect(trigger) {
@@ -120,8 +125,8 @@ fun HeartBurst(trigger: Int, modifier: Modifier = Modifier) {
         val v = p.value
         val scale = if (v < 0.3f) 0.4f + v / 0.3f * 0.9f else 1.3f - (v - 0.3f) * 0.2f
         Icon(
-            Icons.Rounded.Favorite, null,
-            tint = MaterialTheme.volna.like,
+            Icons.Rounded.ThumbUp, null,
+            tint = MaterialTheme.colorScheme.primary,
             modifier = modifier.size(96.dp).graphicsLayer {
                 scaleX = scale; scaleY = scale
                 alpha = if (v < 0.6f) 1f else (1f - (v - 0.6f) / 0.4f)

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import com.volna.music.ui.components.rememberSmoothProgress
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,9 +40,11 @@ fun SeekBar(
 ) {
     var drag by remember { mutableStateOf<Float?>(null) }
     val duration = durationMs.coerceAtLeast(1L)
-    val fraction = drag ?: (positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val smooth = rememberSmoothProgress((positionMs.toFloat() / duration).coerceIn(0f, 1f))
+    val fractionNow = { drag ?: smooth.value }
     val buffered = (bufferedMs.toFloat() / duration).coerceIn(0f, 1f)
-    val thumb by animateDpAsState(if (drag != null) 8.dp else 6.dp, tween(120), label = "thumb")
+    val thumb by animateDpAsState(if (drag != null) 9.dp else 6.dp, com.volna.music.ui.theme.Motion.press(), label = "thumb")
+    val thickness by animateDpAsState(if (drag != null) 6.dp else 4.dp, com.volna.music.ui.theme.Motion.press(), label = "thickness")
 
     Canvas(
         modifier
@@ -49,7 +52,7 @@ fun SeekBar(
             .height(32.dp)
             .semantics {
                 stateDescription = "${formatDuration(positionMs)} из ${formatDuration(durationMs)}"
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(fractionNow(), 0f..1f)
                 setProgress { target -> onSeek((target.coerceIn(0f, 1f) * duration).toLong()); true }
             }
             .pointerInput(duration) {
@@ -64,13 +67,16 @@ fun SeekBar(
                 )
             },
     ) {
-        val h = 4.dp.toPx()
+        val h = thickness.toPx()
         val y = size.height / 2f
         val r = CornerRadius(h / 2)
         drawRoundRect(trackColor, Offset(0f, y - h / 2), Size(size.width, h), r)
         if (buffered > 0f) drawRoundRect(trackColor.copy(alpha = 0.3f), Offset(0f, y - h / 2), Size(size.width * buffered, h), r)
+        val fraction = fractionNow()
         val x = size.width * fraction
         drawRoundRect(activeColor, Offset(0f, y - h / 2), Size(x.coerceAtLeast(h), h), r)
-        drawCircle(activeColor, thumb.toPx(), Offset(x.coerceIn(thumb.toPx(), size.width - thumb.toPx()), y))
+        val tx = x.coerceIn(thumb.toPx(), size.width - thumb.toPx())
+        if (drag != null) drawCircle(activeColor.copy(alpha = 0.18f), thumb.toPx() * 2.1f, Offset(tx, y))
+        drawCircle(activeColor, thumb.toPx(), Offset(tx, y))
     }
 }

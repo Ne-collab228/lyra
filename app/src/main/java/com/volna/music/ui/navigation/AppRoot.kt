@@ -1,7 +1,31 @@
 package com.volna.music.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.volna.music.ui.components.Cover
+import com.volna.music.ui.components.LocalCoverAccent
+import com.volna.music.ui.components.stageOf
+import com.volna.music.ui.components.toAccent
+import com.volna.music.ui.screens.player.fullPlayerCoverHeight
+import com.volna.music.ui.theme.LocalMotionEnabled
+import com.volna.music.ui.theme.Motion
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -14,6 +38,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -169,8 +194,14 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val online by vm.isOnline.collectAsStateWithLifecycle()
     val density = LocalDensity.current
 
-    fun expand() { scope.launch { expansion.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 380f)) } }
-    fun collapse() { scope.launch { expansion.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 420f)) } }
+    val motion = LocalMotionEnabled.current
+    val expanded by remember { derivedStateOf { expansion.value > 0.001f } }
+    fun expand(velocity: Float = 0f) {
+        scope.launch { if (motion) expansion.animateTo(1f, Motion.playerOpen(), velocity) else expansion.snapTo(1f) }
+    }
+    fun collapse(velocity: Float = 0f) {
+        scope.launch { if (motion) expansion.animateTo(0f, Motion.playerClose(), velocity) else expansion.snapTo(0f) }
+    }
 
     val navigator = remember(nav) {
         Navigator(
@@ -199,6 +230,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
         (if (miniVisible) Dimens.MiniPlayerHeight + Dimens.MiniPlayerGap else 0.dp)
     val palette = rememberCoverPalette(currentTrack?.thumbnailUrl, currentTrack?.title ?: "lyra")
     val auraColors = if (currentTrack == null) BrandAura else listOf(palette.dominant.aura(), palette.vibrant.aura(), BrandAura[2])
+    val coverAccent = if (currentTrack == null) null else palette.toAccent()
     val isDark = MaterialTheme.volna.isDark
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -208,6 +240,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             LocalNavigator provides navigator,
             LocalChromeBottomPadding provides bottomPadding,
             LocalReselectTick provides nav.reselectTick,
+            LocalCoverAccent provides coverAccent,
         ) {
             // Источник для размытия под стеклом навигации и мини-плеера: фон + контент экрана.
             // Стекло внутри самого контента слой не читает (иначе слой рисовался бы сам в себя).
@@ -241,11 +274,15 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
         }
 
                 AnimatedVisibility(
-                    visible = miniVisible && expansion.value < 0.98f,
-                    enter = fadeIn(tween(200)) + expandVertically(tween(250)),
-                    exit = fadeOut(tween(150)) + shrinkVertically(tween(200)),
+                    visible = miniVisible,
+                    enter = fadeIn(tween(Motion.Short)) + expandVertically(tween(Motion.Medium, easing = Motion.Emphasized)),
+                    exit = fadeOut(tween(Motion.Fast)) + shrinkVertically(tween(Motion.Short, easing = Motion.Emphasized)),
                 ) {
-                    MiniPlayerHost(playerVm, ::expand, Modifier.padding(bottom = Dimens.MiniPlayerGap))
+                    // мини-плеер остаётся в раскладке и просто растворяется, пока раскрывается плеер
+                    MiniPlayerHost(
+                        playerVm, { expand() },
+                        Modifier.padding(bottom = Dimens.MiniPlayerGap).graphicsLayer { alpha = 1f - stageOf(expansion.value, 0f, 0.3f) },
+                    )
                 }
                 AnimatedVisibility(
                     visible = chromeVisible,
@@ -261,25 +298,11 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             }
         }
 
-        // Полноэкранный плеер
-        if (expansion.value > 0.001f) {
-            val dragState = rememberDraggableState { delta ->
-                scope.launch { expansion.snapTo((expansion.value - delta / heightPx).coerceIn(0f, 1f)) }
-            }
-            Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { translationY = (1f - expansion.value) * heightPx }
-                    .draggable(
-                        dragState, Orientation.Vertical,
-                        onDragStopped = { v ->
-                            val threshold = with(density) { 800.dp.toPx() }
-                            if (v > threshold || (v > -threshold && expansion.value < 0.75f)) collapse() else expand()
-                        },
-                    )
-                    .background(MaterialTheme.colorScheme.background),
-            ) {
-                FullPlayer(onCollapse = ::collapse, vm = playerVm)
-            }
+        if (expanded) {
+            PlayerSheetLayer(
+                expansion = expansion, navInset = navInset, track = currentTrack, motion = motion,
+                onExpand = { expand(it) }, onCollapse = { collapse(it) },
+            ) { exp, coverAlpha -> FullPlayer(onCollapse = { collapse() }, vm = playerVm, expansion = exp, coverAlpha = coverAlpha) }
         }
 
         SnackbarHost(
@@ -308,7 +331,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
 
     // Порядок важен: последний включённый BackHandler обрабатывает «назад» первым.
     BackHandler(enabled = nav.canGoBack()) { nav.back() }
-    BackHandler(enabled = expansion.value > 0.5f) { collapse() }
+    BackHandler(enabled = expanded) { collapse() }
 
     TrackMenuHost()
     val prompt by coordinator.downloadPrompt.collectAsStateWithLifecycle()
@@ -334,18 +357,24 @@ private fun MiniPlayerHost(vm: PlayerViewModel, onExpand: () -> Unit, modifier: 
 private fun NavContent(nav: AppNavState, modifier: Modifier = Modifier) {
     val holder = rememberSaveableStateHolder()
     val key = ScreenKey(nav.tab, nav.depth, nav.top)
+    val motion = LocalMotionEnabled.current
+    val ease = Motion.Emphasized
     AnimatedContent(
         targetState = key, modifier = modifier,
         transitionSpec = {
             val spec: ContentTransform = when {
+                !motion -> EnterTransition.None togetherWith ExitTransition.None
+                // вкладки: мягкое проявление с лёгким масштабом
                 initialState.tab != targetState.tab ->
-                    fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120))
+                    (fadeIn(tween(Motion.Medium, delayMillis = 60, easing = ease)) + scaleIn(tween(Motion.Medium, easing = ease), 0.97f)) togetherWith
+                        fadeOut(tween(Motion.Fast))
+                // вглубь: новый экран приезжает справа, старый чуть уходит влево
                 targetState.depth > initialState.depth ->
-                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } + fadeOut(tween(160)))
+                    (slideInHorizontally(tween(Motion.Medium, easing = ease)) { it / 4 } + fadeIn(tween(Motion.Short))) togetherWith
+                        (slideOutHorizontally(tween(Motion.Medium, easing = ease)) { -it / 8 } + fadeOut(tween(Motion.Short)))
                 else ->
-                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 8 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(160)))
+                    (slideInHorizontally(tween(Motion.Medium, easing = ease)) { -it / 8 } + fadeIn(tween(Motion.Short))) togetherWith
+                        (slideOutHorizontally(tween(Motion.Medium, easing = ease)) { it / 4 } + fadeOut(tween(Motion.Short)))
             }
             spec.apply { targetContentZIndex = if (targetState.depth >= initialState.depth) 1f else 0f }
         },
@@ -404,10 +433,16 @@ fun VolnaNavigationBar(
         }
         Spacer(Modifier.width(10.dp))
         val searchOn = selected == Tab.Search
+        val searchSel by animateFloatAsState(if (searchOn) 1f else 0f, tween(Motion.Short, easing = Motion.Emphasized), label = "searchSel")
+        val searchSource = remember { MutableInteractionSource() }
+        val searchPressed by searchSource.collectIsPressedAsState()
+        val searchPress by animateFloatAsState(if (searchPressed) Motion.PressScale else 1f, Motion.press(), label = "searchPress")
         Box(
-            Modifier.size(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp).glass(CircleShape, density = 0.95f)
-                .then(if (searchOn) Modifier.background(Brush.linearGradient(Aura.Brand.map { c -> c.copy(alpha = 0.30f) }), CircleShape) else Modifier)
-                .selectable(searchOn, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(Tab.Search) }
+            Modifier.size(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp)
+                .graphicsLayer { scaleX = searchPress; scaleY = searchPress }
+                .glass(CircleShape, density = 0.95f)
+                .drawBehind { if (searchSel > 0.001f) drawRect(NavSelBrush, alpha = searchSel) }
+                .selectable(searchOn, role = Role.Tab, interactionSource = searchSource, indication = null) { onSelect(Tab.Search) }
                 .semantics { contentDescription = "Поиск" },
             contentAlignment = Alignment.Center,
         ) {
@@ -418,23 +453,34 @@ fun VolnaNavigationBar(
 
 private val WaveIconHome: ImageVector get() = Icons.Rounded.Home
 
+private val NavSelBrush = Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.30f) })
+
 @Composable
 private fun NavItem(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val sel by animateFloatAsState(if (on) 1f else 0f, tween(Motion.Short, easing = Motion.Emphasized), label = "navSel")
+    val tint by animateColorAsState(if (on) Color.White else MaterialTheme.volna.onMediaVariant, tween(Motion.Short), label = "navTint")
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val press by animateFloatAsState(if (pressed) Motion.PressScale else 1f, Motion.press(), label = "navPress")
     Column(
-        modifier.fillMaxSize().clip(CircleShape)
-            .then(
-                if (on) Modifier.background(Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.30f) }), CircleShape)
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                else Modifier,
-            )
-            .selectable(on, role = Role.Tab, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+        modifier.fillMaxSize()
+            .graphicsLayer { scaleX = press; scaleY = press }
+            .clip(CircleShape)
+            .drawBehind {
+                if (sel > 0.001f) {
+                    drawRect(NavSelBrush, alpha = sel)
+                    val inset = 0.5.dp.toPx()
+                    drawRoundRect(
+                        Color.White.copy(alpha = 0.22f * sel), Offset(inset, inset), Size(size.width - 2 * inset, size.height - 2 * inset),
+                        CornerRadius(size.height / 2f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()),
+                    )
+                }
+            }
+            .selectable(on, role = Role.Tab, interactionSource = source, indication = null, onClick = onClick)
             .semantics { contentDescription = label },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, Modifier.size(24.dp), tint = if (on) Color.White else MaterialTheme.volna.onMediaVariant)
-        Text(
-            label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), maxLines = 1,
-            color = if (on) Color.White else MaterialTheme.volna.onMediaVariant,
-        )
+        Icon(icon, null, Modifier.size(24.dp).graphicsLayer { val s = 1f + 0.1f * sel; scaleX = s; scaleY = s }, tint = tint)
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), maxLines = 1, color = tint)
     }
 }
