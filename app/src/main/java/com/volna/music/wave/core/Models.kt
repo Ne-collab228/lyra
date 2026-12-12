@@ -14,6 +14,11 @@ object TagSource {
     const val ARTIST_PROP = "ARTIST_PROP"
 }
 
+/** Карта тегов трека с закэшированной нормой (косинус считается для каждого кандидата × каждого пропуска — норма не пересчитывается). */
+class TagMap(private val d: Map<String, Float>) : Map<String, Float> by d {
+    val norm: Double by lazy(LazyThreadSafetyMode.NONE) { Tags.computeNorm(d) }
+}
+
 object Tags {
     const val MOOD_ENERGETIC = "mood:energetic"
     const val MOOD_HAPPY = "mood:happy"
@@ -66,13 +71,20 @@ object Tags {
     }
 
     private fun norm(m: Map<String, Float>): Double {
+        if (m is TagMap) return m.norm
+        return computeNorm(m)
+    }
+
+    internal fun computeNorm(m: Map<String, Float>): Double {
         var s = 0.0
         for ((k, v) in m) { val x = v * scale(k); s += x * x }
         return sqrt(s)
     }
 
     /** Сумма по тегам, потолок 1 (для тегов, пришедших из нескольких источников). */
-    fun merge(entries: List<TagEntry>): Map<String, Float> {
+    fun merge(entries: List<TagEntry>): Map<String, Float> = TagMap(mergeRaw(entries))
+
+    private fun mergeRaw(entries: List<TagEntry>): Map<String, Float> {
         val out = HashMap<String, Float>()
         for (e in entries) {
             val old = out[e.tag] ?: 0f

@@ -22,6 +22,7 @@ class WaveDiagTest {
     private val off = env["WAVE_DIAG_OFF"]?.toInt() ?: 0
     private val tOff = env["WAVE_DIAG_TASTES"]?.toInt() ?: 0
     private val catSize = env["WAVE_DIAG_PERGENRE"]?.toInt() ?: 5
+    private val tracksPer = env["WAVE_DIAG_TRACKS"]?.toInt() ?: 0
     private val doDrift = env["WAVE_DIAG_NODRIFT"] == null
     private val trace = env["WAVE_DIAG_TRACE"] != null
     private val doGrowth = env["WAVE_DIAG_NOGROWTH"] == null
@@ -95,7 +96,7 @@ class WaveDiagTest {
 
     @Test fun diag() {
         if (!on) return
-        val catalog = Catalog(perGenre = catSize)
+        val catalog = Catalog(perGenre = catSize, tracksPerArtist = tracksPer)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(3) { r -> Thread(r).apply { isDaemon = true } }
         val tastes = (1..6).map { s0 ->
             val s = s0 + tOff
@@ -108,10 +109,10 @@ class WaveDiagTest {
         for ((s, lg, fr) in tastes) {
             val u = SyntheticUser(catalog, s * 10, lg, fr.first, fr.second)
             val ps = catalog.tracks.map { u.p(it) }
-            val o1 = oracle(u, 100, null, Random(s)); val o2 = oracle(u, 100, 20, Random(s))
+            val o1 = oracle(u, 140, null, Random(s)); val o2 = oracle(u, 140, 20, Random(s))
             sb.appendLine("taste $s: good(p>.45)=${ps.count { it > 0.45 }} mean=${pct(ps.filter { it > 0.45 }.average())} | oracle noRepeat windows " +
-                (0 until 5).joinToString(" ") { b -> pct(o1.subList(b * 20, minOf(o1.size, b * 20 + 20)).average()) } + " | with returns " +
-                (0 until 5).joinToString(" ") { b -> pct(o2.subList(b * 20, b * 20 + 20).average()) })
+                (0 until 7).joinToString(" ") { b -> pct(o1.subList(b * 20, minOf(o1.size, b * 20 + 20)).average()) } + " | with returns " +
+                (0 until 7).joinToString(" ") { b -> pct(o2.subList(b * 20, b * 20 + 20).average()) })
         }
         if (doGrowth) {
             val res = (0 until tastes.size * runs).map { k ->
