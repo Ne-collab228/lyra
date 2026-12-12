@@ -2,7 +2,10 @@ package com.volna.music.player.source
 
 import android.content.Context
 import androidx.media3.database.StandaloneDatabaseProvider
+import android.net.Uri
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -44,11 +47,39 @@ class VolnaDataSourceFactory @Inject constructor(
 ) {
     fun create(): DataSource.Factory {
         val upstream = DataSource.Factory { ChunkedHttpDataSource(client, access) }
-        val cached = CacheDataSource.Factory()
-            .setCache(streamCache.cache)
-            .setUpstreamDataSourceFactory(upstream)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // createDataSource() вызывается на главном потоке (поток плеера), а open() — на потоке загрузки:
+        // SimpleCache (файловая работа + БД) создаём только при первом open().
+        val cached = DataSource.Factory {
+            LazyDataSource {
+                CacheDataSource.Factory()
+                    .setCache(streamCache.cache)
+                    .setUpstreamDataSourceFactory(upstream)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    .createDataSource()
+            }
+        }
         val default = DefaultDataSource.Factory(context, cached)
         return ResolvingDataSource.Factory(default, VolnaDataSpecResolver(access))
     }
+}
+
+/** DataSource, чей делегат создаётся при первом open() (на потоке загрузки). */
+internal class LazyDataSource(private val create: () -> DataSource) : DataSource {
+    private val listeners = ArrayList<TransferListener>()
+    private var delegate: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        listeners.add(transferListener)
+        delegate?.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val d = delegate ?: create().also { c -> listeners.forEach(c::addTransferListener); delegate = c }
+        return d.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = delegate!!.read(buffer, offset, length)
+    override fun getUri(): Uri? = delegate?.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders ?: emptyMap()
+    override fun close() { delegate?.close() }
 }

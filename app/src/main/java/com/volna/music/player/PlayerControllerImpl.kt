@@ -83,7 +83,7 @@ class PlayerControllerImpl @Inject constructor(
 ) : PlayerController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logExceptionHandler(TAG))
     private val snapshotStore = QueueSnapshotStore(File(context.filesDir, "player/queue.json"), json)
 
     private val player: ExoPlayer = ExoPlayer.Builder(context)
@@ -133,6 +133,8 @@ class PlayerControllerImpl @Inject constructor(
 
     private var session: MediaSession? = null
     private var binder: MediaController? = null
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+    private var persistVersion = 0L
     private var lastButtonsKey: Pair<String?, LikeStatus>? = null
 
     private val tracker = PlaybackTracker(
@@ -159,15 +161,15 @@ class PlayerControllerImpl @Inject constructor(
     init {
         player.addListener(PlayerListener())
         audioRoute.start()
-        scope.launch { downloads.downloads.collect { list ->
+        scope.launch { downloads.downloads.collect { list -> safely(TAG) {
             downloadedIds = list.filter { it.status == DownloadStatus.DONE }.mapTo(HashSet()) { it.track.videoId }
             publish()
-        } }
-        scope.launch { bus.events.collect(::onBusEvent) }
-        scope.launch { network.isOnline.collect { if (it) feeder.refill() } }
-        scope.launch { sleepTimer.fired.collect { player.pause() } }
+        } } }
+        scope.launch { bus.events.collect { e -> safely(TAG) { onBusEvent(e) } } }
+        scope.launch { network.isOnline.collect { online -> safely(TAG) { if (online) feeder.refill() } } }
+        scope.launch { sleepTimer.fired.collect { safely(TAG) { player.pause() } } }
         scope.launch { sleepTimer.state.map { it is SleepTimerState.EndOfTrack }.distinctUntilChanged()
-            .collect { player.pauseAtEndOfMediaItems = it } }
+            .collect { eot -> safely(TAG) { player.pauseAtEndOfMediaItems = eot } } }
         restoreJob = scope.launch { restore() }
     }
 
@@ -320,6 +322,7 @@ class PlayerControllerImpl @Inject constructor(
 
     internal fun onServiceDestroyed() = onMain {
         persist()
+        releaseController()
         session = null
     }
 
@@ -575,15 +578,7 @@ class PlayerControllerImpl @Inject constructor(
         val key = t?.videoId to like
         if (key == lastButtonsKey) return
         lastButtonsKey = key
-        val dislikeBtn = CommandButton.Builder(
-            if (like == LikeStatus.DISLIKE) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED,
-        ).setDisplayName("Не нравится").setSessionCommand(SessionCommand(ACTION_DISLIKE, android.os.Bundle.EMPTY))
-            .setSlots(CommandButton.SLOT_BACK_SECONDARY).build()
-        val likeBtn = CommandButton.Builder(
-            if (like == LikeStatus.LIKE) CommandButton.ICON_THUMB_UP_FILLED else CommandButton.ICON_THUMB_UP_UNFILLED,
-        ).setDisplayName("Нравится").setSessionCommand(SessionCommand(ACTION_LIKE, android.os.Bundle.EMPTY))
-            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY).build()
-        s.setMediaButtonPreferences(ImmutableList.of(dislikeBtn, likeBtn))
+        s.setMediaButtonPreferences(LikeButtons.build(like))
     }
 
     // ───────────── Состояние ─────────────
@@ -645,7 +640,8 @@ class PlayerControllerImpl @Inject constructor(
             tracks.toList(), player.currentMediaItemIndex.coerceAtLeast(0), player.currentPosition.coerceAtLeast(0),
             player.shuffleModeEnabled, state.value.repeat, source, waveSettings,
         )
-        appScope.launch(Dispatchers.IO) { snapshotStore.save(snap) }
+        val version = ++persistVersion
+        appScope.launch(Dispatchers.IO) { snapshotStore.saveOrdered(version, snap) }
     }
 
     private suspend fun restore() {
@@ -674,11 +670,25 @@ class PlayerControllerImpl @Inject constructor(
     /** Сервис нужен для уведомления/экрана блокировки: привязываемся к нему MediaController-ом. */
     private fun ensureService() {
         if (binder?.isConnected == true) return
+        if (controllerFuture != null) return // подключение уже идёт
         runCatching {
             val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
             val future = MediaController.Builder(context, token).buildAsync()
-            future.addListener({ binder = runCatching { future.get() }.getOrNull() }, mainHandler::post)
+            controllerFuture = future
+            future.addListener({
+                val c = runCatching { future.get() }.getOrNull()
+                if (controllerFuture === future) {
+                    binder = c
+                    if (c == null) controllerFuture = null
+                } else c?.release()
+            }, mainHandler::post)
         }
+    }
+
+    private fun releaseController() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        binder = null
     }
 
     private inline fun onMain(crossinline block: () -> Unit) {
@@ -730,6 +740,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "PlayerController"
         const val ACTION_LIKE = "com.volna.music.action.LIKE"
         const val ACTION_DISLIKE = "com.volna.music.action.DISLIKE"
         private const val TICK_MS = 250L

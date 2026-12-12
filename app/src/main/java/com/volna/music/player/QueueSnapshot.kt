@@ -12,6 +12,7 @@ import com.volna.music.domain.model.AlbumRef
 import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Track
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -156,6 +157,18 @@ class QueueSnapshotStore(private val file: File, private val json: Json) {
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(json.encodeToString(QueueSnapshot.serializer(), snapshot))
             if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        }
+    }
+
+    private val orderMutex = kotlinx.coroutines.sync.Mutex()
+    private var lastVersion = 0L
+
+    /** Последовательная запись: устаревшая версия (меньше уже записанной) отбрасывается. */
+    suspend fun saveOrdered(version: Long, snapshot: QueueSnapshot) {
+        orderMutex.withLock {
+            if (version <= lastVersion) return
+            lastVersion = version
+            save(snapshot)
         }
     }
 

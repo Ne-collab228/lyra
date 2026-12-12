@@ -21,9 +21,20 @@ class VolnaDataSpecResolver(private val access: StreamAccess) : ResolvingDataSou
             return dataSpec.buildUpon().setUri(Uri.fromFile(file)).setKey(null).build()
         }
 
-        val quality = access.currentQuality()
-        val info = access.resolveBlocking(videoId, quality)
+        val quality = access.qualityFor(videoId)
+        val info = try {
+            access.resolveBlocking(videoId, quality)
+        } catch (e: NoStreamException) {
+            // Офлайн, но трек целиком в кэше стриминга — играем из него (сетевой слой не понадобится).
+            val cached = access.offlineCachedTicket(videoId) ?: throw e
+            return dataSpec.buildUpon()
+                .setUri(Uri.parse("https://offline.invalid/$videoId"))
+                .setKey("$videoId:${cached.itag}")
+                .setCustomData(cached)
+                .build()
+        }
         val ticket = StreamTicket(videoId, quality, info.itag, info.contentLength, info.chunkSize, info.expiresAtMs)
+        access.rememberTicket(ticket)
         return dataSpec.buildUpon()
             .setUri(info.url)
             .setKey("$videoId:${info.itag}")

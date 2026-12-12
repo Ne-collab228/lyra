@@ -2,6 +2,7 @@ package com.volna.music.data.download
 
 import com.volna.music.domain.StreamInfo
 import com.volna.music.player.source.RangeTestServer
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -141,5 +142,39 @@ class TrackDownloaderTest {
     @Test fun `file extension by mime type`() {
         assertEquals("webm", TrackDownloader.extensionFor("audio/webm; codecs=\"opus\""))
         assertEquals("m4a", TrackDownloader.extensionFor("audio/mp4; codecs=\"mp4a.40.2\""))
+    }
+
+    @Test fun `unknown length without confirmed total is not marked done`() = runTest {
+        server.hideTotal = true
+        val part = tmp.root.resolve("vid.part")
+        val target = tmp.root.resolve("vid.webm")
+        assertThrows(IOException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                TrackDownloader(client, maxAttempts = 1).download({ info(length = null) }, part, null, { target })
+            }
+        }
+        assertFalse(target.exists())
+    }
+
+    @Test fun `cancellation stops download and does not produce final file`() = runTest {
+        val big = RangeTestServer.bytes(600_000)
+        RangeTestServer(big).use { srv ->
+            val part = tmp.root.resolve("vid.part")
+            val target = tmp.root.resolve("vid.webm")
+            val inf = StreamInfo(
+                videoId = "vid", url = srv.url("/a"), itag = 251, mimeType = "audio/webm", bitrate = 1, contentLength = big.size.toLong(),
+                durationMs = 1, expiresAtMs = Long.MAX_VALUE, client = "t", requestHeaders = emptyMap(), chunkSize = 50_000,
+            )
+            lateinit var job: kotlinx.coroutines.Job
+            job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                TrackDownloader(client).download(
+                    { inf }, part, null, { target },
+                    onProgress = { b, _ -> if (b in 1 until big.size) job.cancel() },
+                )
+            }
+            job.join()
+            assertTrue(job.isCancelled)
+            assertFalse(target.exists())
+        }
     }
 }

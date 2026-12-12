@@ -63,6 +63,9 @@ class ChunkedRangeReader(
     private var opened = false
     private var wholeBodyMode = false
 
+    /** Подтверждённый размер файла (Content-Range/Content-Length/StreamInfo) или null. */
+    val knownTotal: Long? get() = total.takeIf { it != UNKNOWN }
+
     /** Сколько запросов (кусков) сделано — для тестов и диагностики. */
     var requestCount = 0
         private set

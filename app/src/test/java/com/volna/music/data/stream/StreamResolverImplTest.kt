@@ -245,4 +245,50 @@ class StreamResolverImplTest {
         assertEquals(true, d.first { it.client == "VISIONOS" }.rangeCheckOk)
         assertEquals(false, d.first { it.client == "ANDROID_VR" }.rangeCheckOk)
     }
+
+    private fun directResolver(
+        player: PlayerFetcher, finder: AlternativeFinder = NoAlternativeFinder, store: AlternativeStore? = null,
+        health: ClientHealth = ClientHealth(noHealth) { now }, timeout: Long = 20_000L,
+    ) = StreamResolverImpl(
+        player, { _, _, _, _ -> RangeCheck(true, "") }, { throw IllegalStateException() }, FakeAuth(), health,
+        alternatives = finder, altStore = store, clock = { now }, resolveTimeoutMs = timeout,
+    )
+
+    @Test fun resolveTimesOutWithUnavailableInsteadOfCancellation() = runTest {
+        val r = directResolver({ _, _ -> kotlinx.coroutines.delay(Long.MAX_VALUE); PlayerCallResult(200, null, "x") }, timeout = 5_000)
+        try { r.resolve("v", AudioQuality.HIGH); fail() } catch (e: StreamUnavailableException) {
+            assertTrue(e.attempts.single().error!!.contains("Таймаут"))
+        }
+    }
+
+    @Test fun alternativeExpiresAfterTtlAndOriginalIsTriedFirst() = runTest {
+        val calls = mutableListOf<String>()
+        val responses = mutableMapOf("blocked:VISIONOS" to parsed(status = "UNPLAYABLE"), "alt1:VISIONOS" to parsed(140))
+        val r = directResolver({ v, id -> calls += "$id:${v.key}"; PlayerCallResult(200, responses["$id:${v.key}"], null) }, { "alt1" })
+        r.resolve("blocked", AudioQuality.HIGH)
+        assertEquals("alt1", r.alternativeOf("blocked"))
+        // оригинал разблокирован, но альтернатива ещё свежа → идём сразу на неё
+        r.invalidate("blocked"); calls.clear()
+        r.resolve("blocked", AudioQuality.HIGH)
+        assertEquals("alt1:VISIONOS", calls.first())
+        // прошло > 7 дней: запись протухла, первым пробуется оригинал
+        responses["blocked:VISIONOS"] = parsed(251)
+        now += 8L * 24 * 3600_000
+        assertNull(r.alternativeOf("blocked"))
+        r.invalidate("blocked"); calls.clear()
+        assertEquals(251, r.resolve("blocked", AudioQuality.HIGH).itag)
+        assertEquals("blocked:VISIONOS", calls.first())
+    }
+
+    @Test fun invalidateOfExpiredLinkDoesNotPenalizeClient() = runTest {
+        val health = ClientHealth(noHealth) { now }
+        val calls = mutableListOf<String>()
+        val r = directResolver({ v, id -> calls += "$id:${v.key}"; PlayerCallResult(200, parsed(140), null) }, health = health)
+        r.resolve("a", AudioQuality.HIGH)
+        now += 10_000_000_000L // ссылка давно истекла
+        r.invalidate("a")
+        calls.clear()
+        assertEquals("VISIONOS", r.resolve("a", AudioQuality.HIGH).client)
+        assertEquals("a:VISIONOS", calls.first())
+    }
 }

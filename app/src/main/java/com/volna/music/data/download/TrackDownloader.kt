@@ -7,6 +7,7 @@ import com.volna.music.player.source.RangeSourceRefresher
 import com.volna.music.player.source.toRangeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
@@ -77,7 +78,22 @@ class TrackDownloader(
                 if (knownItag != null && knownItag != info.itag) partFile.delete()
                 knownItag = info.itag
                 onStarted(info)
-                return withContext(Dispatchers.IO) { fetch(info, resolve, partFile, finalFile(info), maxBytes, onProgress) }
+                return withContext(Dispatchers.IO) {
+                    val job = coroutineContext[Job]!!
+                    val calls = java.util.concurrent.CopyOnWriteArrayList<Call>()
+                    val tracking = Call.Factory { req -> client.newCall(req).also { calls.add(it) } }
+                    // Блокирующее чтение не реагирует на отмену корутины — обрываем HTTP-вызовы сами.
+                    val handle = job.invokeOnCompletion { cause -> if (cause != null) calls.forEach { it.cancel() } }
+                    try {
+                        fetch(info, resolve, partFile, finalFile(info), maxBytes, onProgress, tracking) { job.ensureActive() }
+                    } catch (e: IOException) {
+                        // Отмена обрывает вызов IOException-ом — наружу должна выйти именно отмена.
+                        job.ensureActive()
+                        throw e
+                    } finally {
+                        handle.dispose()
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PermanentDownloadException) {
@@ -103,6 +119,8 @@ class TrackDownloader(
         target: File,
         maxBytes: Long,
         onProgress: (Long, Long) -> Unit,
+        calls: Call.Factory,
+        checkActive: () -> Unit,
     ): DownloadResult {
         partFile.parentFile?.mkdirs()
         var offset = if (partFile.exists()) partFile.length() else 0L
@@ -116,7 +134,7 @@ class TrackDownloader(
             if (fresh.itag != info.itag) throw IOException("После обновления ссылки сменился itag (${info.itag} → ${fresh.itag})")
             fresh.toRangeSource()
         }
-        val reader = ChunkedRangeReader(client, info.toRangeSource(), refresher)
+        val reader = ChunkedRangeReader(calls, info.toRangeSource(), refresher)
         try {
             val remaining = reader.open(offset)
             val total = info.contentLength ?: if (remaining >= 0) offset + remaining else -1L
@@ -127,6 +145,7 @@ class TrackDownloader(
                 var written = offset
                 var lastReport = 0L
                 while (true) {
+                    checkActive()
                     val n = reader.read(buf, 0, buf.size)
                     if (n < 0) break
                     out.write(buf, 0, n)
@@ -139,13 +158,17 @@ class TrackDownloader(
         } finally {
             reader.close()
         }
+        checkActive()
         val size = partFile.length()
-        val expected = info.contentLength
-        if (expected != null && size != expected) {
+        // Размер должен быть подтверждён (StreamInfo или Content-Range/Length): иначе ранний EOF неотличим от конца файла.
+        val expected = info.contentLength ?: reader.knownTotal
+            ?: throw IOException("Длина файла неизвестна: загрузка не подтверждена (получено $size байт)")
+        if (size != expected) {
             partFile.delete()
             throw IOException("Размер файла не совпал: $size вместо $expected")
         }
         if (size == 0L) { partFile.delete(); throw IOException("Пустой ответ") }
+        checkActive() // после отмены (REPLACE) старый воркер не должен подменять итоговый файл
         target.parentFile?.mkdirs()
         if (target.exists()) target.delete()
         if (!partFile.renameTo(target)) throw IOException("Не удалось сохранить файл ${target.name}")

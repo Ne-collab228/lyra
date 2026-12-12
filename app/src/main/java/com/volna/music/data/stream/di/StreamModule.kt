@@ -33,6 +33,11 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object StreamModule {
+    private const val TIME_PREFIX = "t:"
+
+    /** Клиент для InnerTube-запросов: общий таймаут на весь вызов (аудио-чанки идут через другой, без callTimeout). */
+    private fun innerTubeClient(http: OkHttpClient) = http.newBuilder().callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build()
+
     @Provides @Singleton
     fun poTokens(): PoTokenProvider = NoPoTokenProvider
 
@@ -41,7 +46,7 @@ object StreamModule {
 
     @Provides @Singleton
     fun playerApi(http: OkHttpClient, json: Json, auth: AuthRepository, poTokens: PoTokenProvider, js: JsPlayer) =
-        PlayerApi(http, json, auth, poTokens, js)
+        PlayerApi(innerTubeClient(http), json, auth, poTokens, js)
 
     @Provides @Singleton
     fun health(@ApplicationContext ctx: Context): ClientHealth {
@@ -60,10 +65,19 @@ object StreamModule {
         val prefs = ctx.getSharedPreferences("volna_stream_alt", Context.MODE_PRIVATE)
         val store = object : AlternativeStore {
             override fun load(): Map<String, String> = prefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
-            override fun save(map: Map<String, String>) { prefs.edit().apply { clear(); map.forEach { (k, v) -> putString(k, v) } }.apply() }
+            override fun save(map: Map<String, String>) {
+                // служебные ключи времени (префикс "t:") сохраняем
+                val times = prefs.all.filterKeys { it.startsWith(TIME_PREFIX) }
+                prefs.edit().apply { clear(); times.forEach { (k, v) -> (v as? Long)?.let { putLong(k, it) } }; map.forEach { (k, v) -> putString(k, v) } }.apply()
+            }
+            override fun loadTimes(): Map<String, Long> =
+                prefs.all.mapNotNull { (k, v) -> if (k.startsWith(TIME_PREFIX) && v is Long) k.removePrefix(TIME_PREFIX) to v else null }.toMap()
+            override fun saveTimes(times: Map<String, Long>) {
+                prefs.edit().apply { prefs.all.keys.filter { it.startsWith(TIME_PREFIX) }.forEach(::remove); times.forEach { (k, v) -> putLong(TIME_PREFIX + k, v) } }.apply()
+            }
         }
         return StreamResolverImpl(
-            api, RangeProbe(http), NewPipeSource(http), auth, health, poTokens, js,
+            api, RangeProbe(innerTubeClient(http)), NewPipeSource(innerTubeClient(http)), auth, health, poTokens, js,
             MusicAlternativeFinder { music.get() }, store, scope,
         )
     }
@@ -76,5 +90,5 @@ object StreamModule {
 
     @Provides @Singleton
     fun reporter(http: OkHttpClient, api: PlayerApi, auth: AuthRepository): PlaybackReporter =
-        PlaybackReporterImpl(http, api, auth)
+        PlaybackReporterImpl(innerTubeClient(http), api, auth)
 }
