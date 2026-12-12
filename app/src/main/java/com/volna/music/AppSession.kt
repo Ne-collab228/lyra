@@ -11,6 +11,7 @@ import com.volna.music.ui.navigation.UiCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -61,6 +62,9 @@ class AppSession @Inject constructor(
         scope.launch {
             auth.awaitRestored() // сохранённая сессия читается асинхронно
             if (auth.state.value !is AuthState.LoggedIn) { syncThrottle.release(); return@launch }
+            // до завершения онбординга импорт предлагает сам онбординг (пользователь может отказаться)
+            settings.loaded.first { it }
+            if (!settings.settings.value.onboardingDone) { syncThrottle.release(); return@launch }
             val ok = runCatching { wave.importFromAccount() }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 .isSuccess

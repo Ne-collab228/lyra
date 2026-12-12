@@ -35,9 +35,9 @@ class AppSessionSyncTest {
         assertTrue(t.tryAcquire(2_000))
     }
 
-    private fun newEnv(scope: kotlinx.coroutines.test.TestScope, auth: AuthState): Triple<AppSession, FakeWave, UiCoordinator> {
+    private fun newEnv(scope: kotlinx.coroutines.test.TestScope, auth: AuthState, onboardingDone: Boolean = true): Triple<AppSession, FakeWave, UiCoordinator> {
         val wave = FakeWave()
-        val settings = FakeSettings(AppSettings())
+        val settings = FakeSettings(AppSettings(onboardingDone = onboardingDone))
         val coordinator = UiCoordinator(DemoMusicRepository(), FakeDownloads(), settings, FakePlayer(), RecordingBus(), scope)
         return Triple(AppSession(wave, FakeDownloads(), coordinator, FakeAuth(auth), settings, scope), wave, coordinator)
     }
@@ -58,6 +58,13 @@ class AppSessionSyncTest {
 
     @Test fun guestDoesNotSync() = runTest {
         val (session, wave, _) = newEnv(this, AuthState.Guest)
+        session.syncOnForeground(now = 0)
+        advanceUntilIdle()
+        assertEquals(0, wave.imported)
+    }
+
+    @Test fun noForegroundSyncBeforeOnboardingIsDone() = runTest {
+        val (session, wave, _) = newEnv(this, AuthState.LoggedIn(Account("A")), onboardingDone = false)
         session.syncOnForeground(now = 0)
         advanceUntilIdle()
         assertEquals(0, wave.imported)

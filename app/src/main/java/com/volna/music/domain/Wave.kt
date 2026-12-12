@@ -153,4 +153,7 @@ interface PlayerController {
     fun moveInQueue(from: Int, to: Int)
     fun setRepeat(mode: RepeatMode)
     fun setShuffle(enabled: Boolean)
+
+    /** Дизлайк текущего трека: сразу уйти к следующему (без события «пропуск» — оценка скажет волне всё). */
+    fun skipDisliked(videoId: String) {}
 }

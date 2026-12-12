@@ -1,5 +1,6 @@
 package com.volna.music.wave.source
 
+import com.volna.music.util.runCatchingCancellable
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.model.AlbumSummary
 import com.volna.music.domain.model.ArtistSummary
@@ -79,7 +80,7 @@ class CandidateProvider(
         val artist = music.artist(artistId)
         val top = tracksOf(artist.sections)
         val radio = artist.radioPlaylistId?.let { pid ->
-            runCatching { music.radio(videoId = top.firstOrNull()?.first?.videoId, playlistId = pid).items }.getOrDefault(emptyList())
+            runCatchingCancellable { music.radio(videoId = top.firstOrNull()?.first?.videoId, playlistId = pid).items }.getOrDefault(emptyList())
         }.orEmpty()
         val anchorTracks = top.map { it.first }
         val label = listOf(TagLabel(artist.name, TagSource.KEYWORD))
@@ -119,7 +120,7 @@ class CandidateProvider(
         val albums: List<AlbumSummary> = sections.flatMap { it.items }.filterIsInstance<BrowseItem.AlbumItem>().map { it.album }.take(maxAlbums)
         val out = ArrayList<Candidate>(build(direct, CandSource.NEW, "new"))
         for (a in albums) {
-            val full = runCatching { music.album(a.id) }.getOrNull() ?: continue
+            val full = runCatchingCancellable { music.album(a.id) }.getOrNull() ?: continue
             out += build(full.tracks.take(4), CandSource.NEW, "new", listOf(TagLabel(a.title, TagSource.KEYWORD)), year = a.year?.take(4)?.toIntOrNull())
         }
         return out.distinctBy { it.videoId }
@@ -157,7 +158,7 @@ class CandidateProvider(
         }
         val playlists = sections.flatMap { it.items }.filterIsInstance<BrowseItem.PlaylistItem>().map { it.playlist }.shuffled(random).take(maxPlaylists)
         val loaded = coroutineScope {
-            playlists.map { p -> async { p to runCatching { music.playlist(p.id) }.getOrNull() } }.map { it.await() }
+            playlists.map { p -> async { p to runCatchingCancellable { music.playlist(p.id) }.getOrNull() } }.map { it.await() }
         }
         for ((p, pl) in loaded) {
             pl ?: continue
@@ -174,7 +175,7 @@ class CandidateProvider(
         is com.volna.music.domain.WaveSeed.ByTrack -> {
             val key = "trk:${seed.track.videoId}"
             val self = build(listOf(seed.track), CandSource.SEED, key)
-            val radio = runCatching { radioByTrack(seed.track.videoId, CandSource.SEED, self.firstOrNull()?.meta, key) }.getOrDefault(emptyList())
+            val radio = runCatchingCancellable { radioByTrack(seed.track.videoId, CandSource.SEED, self.firstOrNull()?.meta, key) }.getOrDefault(emptyList())
             key to (self + radio).distinctBy { it.videoId }.mapIndexed { i, c -> c.copy(seedOrder = i) }
         }
         is com.volna.music.domain.WaveSeed.ByArtist -> {
@@ -187,7 +188,7 @@ class CandidateProvider(
             val own = build(album.tracks, CandSource.SEED, key, listOf(TagLabel(album.title, TagSource.KEYWORD)), year = album.year?.take(4)?.toIntOrNull())
             val first = album.tracks.firstOrNull()
             val radio = if (first == null) emptyList() else
-                runCatching { radioByTrack(first.videoId, CandSource.SEED, own.firstOrNull()?.meta, key) }.getOrDefault(emptyList())
+                runCatchingCancellable { radioByTrack(first.videoId, CandSource.SEED, own.firstOrNull()?.meta, key) }.getOrDefault(emptyList())
             key to (own + radio).distinctBy { it.videoId }.mapIndexed { i, c -> c.copy(seedOrder = i) }
         }
         is com.volna.music.domain.WaveSeed.ByPlaylist -> {
@@ -196,7 +197,7 @@ class CandidateProvider(
             val own = build(pl.tracks.take(100), CandSource.SEED, key, listOf(TagLabel(pl.title, TagSource.KEYWORD)))
             val first = pl.tracks.firstOrNull()
             val radio = if (first == null) emptyList() else
-                runCatching { radioByTrack(first.videoId, CandSource.SEED, own.firstOrNull()?.meta, key) }.getOrDefault(emptyList())
+                runCatchingCancellable { radioByTrack(first.videoId, CandSource.SEED, own.firstOrNull()?.meta, key) }.getOrDefault(emptyList())
             key to (own + radio).distinctBy { it.videoId }.mapIndexed { i, c -> c.copy(seedOrder = i) }
         }
     }

@@ -46,6 +46,7 @@ class UiCoordinator @Inject constructor(
     private val player: PlayerController,
     private val bus: PlaybackEventBus,
     @AppScope private val scope: CoroutineScope,
+    private val likeRater: com.volna.music.util.LikeRater = com.volna.music.util.LikeRater(music, bus, scope),
 ) {
     private val _menuTrack = MutableStateFlow<Track?>(null)
     val menuTrack: StateFlow<Track?> = _menuTrack.asStateFlow()
@@ -98,7 +99,6 @@ class UiCoordinator @Inject constructor(
         }
     }
     private var synced = false
-    private val rateVersions = HashMap<String, Int>()
 
     /** После выхода из аккаунта оптимистичные оценки больше не актуальны. */
     fun resetLikes() { _likes.value = emptyMap() }
@@ -149,34 +149,19 @@ class UiCoordinator @Inject constructor(
     }
 
     /**
-     * Лайк/дизлайк: UI меняется сразу (оптимистично), а событие в шину (волна, автоскачивание) уходит
-     * только после успешного ответа сервера — при ошибке откат UI не расходится с волной.
+     * Лайк/дизлайк: UI меняется сразу (оптимистично), события в шину (волна, автоскачивание) уходят
+     * только после успешного ответа сервера ([LikeRater]); при ошибке UI откатывается к серверному состоянию.
+     * Дизлайк текущего трека пропускает его немедленно и безвозвратно.
      */
     fun rate(track: Track, status: LikeStatus) {
         val previous = effectiveLike(track)
         if (previous == status) return
         _likes.update { it + (track.videoId to status) }
         val source = player.state.value.source
-        val version = synchronized(rateVersions) { (rateVersions[track.videoId] ?: 0) + 1 }
-            .also { synchronized(rateVersions) { rateVersions[track.videoId] = it } }
-        scope.launch {
-            runCatching { music.rate(track.videoId, status) }
-                .onSuccess {
-                    // уже поставили более новую оценку — старое событие в шине устарело
-                    if (synchronized(rateVersions) { rateVersions[track.videoId] } != version) return@onSuccess
-                    when {
-                        status == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Liked(track, source))
-                        status == LikeStatus.DISLIKE -> bus.emit(PlaybackEvent.Disliked(track, source))
-                        previous == LikeStatus.LIKE -> bus.emit(PlaybackEvent.Unliked(track, source))
-                    }
-                }
-                .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    // откатываем только если за время запроса не поставили более новую оценку
-                    if (synchronized(rateVersions) { rateVersions[track.videoId] } != version) return@onFailure
-                    _likes.update { m -> m + (track.videoId to previous) }
-                    message(if (it is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку: ${it.userMessage()}")
-                }
+        if (status == LikeStatus.DISLIKE && player.state.value.current?.videoId == track.videoId) player.skipDisliked(track.videoId)
+        likeRater.rate(track, status, previous, source) { rollbackTo, error ->
+            _likes.update { m -> m + (track.videoId to rollbackTo) }
+            message(if (error is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку: ${error.userMessage()}")
         }
     }
 

@@ -1,5 +1,6 @@
 package com.volna.music.data.download
 
+import kotlinx.coroutines.flow.first
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -61,6 +62,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val entity = dao.get(id) ?: return Result.success()
         if (entity.status == "DONE" && entity.fileName?.let { storage.audioFile(it).exists() } == true) return Result.success()
 
+        ep.settings().loaded.first { it }
         val s = ep.settings().settings.value
         if (!ep.network().isOnline.value || (s.downloadWifiOnly && !ep.network().isWifi.value)) {
             dao.setStatus(id, "QUEUED", null, System.currentTimeMillis())

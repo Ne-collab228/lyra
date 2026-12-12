@@ -32,7 +32,7 @@ enum class LeaveKind {
 class PlaybackTracker(
     private val bus: PlaybackEventBus,
     private val reporter: PlaybackReporter?,
-    private val sendHistory: () -> Boolean,
+    private val sendHistory: suspend () -> Boolean,
     private val scope: CoroutineScope,
     private val progressIntervalMs: Long = 30_000L,
     private val completedFraction: Double = 0.9,
@@ -88,7 +88,9 @@ class PlaybackTracker(
 
     private fun report(block: suspend PlaybackReporter.() -> Unit) {
         val r = reporter ?: return
-        if (!sendHistory()) return
-        scope.launch { runCatching { r.block() } }
+        scope.launch {
+            if (!sendHistory()) return@launch
+            com.volna.music.util.runCatchingCancellable { r.block() }
+        }
     }
 }

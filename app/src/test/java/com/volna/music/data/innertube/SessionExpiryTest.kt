@@ -1,0 +1,63 @@
+package com.volna.music.data.innertube
+
+import com.volna.music.domain.AuthRepository
+import com.volna.music.domain.AuthState
+import com.volna.music.domain.model.Account
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionExpiryTest {
+    private class Auth : AuthRepository {
+        override val state: StateFlow<AuthState> = MutableStateFlow(AuthState.LoggedIn(Account("T")))
+        override val sessionKey: String? = "k1"
+        val verified = mutableListOf<String?>()
+        var legacyReports = 0
+        override fun reportSessionExpired() { legacyReports++ }
+        override suspend fun verifyAndReportExpired(sentKey: String?) { verified += sentKey }
+        override suspend fun completeLogin(cookies: String) = Unit
+        override suspend fun logout() = Unit
+        override suspend fun availableAccounts() = emptyList<Account>()
+        override suspend fun selectAccount(account: Account) = Unit
+        override suspend fun authHeaders(origin: String) = mapOf("Origin" to origin)
+        override suspend fun visitorData() = "vd"
+    }
+
+    private fun client(auth: Auth, code: Int, body: String = "{}"): InnertubeClient {
+        val http = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("m")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }).build()
+        return InnertubeClient(http, Json { ignoreUnknownKeys = true }, auth, InnertubeConfig(retryBaseDelayMs = 1))
+    }
+
+    @Test fun webRemix403GoesThroughVerificationWithSentSessionKey() = runBlocking {
+        val auth = Auth()
+        runCatching { client(auth, 403).post("browse") }
+        assertEquals(listOf<String?>("k1"), auth.verified)
+        assertEquals(0, auth.legacyReports)
+    }
+
+    @Test fun androidMusic401IsNotSessionExpiry() = runBlocking {
+        val auth = Auth()
+        runCatching { client(auth, 401).post("player", kind = InnertubeClientKind.ANDROID_MUSIC) }
+        assertTrue(auth.verified.isEmpty())
+        assertEquals(0, auth.legacyReports)
+    }
+
+    @Test fun serverErrorsAreNotExpiry() = runBlocking {
+        val auth = Auth()
+        runCatching { client(auth, 500).post("browse") }
+        assertTrue(auth.verified.isEmpty())
+    }
+}

@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +81,7 @@ class PlayerControllerImpl @Inject constructor(
     private val resolver: com.volna.music.domain.StreamResolver,
     val sleepTimer: SleepTimer,
     json: Json,
+    private val likeRater: com.volna.music.util.LikeRater,
 ) : PlayerController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -140,7 +142,7 @@ class PlayerControllerImpl @Inject constructor(
     private val tracker = PlaybackTracker(
         bus = bus,
         reporter = reporter,
-        sendHistory = { settings.settings.value.sendHistoryToYoutube },
+        sendHistory = { settings.loaded.first { it }; settings.settings.value.sendHistoryToYoutube },
         scope = appScope,
     )
 
@@ -184,7 +186,6 @@ class PlayerControllerImpl @Inject constructor(
 
     override fun playWave(seed: WaveSeed, settings: WaveSettings?) = onMain {
         userTouched = true
-        val ws = settings ?: this.settings.settings.value.wave
         waveStartJob?.cancel()
         nextJob?.cancel()
         waveLoading = true
@@ -192,6 +193,8 @@ class PlayerControllerImpl @Inject constructor(
         publish()
         waveStartJob = scope.launch {
             try {
+                // настройки читаются с диска асинхронно — до загрузки там значения по умолчанию
+                val ws = settings ?: this@PlayerControllerImpl.settings.let { it.loaded.first { l -> l }; it.settings.value.wave }
                 val initial = feeder.start(seed, ws)
                 waveLoading = false
                 replaceQueue(initial, 0, QueueSource.Wave(seed), ws, keepFeeder = true)
@@ -309,8 +312,8 @@ class PlayerControllerImpl @Inject constructor(
         if (now == LikeStatus.DISLIKE) {
             rate(t, LikeStatus.NONE)
         } else {
-            // Переход к следующему треку делает onBusEvent (одинаково для уведомления и для UI).
             rate(t, LikeStatus.DISLIKE)
+            skipForward(LeaveKind.SILENT)
         }
     }
 
@@ -381,8 +384,11 @@ class PlayerControllerImpl @Inject constructor(
     private fun prefetchNext() {
         val next = tracks.getOrNull(player.currentMediaItemIndex + 1) ?: return
         if (next.videoId in downloadedIds || !network.isOnline.value) return
-        val quality = StreamQualityPolicy.pick(settings.settings.value, network.isWifi.value)
-        appScope.launch { runCatching { resolver.prefetch(next.videoId, quality) } }
+        appScope.launch {
+            settings.loaded.first { it }
+            val quality = StreamQualityPolicy.pick(settings.settings.value, network.isWifi.value)
+            com.volna.music.util.runCatchingCancellable { resolver.prefetch(next.videoId, quality) }
+        }
     }
 
     /** Храним ограниченную историю волны для «Назад». */
@@ -537,35 +543,27 @@ class PlayerControllerImpl @Inject constructor(
 
     private fun rate(track: Track, status: LikeStatus) {
         val previous = likeOverrides[track.videoId] ?: track.likeStatus
-        val src = source
-        bus.emit(
-            when (status) {
-                LikeStatus.LIKE -> PlaybackEvent.Liked(track, src)
-                LikeStatus.DISLIKE -> PlaybackEvent.Disliked(track, src)
-                LikeStatus.NONE -> PlaybackEvent.Unliked(track, src)
-            },
-        )
-        appScope.launch {
-            runCatching { music.rate(track.videoId, status) }.onFailure {
-                withContext(Dispatchers.Main.immediate) {
-                    likeOverrides[track.videoId] = previous
-                    publish()
-                }
+        if (previous == status) return
+        likeOverrides[track.videoId] = status
+        publish()
+        // события Liked/Disliked/Unliked уйдут в шину только после успеха сервера; при ошибке откатываем только отображение
+        likeRater.rate(track, status, previous, source) { rollbackTo, _ ->
+            scope.launch {
+                likeOverrides[track.videoId] = rollbackTo
+                publish()
             }
         }
+    }
+
+    override fun skipDisliked(videoId: String) = onMain {
+        if (currentTrack()?.videoId == videoId) skipForward(LeaveKind.SILENT)
     }
 
     private fun onBusEvent(e: PlaybackEvent) {
         when (e) {
             is PlaybackEvent.Liked -> likeOverrides[e.track.videoId] = LikeStatus.LIKE
             is PlaybackEvent.Unliked -> likeOverrides[e.track.videoId] = LikeStatus.NONE
-            is PlaybackEvent.Disliked -> {
-                val wasDisliked = (likeOverrides[e.track.videoId] ?: e.track.likeStatus) == LikeStatus.DISLIKE
-                likeOverrides[e.track.videoId] = LikeStatus.DISLIKE
-                // Дизлайк текущего трека — это и «не играть дальше». Отдельное Skipped не нужно:
-                // событие Disliked уже сказало волне всё (иначе пропуск посчитался бы дважды).
-                if (!wasDisliked && e.track.videoId == currentTrack()?.videoId) skipForward(LeaveKind.SILENT)
-            }
+            is PlaybackEvent.Disliked -> likeOverrides[e.track.videoId] = LikeStatus.DISLIKE
             else -> return
         }
         publish()

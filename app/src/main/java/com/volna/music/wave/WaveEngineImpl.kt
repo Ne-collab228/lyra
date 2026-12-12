@@ -1,5 +1,6 @@
 package com.volna.music.wave
 
+import com.volna.music.util.runCatchingCancellable
 import com.volna.music.di.AppScope
 import com.volna.music.domain.DownloadRepository
 import com.volna.music.domain.MusicRepository
@@ -139,6 +140,10 @@ class WaveEngineImpl internal constructor(
     /** Маркеры синхронизации с аккаунтом (см. [importFromAccount]). */
     private var lastImportAt = Long.MIN_VALUE / 2
     private var lastFullLikesSync = Long.MIN_VALUE / 2
+    /** Растёт при [resetProfile]: результат импорта, начатого в прошлой эпохе, отбрасывается. */
+    private var profileEpoch = 0
+    /** Когда пользователь последний раз менял оценку трека в приложении (по часам движка). */
+    private val localLikeAt = HashMap<String, Long>()
     private var historyHead: List<String> = emptyList()
     private var lastHistoryImportAt = 0L
 
@@ -308,36 +313,71 @@ class WaveEngineImpl internal constructor(
     override suspend fun importFromAccount() {
         ready.await()
         val startedAt = clock()
+        val prevImportAt: Long
+        val epoch: Int
         val (fullDue, known) = lock.withLock {
             if (startedAt - lastImportAt < cfg.importMinIntervalMs) return
+            prevImportAt = lastImportAt
+            epoch = profileEpoch
+            // защита от параллельного запуска; при полной неудаче значение откатывается
             lastImportAt = startedAt
             (startedAt - lastFullLikesSync >= cfg.importFullSyncMinutes * 60_000L) to profile.likedTrackIds().toHashSet()
         }
+        var firstError: Throwable? = null
+        fun fail(e: Exception) { if (firstError == null || firstError is NotLoggedInException) firstError = e }
         // ── лайки: первая страница; следующие — если страница целиком новая (догоняем) или пора полной сверки
         val liked = ArrayList<Track>()
         var complete = false
+        var likesLoaded = false      // хотя бы первая страница получена
+        var likesClean = true        // и ни одна страница не упала
         try {
             var cont: String? = null
             do {
                 val page = music.likedSongs(cont)
+                likesLoaded = true
                 liked += page.items; cont = page.continuation
                 if (cont == null) complete = true
                 val needMore = fullDue || page.items.none { it.videoId in known }
             } while (cont != null && needMore && liked.size < cfg.importLikedLimit)
-        } catch (_: NotLoggedInException) {
-        } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        } catch (e: CancellationException) {
+            lock.withLock { if (lastImportAt == startedAt) lastImportAt = prevImportAt }
+            throw e
+        } catch (e: Exception) { likesClean = false; fail(e) }
+        var historyLoaded = false
         val history: List<Track> = try {
             music.history().flatMap { it.items }.filterIsInstance<BrowseItem.TrackItem>().map { it.track }.take(cfg.importHistoryLimit)
-        } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
-        val libArtists: List<ArtistSummary> = if (!fullDue) emptyList() else try { music.libraryArtists() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+                .also { historyLoaded = true }
+        } catch (e: CancellationException) {
+            lock.withLock { if (lastImportAt == startedAt) lastImportAt = prevImportAt }
+            throw e
+        } catch (e: Exception) { fail(e); emptyList() }
+        var libLoaded = !fullDue
+        val libArtists: List<ArtistSummary> = if (!fullDue) emptyList() else try {
+            music.libraryArtists().also { libLoaded = true }
+        } catch (e: CancellationException) {
+            lock.withLock { if (lastImportAt == startedAt) lastImportAt = prevImportAt }
+            throw e
+        } catch (e: Exception) { fail(e); emptyList() }
+
+        // всё упало — это ошибка, а не «пусто»: троттлинг откатываем, вызывающий не должен считать импорт успешным
+        if (!likesLoaded && !historyLoaded && !(fullDue && libLoaded)) {
+            lock.withLock { if (lastImportAt == startedAt && epoch == profileEpoch) lastImportAt = prevImportAt }
+            // гость (NotLoggedIn) — не сбой сети, импортировать нечего: тихо выходим, как и раньше
+            if (firstError is NotLoggedInException) return
+            throw firstError ?: java.io.IOException("импорт из аккаунта не удался")
+        }
 
         lock.withLock {
+            // во время запросов сбросили профиль — результат старой эпохи не применяем
+            if (epoch != profileEpoch) return
             val now = clock()
             downUntil.clear()
             fetchedAt.remove("lib")
             val newCands = ArrayList<Candidate>()
             liked.take(cfg.importLikedLimit).forEachIndexed { i, t ->
                 val m = metaFor(t)
+                // пользователь менял оценку этого трека уже после начала запроса — снимок устарел
+                if ((localLikeAt[m.videoId] ?: Long.MIN_VALUE) >= startedAt) return@forEachIndexed
                 if (profile.isLiked(m.videoId)) {
                     // лайк уже учтён (в приложении или прошлым импортом): только помечаем, что YouTube его знает
                     if (profile.trackState(m.videoId)?.imported != true) profile.updateTrack(m.videoId, m.normKey) { it.copy(imported = true) }
@@ -350,10 +390,13 @@ class WaveEngineImpl internal constructor(
                 profile.updateArtist(m.artistKey, m.artistName) { it.copy(likedTracks = it.likedTracks + 1) }
                 newCands += Candidate(m, CandSource.LIB, "lib", now, 0.5f)
             }
-            // снятые в YouTube лайки: только по полному списку и только для лайков, которые YouTube уже показывал
-            if (complete) {
+            // снятые в YouTube лайки: только по полному списку, распознанному как непустой, и только для лайков,
+            // которые YouTube уже показывал (пустой/нераспознанный ответ не должен массово снимать лайки)
+            if (complete && likesClean && liked.isNotEmpty()) {
                 val inYt = liked.map { it.videoId }.toHashSet()
-                val gone = profile.likedTrackIds().filter { id -> profile.trackState(id)?.imported == true && id !in inYt }
+                val gone = profile.likedTrackIds().filter { id ->
+                    profile.trackState(id)?.imported == true && id !in inYt && (localLikeAt[id] ?: Long.MIN_VALUE) < startedAt
+                }
                 val stored = if (gone.any { metaCache[it] == null }) store.loadMetas(gone.filter { metaCache[it] == null }) else emptyMap()
                 for (id in gone) {
                     val m = metaCache[id] ?: stored[id]
@@ -365,7 +408,8 @@ class WaveEngineImpl internal constructor(
                     pool.remove(id)
                 }
             }
-            if (complete || liked.size >= cfg.importLikedLimit || fullDue) lastFullLikesSync = now
+            // полная сверка засчитывается только если лайки реально загружены без ошибок (и библиотека — когда она была нужна)
+            if (likesLoaded && likesClean && libLoaded && (complete || liked.size >= cfg.importLikedLimit || fullDue)) lastFullLikesSync = now
             // история: только новые записи (выше «головы» прошлого импорта), кроме прослушанных в приложении после него
             val fresh = newHistoryEntries(history)
             fresh.forEachIndexed { i, t ->
@@ -379,7 +423,7 @@ class WaveEngineImpl internal constructor(
                 profile.updateTrack(m.videoId, m.normKey) { it.copy(imported = true, plays = it.plays + 1) }
                 profile.updateArtist(m.artistKey, m.artistName) { it.copy(plays = it.plays + 1) }
             }
-            if (history.isNotEmpty()) {
+            if (historyLoaded && history.isNotEmpty()) {
                 historyHead = history.take(HISTORY_HEAD).map { it.videoId }
                 lastHistoryImportAt = now
                 val raw = historyHead.joinToString(",") + ";" + now
@@ -391,6 +435,7 @@ class WaveEngineImpl internal constructor(
                 profile.applyArtistWeight(key, a.name, cfg.importLibraryArtistWeight, now)
                 profile.updateArtist(key, a.name) { it.copy(libraryImported = true) }
             }
+            lastImportAt = now
             addToPoolLocked(newCands)
             flushProfileLocked()
             // очередь волны не трогаем: изменения профиля учтутся при ближайшей перестройке хвоста
@@ -415,6 +460,8 @@ class WaveEngineImpl internal constructor(
     override suspend fun resetProfile() {
         ready.await()
         lock.withLock {
+            profileEpoch++
+            localLikeAt.clear()
             profile.reset()
             favoriteArtists = emptyList()
             session?.resetDirection()
@@ -468,6 +515,7 @@ class WaveEngineImpl internal constructor(
         val bucket = ctxBucketOf(now)
         val character = s?.settings?.character ?: WaveCharacter.DEFAULT
         val item = ws?.sequence?.lastOrNull { it.videoId == vid }
+        if (e is PlaybackEvent.Liked || e is PlaybackEvent.Unliked || e is PlaybackEvent.Disliked) localLikeAt[vid] = now
 
         fun feedback(w: Double, tagFactor: Double = 1.0, includeArtist: Boolean = true) {
             profile.applyWeight(meta.artistKey, vid, meta.tags, w, now, bucket, tagFactor, includeArtist)
@@ -1086,12 +1134,12 @@ class WaveEngineImpl internal constructor(
             val baseArtist = profile.topArtists(6, now).map { it.first }.filter { !it.startsWith("n:") }.shuffled(random).firstOrNull { gateOpen("sim:$it", seedTtl, force, now) }
             if (base != null) tasks += RefillTask("rel:$base", "sim") {
                 val (cands, artists) = provider.related(base)
-                val extra = artists.take(cfg.refillSimilarArtists).flatMap { a -> runCatching { provider.artistTracks(a.id, CandSource.SIM_ART, "rel:$base") }.getOrDefault(emptyList()) }
+                val extra = artists.take(cfg.refillSimilarArtists).flatMap { a -> runCatchingCancellable { provider.artistTracks(a.id, CandSource.SIM_ART, "rel:$base") }.getOrDefault(emptyList()) }
                 cands + extra
             }
             else if (baseArtist != null) tasks += RefillTask("sim:$baseArtist", "sim") {
                 provider.similarArtists(baseArtist).take(cfg.refillSimilarArtists).flatMap { a ->
-                    runCatching { provider.artistTracks(a.id, CandSource.SIM_ART, "sim:$baseArtist") }.getOrDefault(emptyList())
+                    runCatchingCancellable { provider.artistTracks(a.id, CandSource.SIM_ART, "sim:$baseArtist") }.getOrDefault(emptyList())
                 }
             }
         }

@@ -43,6 +43,7 @@ class FakePlayer : PlayerController {
     override fun moveInQueue(from: Int, to: Int) { calls += "move:$from:$to" }
     override fun setRepeat(mode: RepeatMode) { calls += "repeat:$mode" }
     override fun setShuffle(enabled: Boolean) { calls += "shuffle:$enabled" }
+    override fun skipDisliked(videoId: String) { calls += "skipDisliked:$videoId" }
 }
 
 class FakeWave : WaveEngine {

@@ -218,7 +218,7 @@ class WaveProfile(private val cfg: WaveConfig) {
         for (b in buckets(bucket)) {
             eventCounts[b]++
             val ck = CellKey(EVENTS_KEY, b)
-            cells[ck] = (cells[ck] ?: Cell()).copy(events = eventCounts[b], lastUpdated = at)
+            cells[ck] = (cells[ck] ?: Cell()).copy(events = eventCounts[b], lastUpdated = maxOf(cells[ck]?.lastUpdated ?: 0L, at))
             dirtyCells += ck
         }
     }

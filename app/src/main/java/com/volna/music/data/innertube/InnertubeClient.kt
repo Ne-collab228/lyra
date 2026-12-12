@@ -56,13 +56,15 @@ class InnertubeClient @Inject constructor(
     ): JsonElement {
         // авторизован ли запрос — фиксируем до отправки (состояние могло смениться за время ответа)
         val authed = auth.state.value is AuthState.LoggedIn
+        val sentKey = auth.sessionKey
         val request = buildRequest(endpoint, body, continuation, kind, extraQuery)
         val resp = executeWithRetry(request)
         val (code, text) = resp
         if (authed) {
             // ротация cookie (__Secure-*PSIDTS и др.); значения не логируем
             if (resp.setCookies.isNotEmpty() && code in 200..299) softlySuspend { auth.updateCookies(resp.setCookies) }
-            if (SessionSignals.isAuthFailure(code)) auth.reportSessionExpired()
+            // истечением считаем только 401/403 от WEB_REMIX (ANDROID_MUSIC и лимиты/бот-проверки — не повод), с подтверждением
+            if (kind == InnertubeClientKind.WEB_REMIX && SessionSignals.isAuthFailure(code)) softlySuspend { auth.verifyAndReportExpired(sentKey) }
         }
         if (code !in 200..299) throw InnertubeHttpException(code, text.take(300))
         val parsed = withContext(Dispatchers.Default) {
@@ -72,7 +74,7 @@ class InnertubeClient @Inject constructor(
                 throw InnertubeParseException("ответ не JSON (${text.take(80)})", e)
             }
         }
-        if (authed && SessionSignals.isLoggedOut(parsed)) auth.reportSessionExpired()
+        if (authed && kind == InnertubeClientKind.WEB_REMIX && SessionSignals.isLoggedOut(parsed)) softlySuspend { auth.verifyAndReportExpired(sentKey) }
         return parsed
     }
 

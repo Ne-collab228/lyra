@@ -32,6 +32,15 @@ interface AuthRepository {
     /** Сообщить, что авторизованный запрос показал: сессия больше недействительна. */
     fun reportSessionExpired() {}
 
+    /** Идентичность текущей сессии (null — гость); не меняется при ротации cookie, меняется при входе/выходе/смене аккаунта. */
+    val sessionKey: String? get() = null
+
+    /**
+     * Запрос, отправленный с сессией [sentKey], получил 401/403/loggedOut: подтвердить (повторной проверкой)
+     * и только тогда считать сессию протухшей. Если сессия с тех пор сменилась — игнорировать.
+     */
+    suspend fun verifyAndReportExpired(sentKey: String?) { reportSessionExpired() }
+
     /** Обновить cookie сессии из Set-Cookie ответов music.youtube.com (значения не логируются). */
     suspend fun updateCookies(setCookieHeaders: List<String>) {}
 
