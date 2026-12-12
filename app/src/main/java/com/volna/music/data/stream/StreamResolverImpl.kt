@@ -27,6 +27,10 @@ interface StreamResolverExtras {
 interface AlternativeStore {
     fun load(): Map<String, String>
     fun save(map: Map<String, String>)
+
+    /** Моменты записи (System.currentTimeMillis) для TTL; по умолчанию неизвестны (считаются свежими с момента загрузки). */
+    fun loadTimes(): Map<String, Long> = emptyMap()
+    fun saveTimes(times: Map<String, Long>) {}
 }
 
 /**
@@ -46,6 +50,8 @@ class StreamResolverImpl(
     private val altStore: AlternativeStore? = null,
     private val scope: CoroutineScope? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val resolveTimeoutMs: Long = RESOLVE_TIMEOUT_MS,
+    private val altTtlMs: Long = ALT_TTL_MS,
 ) : StreamResolver, StreamResolverExtras {
 
     private val cache = ConcurrentHashMap<String, StreamInfo>()
@@ -53,10 +59,17 @@ class StreamResolverImpl(
     /** videoId → (ключ клиента → когда получил 403). Такие клиенты идут в конец цепочки и всегда проверяются. */
     private val badForVideo = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
     private val altMap = ConcurrentHashMap<String, String>().also { m -> altStore?.let { m.putAll(runCatching { it.load() }.getOrDefault(emptyMap())) } }
+    /** videoId → когда альтернатива найдена; без отметки (старые данные) считаем найденной «сейчас», чтобы TTL пошёл. */
+    private val altTimes = ConcurrentHashMap<String, Long>().also { m ->
+        val loaded = altStore?.let { runCatching { it.loadTimes() }.getOrDefault(emptyMap()) }.orEmpty()
+        altMap.keys.forEach { k -> m[k] = loaded[k] ?: clock() }
+    }
 
     private class Outcome(val attempt: StreamAttempt, val info: StreamInfo?, val loginRequired: Boolean = false)
 
-    override fun alternativeOf(videoId: String): String? = altMap[videoId]
+    override fun alternativeOf(videoId: String): String? = altMap[videoId]?.takeIf { altFresh(videoId) }
+
+    private fun altFresh(videoId: String) = clock() - (altTimes[videoId] ?: 0L) < altTtlMs
 
     override suspend fun prefetch(videoId: String, quality: AudioQuality) {
         try {
@@ -73,7 +86,12 @@ class StreamResolverImpl(
         val lock = locks.getOrPut(key) { Mutex() }
         lock.withLock {
             cache[key]?.let { if (it.expiresAtMs > clock()) return it else cache.remove(key) }
-            val info = resolveWithAlternatives(videoId, quality, forDownload)
+            val info = try {
+                kotlinx.coroutines.withTimeout(resolveTimeoutMs) { resolveWithAlternatives(videoId, quality, forDownload) }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                // Это таймаут резолва, а не отмена вызывающего: отдаём обычную ошибку, а не CancellationException.
+                throw StreamUnavailableException(listOf(StreamAttempt("resolve", false, "Таймаут резолва ${resolveTimeoutMs / 1000} с")))
+            }
             cache[key] = info
             return info
         }
@@ -81,7 +99,9 @@ class StreamResolverImpl(
 
     private suspend fun resolveWithAlternatives(videoId: String, quality: AudioQuality, forDownload: Boolean): StreamInfo {
         // уже знаем, что оригинал заблокирован, — сначала альтернатива
-        altMap[videoId]?.let { alt ->
+        // Запись старше TTL: сначала снова пробуем оригинал (его могли разблокировать).
+        val knownAlt = altMap[videoId]?.takeIf { altFresh(videoId) }
+        knownAlt?.let { alt ->
             runCatching { return chain(alt, quality, forDownload, mutableListOf()).copy(videoId = videoId) }
                 .onFailure { if (it is CancellationException) throw it }
         }
@@ -101,7 +121,8 @@ class StreamResolverImpl(
                 try {
                     val info = chain(alt, quality, forDownload, altAttempts).copy(videoId = videoId)
                     altMap[videoId] = alt
-                    altStore?.let { runCatching { it.save(altMap.toMap()) } }
+                    altTimes[videoId] = clock()
+                    altStore?.let { runCatching { it.save(altMap.toMap()); it.saveTimes(altTimes.toMap()) } }
                     return info
                 } catch (e2: StreamUnavailableException) {
                     throw StreamUnavailableException(e.attempts + e2.attempts.map { it.copy(client = "alt:${alt}:${it.client}") })
@@ -136,9 +157,11 @@ class StreamResolverImpl(
         val prefix = "$videoId|"
         for (k in cache.keys.filter { it.startsWith(prefix) }) {
             val info = cache.remove(k) ?: continue
-            // кэшированный URL отдал 403 — клиент «виноват»
-            health.recordLateFailure(info.client)
-            badForVideo.getOrPut(videoId) { ConcurrentHashMap() }[info.client] = clock()
+            // 403 на ещё не истёкшей ссылке — клиент «виноват»; обычное истечение клиента не штрафует
+            if (info.expiresAtMs > clock()) {
+                health.recordLateFailure(info.client)
+                badForVideo.getOrPut(videoId) { ConcurrentHashMap() }[info.client] = clock()
+            }
         }
     }
 
@@ -259,6 +282,8 @@ class StreamResolverImpl(
         private val EXPIRE_PARAM = Regex("[?&]expire=(\\d+)")
         private const val SAFETY_MS = 5 * 60_000L
         private const val DEFAULT_TTL_MS = 3 * 3600_000L
+        const val RESOLVE_TIMEOUT_MS = 20_000L
+        const val ALT_TTL_MS = 7L * 24 * 3600_000L
         private const val BAD_TTL_MS = 10 * 60_000L
     }
 }

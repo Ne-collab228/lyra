@@ -70,10 +70,15 @@ class PlaybackService : MediaSessionService() {
 
     private inner class SessionCallback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                .add(SessionCommand(PlayerControllerImpl.ACTION_LIKE, Bundle.EMPTY))
-                .add(SessionCommand(PlayerControllerImpl.ACTION_DISLIKE, Bundle.EMPTY))
-                .build()
+            // Кастомные LIKE/DISLIKE — только своему приложению и системному уведомлению; остальным — транспорт.
+            android.util.Log.d(TAG, "onConnect: " + controller.packageName)
+            val trusted = controller.packageName == packageName || session.isMediaNotificationController(controller)
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().apply {
+                if (trusted) {
+                    add(SessionCommand(PlayerControllerImpl.ACTION_LIKE, Bundle.EMPTY))
+                    add(SessionCommand(PlayerControllerImpl.ACTION_DISLIKE, Bundle.EMPTY))
+                }
+            }.build()
             // Очередь меняет только наше приложение (PlayerController), внешним контроллерам — транспорт.
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
                 .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
@@ -88,6 +93,9 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            android.util.Log.d(TAG, "onCustomCommand: " + controllerInfo.packageName)
+            val trusted = controllerInfo.packageName == packageName || session.isMediaNotificationController(controllerInfo)
+            if (!trusted) return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
             when (customCommand.customAction) {
                 PlayerControllerImpl.ACTION_LIKE -> controller.toggleLikeCurrent()
                 PlayerControllerImpl.ACTION_DISLIKE -> controller.dislikeCurrent()
@@ -112,3 +120,5 @@ class PlaybackService : MediaSessionService() {
         }
     }
 }
+
+private const val TAG = "PlaybackService"

@@ -80,15 +80,19 @@ class DownloadRepositoryImpl @Inject constructor(
         // Автоскачивание лайкнутых.
         scope.launch {
             bus.events.filterIsInstance<PlaybackEvent.Liked>().collect { e ->
-                val s = settings.settings.value
-                if (s.autoDownloadLiked) download(listOf(e.track), s.downloadQuality ?: AudioQuality.HIGH)
+                com.volna.music.player.safelySuspend(TAG) {
+                    val s = settings.settings.value
+                    if (s.autoDownloadLiked) download(listOf(e.track), s.downloadQuality ?: AudioQuality.HIGH)
+                }
             }
         }
         // «Только Wi-Fi» поменялось: у поставленных в очередь работ пересоздаём ограничения.
         scope.launch {
             settings.settings.map { it.downloadWifiOnly }.distinctUntilChanged().drop(1).collect {
-                withContext(Dispatchers.IO) {
-                    dao.all().filter { it.status == "QUEUED" || it.status == "DOWNLOADING" }.forEach { enqueue(it.videoId, replace = true) }
+                com.volna.music.player.safelySuspend(TAG) {
+                    withContext(Dispatchers.IO) {
+                        dao.all().filter { it.status == "QUEUED" || it.status == "DOWNLOADING" }.forEach { enqueue(it.videoId, replace = true) }
+                    }
                 }
             }
         }
@@ -228,6 +232,7 @@ class DownloadRepositoryImpl @Inject constructor(
 
     companion object {
         const val WORK_TAG = "volna_download"
+        private const val TAG = "DownloadRepo"
         fun workName(videoId: String) = "download:$videoId"
     }
 }

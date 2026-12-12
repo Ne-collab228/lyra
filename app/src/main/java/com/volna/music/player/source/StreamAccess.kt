@@ -25,6 +25,35 @@ data class StreamTicket(
     val expiresAtMs: Long = 0L,
 )
 
+/**
+ * Качество, зафиксированное на время «жизни» трека: при смене Wi-Fi↔мобильная внутри трека
+ * повторные open() не должны выбирать другой itag (смещение/ключ кэша относятся к прежнему).
+ * Небольшой LRU: старые треки вытесняются, закреплённое значение живёт не дольше [ttlMs].
+ */
+class QualityPins(
+    private val maxSize: Int = 4,
+    private val ttlMs: Long = 10 * 60_000L,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private class Pin(val quality: AudioQuality, val at: Long)
+
+    private val map = object : LinkedHashMap<String, Pin>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pin>?) = size > maxSize
+    }
+
+    @Synchronized
+    fun get(videoId: String, pick: () -> AudioQuality): AudioQuality {
+        val now = clock()
+        map[videoId]?.takeIf { now - it.at < ttlMs }?.let { return it.quality }
+        val q = pick()
+        map[videoId] = Pin(q, now)
+        return q
+    }
+
+    @Synchronized
+    fun release(videoId: String) { map.remove(videoId) }
+}
+
 /** Трек не скачан, а сети нет. */
 class NoStreamException(val videoId: String, cause: Throwable? = null) :
     IOException("Нет сети, трек не скачан", cause)
@@ -39,7 +68,30 @@ class StreamAccess @Inject constructor(
     private val downloads: DownloadRepository,
     private val network: NetworkMonitor,
     private val settings: SettingsRepository,
+    private val streamCache: StreamCache,
 ) {
+    private val pins = QualityPins()
+    private val lastTickets = java.util.concurrent.ConcurrentHashMap<String, StreamTicket>()
+
+    /** Качество трека, зафиксированное при первом открытии. */
+    fun qualityFor(videoId: String): AudioQuality = pins.get(videoId) { currentQuality() }
+
+    fun rememberTicket(ticket: StreamTicket) { lastTickets[ticket.videoId] = ticket }
+
+    /**
+     * Офлайн: если трек целиком лежит в кэше стриминга (по последнему резолву videoId:itag) — билет для проигрывания из кэша.
+     * Вызывается с потока загрузки (кэш создаётся лениво).
+     */
+    fun offlineCachedTicket(videoId: String): StreamTicket? {
+        val ticket = lastTickets[videoId] ?: return null
+        val cache = streamCache.cache
+        val key = "$videoId:${ticket.itag}"
+        val total = ticket.totalLength
+            ?: androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key)).takeIf { it > 0 }
+            ?: return null
+        return if (cache.isCached(key, 0, total)) ticket.copy(totalLength = total) else null
+    }
+
     fun currentQuality(): AudioQuality = StreamQualityPolicy.pick(settings.settings.value, network.isWifi.value)
 
     fun localFile(videoId: String): File? = runBlocking { downloads.localFile(videoId) }

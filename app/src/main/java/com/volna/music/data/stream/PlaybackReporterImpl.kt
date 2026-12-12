@@ -26,13 +26,18 @@ class PlaybackReporterImpl(
 
     private class Session(val cpn: String, val playbackUrl: String?, val watchtimeUrl: String?, val startedAtMs: Long, var lastPosMs: Long = 0)
 
+    internal val sessionCount: Int get() = sessions.size
+
     private val sessions = ConcurrentHashMap<String, Session>()
 
     override suspend fun reportStart(videoId: String) {
-        if (auth.state.value !is AuthState.LoggedIn) return
+        // Новый трек / выход из аккаунта: сессии прежних треков больше не нужны (иначе карта растёт, если reportEnd не пришёл).
+        if (auth.state.value !is AuthState.LoggedIn) { sessions.clear(); return }
+        sessions.keys.removeAll { it != videoId }
         try {
             val p = player.fetch(ClientVariant(Clients.WEB_REMIX, true), videoId).parsed ?: return
             val s = Session(newCpn(), p.videostatsPlaybackUrl, p.videostatsWatchtimeUrl, clock())
+            sessions.keys.removeAll { it != videoId }
             sessions[videoId] = s
             s.playbackUrl?.let { get(it, buildPlaybackQuery(s.cpn)) }
         } catch (e: CancellationException) {
@@ -49,7 +54,7 @@ class PlaybackReporterImpl(
     }
 
     private suspend fun watchtime(videoId: String, positionMs: Long, final: Boolean) {
-        if (auth.state.value !is AuthState.LoggedIn) return
+        if (auth.state.value !is AuthState.LoggedIn) { sessions.clear(); return }
         val s = sessions[videoId] ?: return
         val base = s.watchtimeUrl ?: return
         try {
