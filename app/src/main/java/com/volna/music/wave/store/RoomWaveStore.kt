@@ -29,7 +29,7 @@ class RoomWaveStore @Inject constructor(private val db: WaveDatabase) : WaveStor
     private val json = Json
 
     override suspend fun loadProfile(): ProfileSnapshot {
-        val cells = dao.allAffinity().associate { CellKey(it.key, it.ctxBucket) to Cell(it.pos, it.neg, it.strongNeg, it.lastUpdated, it.events) }
+        val cells = dao.allAffinity().associate { CellKey(it.key, it.ctxBucket) to Cell(it.pos, it.neg, it.strongNeg, it.lastUpdated, it.events, it.evStamp) }
         val artists = dao.allArtists().associate {
             it.artistId to ArtistState(it.name, it.playCount, it.likedTracks, it.dislikeCount, it.dislikedAt, it.lastPlayedAt, it.libraryImported)
         }
@@ -44,7 +44,7 @@ class RoomWaveStore @Inject constructor(private val db: WaveDatabase) : WaveStor
         if (delta.isEmpty) return
         val now = System.currentTimeMillis()
         db.withTransaction {
-            dao.upsertAffinity(delta.cells.map { (k, c) -> AffinityEntity(k.key, k.bucket, c.pos, c.neg, c.strongNeg, c.lastUpdated, c.events) })
+            dao.upsertAffinity(delta.cells.map { (k, c) -> AffinityEntity(k.key, k.bucket, c.pos, c.neg, c.strongNeg, c.lastUpdated, c.events, c.evStamp) })
             dao.upsertArtists(delta.artists.map { (id, a) -> ArtistEntity(id, a.name, null, a.plays, a.likedTracks, a.dislikeCount, a.dislikedAt, a.lastPlayedAt, a.libraryImported) })
             dao.upsertTrackStats(delta.tracks.map { (id, t) -> TrackStatEntity(id, t.normKey, t.plays, t.completions, t.skips, t.liked, t.lastPlayedAt, t.imported) })
             dao.upsertBans(delta.bans.map { (k, until) -> BanEntity(k, until, now) })
@@ -108,6 +108,19 @@ class RoomWaveStore @Inject constructor(private val db: WaveDatabase) : WaveStor
         dao.pruneTracks(olderThan)
         dao.pruneOrphanTags()
     }
+
+    override suspend fun saveRadioEdges(lists: Map<String, List<String>>, at: Long) {
+        if (lists.isEmpty()) return
+        db.withTransaction {
+            for (chunk in lists.keys.chunked(400)) dao.deleteEdgesOf(chunk)
+            dao.insertEdges(lists.flatMap { (seed, ns) -> ns.mapIndexed { i, n -> RadioEdgeEntity(seed, n, i, at) } })
+        }
+    }
+
+    override suspend fun loadRadioEdges(minAt: Long): Map<String, List<String>> =
+        dao.edges(minAt).groupBy({ it.seedId }, { it.neighborId })
+
+    override suspend fun pruneRadioEdges(olderThan: Long) = dao.pruneEdges(olderThan)
 
     override suspend fun saveSession(s: SessionSnapshot) {
         db.withTransaction {

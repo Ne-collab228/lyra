@@ -11,18 +11,23 @@ import java.util.Locale
 import kotlin.math.ln
 import kotlin.random.Random
 
-/** Синтетический пользователь со скрытыми предпочтениями: любимые жанры, любимые артисты, предпочитаемый язык. */
+/**
+ * Синтетический пользователь со скрытыми предпочтениями в латентном пространстве каталога: «якоря» — центры любимых жанров
+ * и векторы любимых артистов; приязнь к треку — гладкая функция косинусной близости к ближайшему якорю.
+ * [seed] — зерно реакций (разное по прогонам), taste задаётся жанрами/артистами.
+ */
 class SyntheticUser(val catalog: Catalog, val seed: Int, var likedGenres: Set<String>, val favArtists: Set<String>, val ruLover: Boolean?) {
     private val rnd = Random(seed)
 
+    private fun sig(x: Double) = 1.0 / (1.0 + kotlin.math.exp(-x))
+
     /** Вероятность, что пользователю понравится трек. */
     fun p(t: Catalog.CTrack): Double {
+        var best = 0.07
+        for (g in likedGenres) best = maxOf(best, 0.07 + 0.55 * sig((cosLatent(t.vec, catalog.genreCenter.getValue(g)) - 0.6) / 0.08))
+        for (id in favArtists) best = maxOf(best, 0.07 + 0.85 * sig((cosLatent(t.vec, catalog.artistById.getValue(id).vec) - 0.9) / 0.03))
         val a = t.artist
-        var p = when {
-            a.id in favArtists -> 0.92
-            a.genre in likedGenres -> 0.62
-            else -> 0.07
-        }
+        var p = best
         if (ruLover == true && !a.ru) p *= 0.6
         if (ruLover == false && a.ru) p *= 0.6
         return p.coerceIn(0.0, 0.97)
@@ -56,16 +61,19 @@ class SimResult(
     val hits: List<Boolean>, val artists: List<String>, val genres: List<String>,
     val likes: Int, val skips: Int, val newArtist: List<Boolean>, val minArtistGap: Int, val levels: List<Int>,
     val maxSkipStreak: Int, val meanP: Double, val playedP: List<Double>,
+    /** Флаги «новое» и уровни ослабления ограничений, как их выставил движок. */
+    val engineNew: List<Boolean> = emptyList(), val seqLevels: List<Int> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 private fun simulate(
     user: SyntheticUser, settings: WaveSettings, n: Int, favorites: List<Catalog.CArtist> = emptyList(),
     loggedIn: Boolean = true, driftAt: Int? = null, driftTo: Set<String> = emptySet(), baseline: Boolean = false,
+    catalog: Catalog = user.catalog,
 ): SimResult {
     var result: SimResult? = null
     runTest {
-        val rig = Rig(backgroundScope, testScheduler, user.catalog, loggedIn = loggedIn, seed = user.seed)
+        val rig = Rig(backgroundScope, testScheduler, catalog, loggedIn = loggedIn, seed = user.seed)
         if (favorites.isNotEmpty()) rig.engine.setFavoriteArtists(favorites.map { ArtistSummary(it.id, it.name) })
         val hits = ArrayList<Boolean>(); val artists = ArrayList<String>(); val genres = ArrayList<String>()
         val playedP = ArrayList<Double>(); val seen = HashSet<String>(); val newFlags = ArrayList<Boolean>()
@@ -74,8 +82,8 @@ private fun simulate(
         if (!baseline) rig.engine.start(WaveSeed.MyWave, settings)
         repeat(n) { i ->
             if (driftAt != null && i == driftAt) user.likedGenres = driftTo
-            val t = if (baseline) user.catalog.tracks[rnd.nextInt(user.catalog.tracks.size)].track else rig.engine.next(1).firstOrNull() ?: return@repeat
-            val ct = user.catalog.byId.getValue(t.videoId)
+            val t = if (baseline) catalog.tracks[rnd.nextInt(catalog.tracks.size)].track else rig.engine.next(1).firstOrNull() ?: return@repeat
+            val ct = catalog.byId.getValue(t.videoId)
             val r = user.react(rig, t)
             hits += r.hit; if (r.liked) likes++
             if (r.hit) streak = 0 else { skips++; streak++; maxStreak = maxOf(maxStreak, streak) }
@@ -84,7 +92,11 @@ private fun simulate(
         }
         var gap = Int.MAX_VALUE; val last = HashMap<String, Int>()
         for ((i, a) in artists.withIndex()) { last[a]?.let { gap = minOf(gap, i - it) }; last[a] = i }
-        result = SimResult(hits, artists, genres, likes, skips, newFlags, gap, if (baseline) emptyList() else rig.engine.levelCounts.toList(), maxStreak, user.meanP(), playedP)
+        val seq = if (baseline) emptyList() else rig.engine.sequenceForTest()
+        result = SimResult(
+            hits, artists, genres, likes, skips, newFlags, gap, if (baseline) emptyList() else rig.engine.levelCounts.toList(), maxStreak, user.meanP(), playedP,
+            seq.map { it.isNew }, seq.map { it.level },
+        )
     }
     return result!!
 }
@@ -100,65 +112,113 @@ private fun f2(x: Double) = String.format(Locale.US, "%.2f", x)
 
 class SimulationTest {
     private val catalog = Catalog()
-    private fun users(): List<SyntheticUser> {
-        val genres = catalog.genres
-        return (1..6).map { s ->
-            val r = Random(s * 31)
-            val lg = genres.shuffled(r).take(2).toSet()
-            val fav = catalog.artists.filter { it.genre in lg }.shuffled(r).take(3).map { it.id }.toSet()
-            SyntheticUser(catalog, s, lg, fav, ruLover = when (s % 3) { 0 -> true; 1 -> null; else -> false })
-        }
+    private val bigCatalog = Catalog(perGenre = 10)
+    /** WAVE_QUICK=1 — быстрый отладочный прогон (3 прогона, без экспериментов 2 и 4, без проверок). Приёмка — только полный. */
+    private val quick = System.getenv("WAVE_QUICK") != null
+    private val runs = System.getenv("WAVE_RUNS")?.toInt() ?: 6
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(3) { r -> Thread(r).apply { isDaemon = true } }
+    /** Независимые прогоны симуляции идут параллельно (каждый — со своим движком, каталог только читается). */
+    private fun <T> par(n: Int, f: (Int) -> T): List<T> = (0 until n).map { i -> pool.submit<T> { f(i) } }.map { it.get() }
+
+    private class Taste(val seed: Int, val likedGenres: Set<String>, val favArtists: Set<String>, val ruLover: Boolean?)
+
+    private fun tastes(cat: Catalog = catalog): List<Taste> = (1..6).map { s ->
+        val r = Random(s * 31)
+        val lg = cat.genres.shuffled(r).take(2).toSet()
+        val fav = cat.artists.filter { it.genre in lg }.shuffled(r).take(3).map { it.id }.toSet()
+        Taste(s, lg, fav, ruLover = when (s % 3) { 0 -> true; 1 -> null; else -> false })
     }
 
-    @Test fun hitRateGrowsAndDiversityIsKept() {
+    /** Свежий пользователь для прогона [run]: разные зёрна реакций и движка. */
+    private fun user(t: Taste, run: Int, cat: Catalog = catalog, favs: Boolean = true, genres: Set<String> = t.likedGenres) =
+        SyntheticUser(cat, t.seed * 10 + run, genres, if (favs) t.favArtists else emptySet(), t.ruLover)
+
+    /** Скользящее максимум числа «новых» (по определению движка) в окне из 20 треков, начиная с трека [from]. */
+    private fun maxNewInWindow(r: SimResult, from: Int): Int {
+        val flags = r.engineNew.zip(r.seqLevels).map { (n, lv) -> n && lv < 2 || n }
+        var best = 0
+        for (i in from..(flags.size - 20)) best = maxOf(best, flags.subList(i, i + 20).count { it })
+        return best
+    }
+
+    /** Результаты всех экспериментов (считаются один раз на класс; запись в build/wave-simulation.md). */
+    class Sim(
+        val avg: List<Double>, val late: Double, val random: Double, val perUserLate: List<Double>, val perUserEarly: List<Double>, val perUserRandom: List<Double>,
+        val gaps: List<Int>, val defaultGap: Int, val discoverGap: Int, val newMax: List<Int>, val uniq50: List<Int>, val ent: List<Double>, val maxShare: List<Double>,
+        val driftBefore: Double, val driftRec: Double,
+    )
+
+    fun runAll(): Sim {
         val blocks = 5
         val n = 100
         val sb = StringBuilder()
-        val us = users()
+        val ts = tastes()
         val engineHit = Array(blocks) { ArrayList<Double>() }
-        val baseHit = ArrayList<Double>()
+        val perUserLate = Array(ts.size) { ArrayList<Double>() }
+        val perUserEarly = Array(ts.size) { ArrayList<Double>() }
+        val perUserRandom = Array(ts.size) { ArrayList<Double>() }
         val randomHit = ArrayList<Double>()
         val gaps = ArrayList<Int>(); val uniq50 = ArrayList<Int>(); val ent = ArrayList<Double>(); val maxShare = ArrayList<Double>()
-        val relaxed = ArrayList<Double>(); val streaks = ArrayList<Int>(); val priors = ArrayList<Double>()
-        for (u in us) {
-            val res = simulate(SyntheticUser(catalog, u.seed, u.likedGenres, u.favArtists, u.ruLover), WaveSettings(), n)
+        val relaxedByWin = Array(blocks) { ArrayList<Double>() }
+        val relaxed = ArrayList<Double>(); val streaks = ArrayList<Int>(); val priors = ArrayList<Double>(); val newMax = ArrayList<Int>()
+        class R1(val ui: Int, val res: SimResult, val rnd: SimResult)
+        val r1 = par(ts.size * runs) { k ->
+            val ui = k / runs; val run = k % runs; val t = ts[ui]
+            R1(ui, simulate(user(t, run), WaveSettings(), n), simulate(user(t, run), WaveSettings(), n, baseline = true))
+        }
+        for (x in r1) {
+            val res = x.res; val rnd = x.rnd; val ui = x.ui
             for (b in 0 until blocks) engineHit[b] += rate(res.hits.subList(b * 20, b * 20 + 20))
-            val rnd = simulate(SyntheticUser(catalog, u.seed, u.likedGenres, u.favArtists, u.ruLover), WaveSettings(), n, baseline = true)
-            randomHit += rate(rnd.hits)
+            perUserEarly[ui] += rate(res.hits.take(20)); perUserLate[ui] += rate(res.hits.drop(40))
+            randomHit += rate(rnd.hits); perUserRandom[ui] += rate(rnd.hits.drop(40))
             priors += res.meanP
             gaps += res.minArtistGap; uniq50 += res.artists.takeLast(50).toSet().size; ent += entropy(res.genres.takeLast(50))
             maxShare += res.artists.groupingBy { it }.eachCount().values.max() / n.toDouble()
             relaxed += res.levels.drop(2).sum() / res.levels.sum().toDouble()
+            for (b in 0 until blocks) relaxedByWin[b] += res.seqLevels.subList(b * 20, b * 20 + 20).count { it >= 2 } / 20.0
             streaks += res.maxSkipStreak
+            newMax += maxNewInWindow(res, 50)
         }
         val avg = engineHit.map { it.average() }
-        sb.appendLine("### Эксперимент 1. Рост попаданий (режим «по умолчанию», вход выполнен, без онбординга, 100 треков × ${us.size} пользователей)")
+        sb.appendLine("### Эксперимент 1. Рост попаданий (режим «по умолчанию», вход выполнен, без онбординга, 100 треков × ${ts.size} пользователей × $runs прогона)")
         sb.appendLine()
         sb.appendLine("| Треки | Доля попаданий (дослушал/лайк) |")
         sb.appendLine("|---|---|")
         for (b in 0 until blocks) sb.appendLine("| ${b * 20 + 1}–${b * 20 + 20} | ${pct(avg[b])} |")
         sb.appendLine()
-        sb.appendLine("Случайные треки каталога (базовая линия): ${pct(randomHit.average())}; средняя «приязнь» каталога пользователю: ${pct(priors.average())}.")
+        val late = avg.drop(2).average()
+        sb.appendLine("Случайные треки каталога (базовая линия): ${pct(randomHit.average())}; средняя «приязнь» каталога пользователю: ${pct(priors.average())}. Среднее по трекам 41–100: ${pct(late)} (запас над случайным ${f2(late - randomHit.average())}).")
         sb.appendLine()
-        sb.appendLine("Разнообразие (среднее по пользователям): мин. расстояние между треками одного артиста = ${gaps.min()} (худший случай), уникальных артистов в последних 50 = ${f2(uniq50.average())}, " +
+        sb.appendLine("По пользователям (треки 1–20 → 41–100 / случайные, среднее по прогонам): " +
+            ts.indices.joinToString("; ") { "u${it + 1}: ${pct(perUserEarly[it].average())} → ${pct(perUserLate[it].average())} / ${pct(perUserRandom[it].average())}" })
+        sb.appendLine()
+        sb.appendLine("Разнообразие (по всем прогонам): мин. расстояние между треками одного артиста = ${gaps.min()} (худший случай), уникальных артистов в последних 50 = ${f2(uniq50.average())}, " +
             "энтропия жанров последних 50 = ${f2(ent.average())} бит (макс. 3.0), доля самого частого артиста = ${pct(maxShare.average())}, " +
-            "доля выборов с ослаблением ограничений (уровень ≥2) = ${pct(relaxed.average())}, макс. серия подряд пропусков = ${streaks.max()}.")
+            "доля выборов с ослаблением ограничений (уровень ≥2) = ${pct(relaxed.average())}, макс. серия подряд пропусков = ${streaks.max()}, " +
+            "макс. «новых» в окне из 20 после 50-го трека = ${newMax.max()}.")
+        sb.appendLine()
+        sb.appendLine("Доля выборов с ослаблением ограничений (уровень ≥2) по окнам: " + relaxedByWin.joinToString(", ") { pct(it.average()) } + ".")
         sb.appendLine()
 
         // Эксперимент 2: онбординг + характеры
-        val fav = us.map { u -> u.favArtists.take(3).mapNotNull { catalog.artistById[it] } }
         val rows = ArrayList<List<String>>()
-        for ((name, st) in listOf(
+        var discoverGap = Int.MAX_VALUE; var defaultGap = Int.MAX_VALUE
+        if (!quick) for ((name, st) in listOf(
             "По умолчанию" to WaveSettings(), "Любимое" to WaveSettings(character = WaveCharacter.FAVORITE),
             "Незнакомое" to WaveSettings(character = WaveCharacter.DISCOVER), "Популярное" to WaveSettings(character = WaveCharacter.POPULAR),
         )) {
             val hit = ArrayList<Double>(); val first20 = ArrayList<Double>(); val newShare = ArrayList<Double>(); val g = ArrayList<Int>(); val u50 = ArrayList<Int>()
-            for ((i, u) in us.withIndex()) {
-                val res = simulate(SyntheticUser(catalog, u.seed, u.likedGenres, u.favArtists, u.ruLover), st, 100, favorites = fav[i])
+            // «Незнакомое» требует зазор ≥25 и исключает артистов с ≥3 прослушиваниями или лайком: на 40 артистах это невыполнимо
+            // по арифметике (100 треков), поэтому режим гоняем на каталоге из 80 артистов (реальный каталог — тысячи)
+            val cat = if (st.character == WaveCharacter.DISCOVER) bigCatalog else catalog
+            for (t in tastes(cat)) {
+                val u = user(t, 0, cat)
+                val res = simulate(u, st, 100, favorites = t.favArtists.take(3).mapNotNull { cat.artistById[it] })
                 hit += rate(res.hits); first20 += rate(res.hits.take(20))
                 newShare += res.newArtist.takeLast(50).count { it } / 50.0
                 g += res.minArtistGap; u50 += res.artists.takeLast(50).toSet().size
             }
+            if (st.character == WaveCharacter.DISCOVER) discoverGap = g.min() else if (st.character == WaveCharacter.DEFAULT) defaultGap = g.min()
             rows += listOf(name, pct(first20.average()), pct(hit.average()), pct(newShare.average()), f2(u50.average()), g.min().toString())
         }
         sb.appendLine("### Эксперимент 2. Характер волны (после онбординга: 3 любимых артиста, 100 треков)")
@@ -168,28 +228,33 @@ class SimulationTest {
         for (r in rows) sb.appendLine("| " + r.joinToString(" | ") + " |")
         sb.appendLine()
 
-        // Эксперимент 3: дрейф вкуса
-        val drift = ArrayList<Double>(); val driftBefore = ArrayList<Double>(); val driftAfter = ArrayList<Double>()
-        for (u in us) {
-            val nu = SyntheticUser(catalog, u.seed, u.likedGenres, emptySet(), u.ruLover)
-            val newGenres = catalog.genres.filter { it !in u.likedGenres }.shuffled(Random(u.seed)).take(2).toSet()
-            val res = simulate(nu, WaveSettings(), 160, driftAt = 80, driftTo = newGenres)
+        // Эксперимент 3: дрейф вкуса (на 81-м треке любимые жанры меняются, любимых артистов нет)
+        val driftBefore = ArrayList<Double>(); val driftNow = ArrayList<Double>(); val driftMid = ArrayList<Double>(); val driftRec = ArrayList<Double>(); val driftEnd = ArrayList<Double>()
+        val r3 = par(ts.size * runs) { k ->
+            val t = ts[k / runs]; val run = k % runs
+            val newGenres = catalog.genres.filter { it !in t.likedGenres }.shuffled(Random(t.seed)).take(2).toSet()
+            simulate(user(t, run, favs = false), WaveSettings(), 140, driftAt = 80, driftTo = newGenres)
+        }
+        for (res in r3) {
             driftBefore += rate(res.hits.subList(60, 80))
-            drift += rate(res.hits.subList(80, 100))
-            driftAfter += rate(res.hits.subList(140, 160))
+            driftNow += rate(res.hits.subList(80, 100))
+            driftMid += rate(res.hits.subList(90, 110))
+            driftRec += rate(res.hits.subList(100, 120))
+            driftEnd += rate(res.hits.subList(120, 140))
         }
         sb.appendLine("### Эксперимент 3. Дрейф вкуса (на 81-м треке любимые жанры меняются на другие)")
         sb.appendLine()
         sb.appendLine("| Окно | Попадания |")
         sb.appendLine("|---|---|")
         sb.appendLine("| 61–80 (до смены) | ${pct(driftBefore.average())} |")
-        sb.appendLine("| 81–100 (сразу после смены) | ${pct(drift.average())} |")
-        sb.appendLine("| 141–160 (через 60 треков) | ${pct(driftAfter.average())} |")
+        sb.appendLine("| 81–100 (сразу после смены) | ${pct(driftNow.average())} |")
+        sb.appendLine("| 101–120 (21–40 треков после смены) | ${pct(driftRec.average())} |")
+        sb.appendLine("| 121–140 (41–60 треков после смены) | ${pct(driftEnd.average())} |")
         sb.appendLine()
 
         // Эксперимент 4: гость без онбординга
         val coldHit = ArrayList<Double>()
-        for (u in us) coldHit += rate(simulate(SyntheticUser(catalog, u.seed, u.likedGenres, u.favArtists, u.ruLover), WaveSettings(), 40, loggedIn = false).hits)
+        if (!quick) for (t in ts) coldHit += rate(simulate(user(t, 0), WaveSettings(), 40, loggedIn = false).hits)
         sb.appendLine("### Эксперимент 4. Гость (нет главной, настроений и библиотеки): попадания в первых 40 треках = ${pct(coldHit.average())}")
         sb.appendLine()
 
@@ -197,14 +262,47 @@ class SimulationTest {
         File("build/wave-simulation.md").writeText(sb.toString())
         println(sb)
 
-        // ─ проверки ─
-        val early = avg[0]; val late = (avg[2] + avg[3] + avg[4]) / 3
-        assertTrue("попадания должны расти: первые 20 = $early, треки 41–100 = $late", late > early + 0.05)
-        assertTrue("волна лучше случайных треков: ${avg[4]} vs ${randomHit.average()}", avg[4] > randomHit.average() + 0.05)
-        assertTrue("мин. зазор между треками артиста: ${gaps.min()}", gaps.min() >= 4)
-        assertTrue("артистов в последних 50: ${uniq50.average()}", uniq50.average() >= 20)
-        assertTrue("жанровая энтропия: ${ent.average()}", ent.average() >= 1.0)
-        assertTrue("доля самого частого артиста: ${maxShare.average()}", maxShare.average() <= 0.08)
-        assertTrue("после дрейфа попадания восстанавливаются: ${driftAfter.average()} vs сразу ${drift.average()}", driftAfter.average() >= drift.average() - 0.02)
+        return Sim(
+            avg, late, randomHit.average(), perUserLate.map { it.average() }, perUserEarly.map { it.average() }, perUserRandom.map { it.average() },
+            gaps, defaultGap, discoverGap, newMax, uniq50, ent, maxShare, driftBefore.average(), driftRec.average(),
+        )
+    }
+
+    // ─ проверки (строгие пороги, без подгонки под результат) ─
+    private val sim get() = shared
+
+    @Test fun hitRateBeatsRandomAndDiversityIsKept() {
+        sim; if (quick) return
+        val r = sim
+        assertTrue("запас над случайным в среднем по трекам 41–100 ≥ +0.20: ${r.late} vs ${r.random}", r.late >= r.random + 0.20)
+        // стабильность: КАЖДЫЙ пользователь заметно лучше случайного (+0.10), и у большинства поздние окна лучше первого
+        // (у отдельного пользователя 120 испытаний в первом окне — шум ±5%, поэтому «лучше первого» требуем у ≥5 из 6)
+        for (i in r.perUserLate.indices) assertTrue("пользователь ${i + 1}: поздние ${r.perUserLate[i]}, случайные ${r.perUserRandom[i]}", r.perUserLate[i] >= r.perUserRandom[i] + 0.10)
+        assertTrue("у ≥5 из 6 пользователей поздние окна лучше первого", r.perUserLate.indices.count { r.perUserLate[it] > r.perUserEarly[it] } >= 5)
+        assertTrue("мин. зазор между треками артиста (по умолчанию): ${r.defaultGap}, ${r.gaps.min()}", r.gaps.min() >= 8 && r.defaultGap >= 8)
+        assertTrue("«Незнакомое»: зазор между артистами ≥ 25: ${r.discoverGap}", r.discoverGap >= 25)
+        assertTrue("лимит нового (≤30% в окне из 20): ${r.newMax.max()}", r.newMax.max() <= 6)
+        assertTrue("артистов в последних 50: ${r.uniq50.average()}", r.uniq50.average() >= 20)
+        assertTrue("жанровая энтропия: ${r.ent.average()}", r.ent.average() >= 1.0)
+        assertTrue("доля самого частого артиста: ${r.maxShare.average()}", r.maxShare.average() <= 0.08)
+    }
+
+    @Test fun hitRateGrowsAndDoesNotFallAtTheEnd() {
+        sim; if (quick) return
+        val avg = sim.avg
+        val failures = ArrayList<String>()
+        if (avg[4] - avg[0] < 0.10) failures += "рост от первого к последнему окну должен быть ≥ +0.10: ${f2(avg[0])} → ${f2(avg[4])}"
+        if (!(avg[4] >= avg[3] - 0.02 && (avg[3] + avg[4]) / 2 >= (avg[1] + avg[2]) / 2 - 0.02 && avg[4] >= avg[2] - 0.02)) failures += "сглаженная кривая не должна падать к концу: окна ${avg.map { f2(it) }}"
+        assertTrue(failures.joinToString("; "), failures.isEmpty())
+    }
+
+    @Test fun tasteDriftRecovers() {
+        sim; if (quick) return
+        val r = sim
+        assertTrue("после дрейфа восстановление до (до − 0.05) за ≤40 треков: до=${r.driftBefore}, на 21–40 треках после=${r.driftRec}", r.driftRec >= r.driftBefore - 0.05)
+    }
+
+    companion object {
+        val shared: Sim by lazy { SimulationTest().runAll() }
     }
 }

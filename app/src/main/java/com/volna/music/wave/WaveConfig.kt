@@ -91,7 +91,7 @@ data class WaveConfig(
     /** При заданных занятии/настроении/языке доля слотов MOOD (треки из плейлистов категорий) умножается на это. */
     val settingMoodBoost: Double = 4.0,
     /** Вес слота умножается на exp((качество класса − лучшее качество) / classQualityTemp); качество — среднее score топ-3 класса. */
-    val classQualityTemp: Double = 1.0,
+    val classQualityTemp: Double = 0.5,
     /** Тег из исключающих для занятия с весом выше этого — трек исключается (в спецификации 0.5; наши веса тегов мельче). */
     val activityExcludeMin: Double = 0.2,
     val tagWeightMoodPl: Double = 0.6,
@@ -103,14 +103,18 @@ data class WaveConfig(
 
     // ───── выбор трека ─────
     val topK: Int = 15,
-    val epsilon: Double = 0.05,
-    val epsilonPool: Int = 100,
+    /** ε-исследование убывает с уверенностью профиля: ε = max(epsilonMin, epsilon·(1 − totalEvents/matureEvents)). */
+    val epsilon: Double = 0.12,
+    val epsilonPool: Int = 40,
     val mmrLambda: Double = 0.35,
     val mmrWindow: Int = 5,
     val artistGapDefault: Int = 8,
     val artistGapDiscover: Int = 25,
     val artistMaxInWindow: Int = 3,
     val artistWindow: Int = 30,
+    /** Не более [artistMaxInLongWindow] треков одного артиста в окне [artistLongWindow] (доля самого частого артиста ≤ 7%). */
+    val artistLongWindow: Int = 50,
+    val artistMaxInLongWindow: Int = 99,
     val albumGap: Int = 15,
     val recentTracksGap: Int = 200,
     val recentDays: Int = 7,
@@ -119,6 +123,8 @@ data class WaveConfig(
     val newWindow: Int = 20,
     val newMaxShare: Double = 0.3,
     val newMaxInRow: Int = 2,
+    /** С какого трека сессии действует лимит доли нового в окне, даже если профиль ещё «холодный». */
+    val newWindowRuleFromTrack: Int = 10_000,
     val anchorWindow: Int = 8,
     val anchorAffinity: Double = 0.5,
     val familiarAffinity: Double = 0.4,
@@ -162,6 +168,10 @@ data class WaveConfig(
     val importHistoryWeight: Double = 0.5,
     val importHistoryLimit: Int = 200,
     val importLikedLimit: Int = 300,
+    /** Повторный импорт раньше этого интервала — no-op (импорт вызывается при каждом открытии приложения). */
+    val importMinIntervalMs: Long = 60_000,
+    /** Полная сверка лайков (все страницы, снятие снятых в YouTube) — не чаще, чем раз в столько минут. */
+    val importFullSyncMinutes: Int = 360,
     val importLibraryArtistWeight: Double = 1.0,
 
     // ───── кандидаты (2.3) ─────
@@ -188,7 +198,46 @@ data class WaveConfig(
     // ───── прочее ─────
     /** Доверие к источнику (0..1) по характеру: A_src · SourcePrior. */
     val sourcePriors: Map<WaveCharacter, Map<CandSource, Double>> = defaultSourcePriors,
+    /** Параметры обучения (граф радио, затухание по событиям, исследование) — отдельным классом из-за лимита JVM на число аргументов. */
+    val learn: WaveLearning = WaveLearning(),
 ) {
+    val halfLifePosEvents get() = learn.halfLifePosEvents
+    val halfLifeNegEvents get() = learn.halfLifeNegEvents
+    val posCap get() = learn.posCap
+    val aGraph get() = learn.aGraph
+    val graphRankTau get() = learn.graphRankTau
+    val graphCoMember get() = learn.graphCoMember
+    val graphScale get() = learn.graphScale
+    val graphTrackScale get() = learn.graphTrackScale
+    val graphSessionBoost get() = learn.graphSessionBoost
+    val radioGraphMaxSeeds get() = learn.radioGraphMaxSeeds
+    val radioGraphTtlDays get() = learn.radioGraphTtlDays
+    val aSessArt get() = learn.aSessArt
+    val sessionEvidenceLambda get() = learn.sessionEvidenceLambda
+    val sessionEvidenceScale get() = learn.sessionEvidenceScale
+    val failedSeedMinSkips get() = learn.failedSeedMinSkips
+    val failedSeedRate get() = learn.failedSeedRate
+    val failedSeedPenalty get() = learn.failedSeedPenalty
+    val epsilonMin get() = learn.epsilonMin
+    val thompsonScale get() = learn.thompsonScale
+    val positiveReturnAfterTracks get() = learn.positiveReturnAfterTracks
+    val returnAffinity get() = learn.returnAffinity
+    val graphHalfLifeEvents get() = learn.graphHalfLifeEvents
+    val skipPosShrink get() = learn.skipPosShrink
+    val adjacentGraph get() = learn.adjacentGraph
+    val exploreMixDecay get() = learn.exploreMixDecay
+    val familiarGraph get() = learn.familiarGraph
+    val failMinOutcomes get() = learn.failMinOutcomes
+    val settingsHistoryFactor get() = learn.settingsHistoryFactor
+    val settingsExploreFactor get() = learn.settingsExploreFactor
+    val graphSettingsFactor get() = learn.graphSettingsFactor
+    val boostNeighbours get() = learn.boostNeighbours
+    val boostMinQuantile get() = learn.boostMinQuantile
+    val failHitRate get() = learn.failHitRate
+    val epsilonFailing get() = learn.epsilonFailing
+    val failExploreBoost get() = learn.failExploreBoost
+    val outcomeAlpha get() = learn.outcomeAlpha
+
     fun characterParams(c: WaveCharacter): CharacterParams = when (c) {
         WaveCharacter.FAVORITE -> CharacterParams(
             noveltyTarget = 0.10, temperature = 0.25,
@@ -290,4 +339,88 @@ private val defaultSourcePriors: Map<WaveCharacter, Map<CandSource, Double>> = m
         CandSource.LIB to 0.8, CandSource.R_TRK to 0.7, CandSource.R_ART to 0.6, CandSource.HOME to 0.6, CandSource.SEED to 0.7,
         CandSource.SIM_ART to 0.4, CandSource.MOOD to 0.4, CandSource.NEW to 0.4, CandSource.CHART to 0.3,
     ),
+)
+
+/**
+ * Обучение «Моей волны» поверх спецификации: граф соседства из радио YouTube (item-item), затухание по числу событий,
+ * сессионная память, исследование (ε, убывающий с уверенностью, и Thompson-шум по артистам), возврат любимого.
+ */
+data class WaveLearning(
+    /** Затухание по числу событий (полувремя в событиях профиля), перемножается с временным: за минуты симуляции время ничего не значит. */
+    val halfLifePosEvents: Double = 120.0,
+    val halfLifeNegEvents: Double = 240.0,
+    /** Потолок положительной части ячейки: без него аффинити насыщается (tanh) и профиль не может «переучиться». */
+    val posCap: Double = 12.0,
+    /** Вес графа радио (item-item): Σ по оценённым трекам вес ребра × оценка трека. */
+    val aGraph: Double = 1.5,
+    /** Дисконт ребра по рангу в радио: exp(−rank / tau). */
+    val graphRankTau: Double = 15.0,
+    /** Вес «со-членства»: оценённый трек в том же радио, что и кандидат. */
+    val graphCoMember: Double = 0.35,
+    /** Нормировка суммы графа: tanh(Σ / scale). */
+    val graphScale: Double = 1.0,
+    /** Оценка трека для графа: tanh(raw / scale). */
+    val graphTrackScale: Double = 2.0,
+    /** Вклад свежей сессионной оценки трека в оценку для графа. */
+    val graphSessionBoost: Double = 1.0,
+    val radioGraphMaxSeeds: Int = 800,
+    val radioGraphTtlDays: Int = 30,
+    /** Сессионное аффинити артиста (затухание по событиям): вес, λ на событие, масштаб. */
+    val aSessArt: Double = 0.8,
+    val sessionEvidenceLambda: Double = 0.93,
+    val sessionEvidenceScale: Double = 2.0,
+    /** «Провалившийся» seed: ≥ N пропусков и доля пропусков ≥ rate среди оценённых его треков. */
+    val failedSeedMinSkips: Int = 2,
+    val failedSeedRate: Double = 0.75,
+    val failedSeedPenalty: Double = 0.8,
+    val epsilonMin: Double = 0.02,
+    /** Thompson-шум по артистам: σ = thompsonScale / √(1 + прослушиваний артиста), затухает с уверенностью. */
+    val thompsonScale: Double = 0.35,
+    /** Лайкнутый трек в «Умном/Популярном» может вернуться через столько треков сессии. */
+    val positiveReturnAfterTracks: Int = 20,
+    /** Порог аффинити трека (кроме лайка), с которого он может вернуться. */
+    val returnAffinity: Double = 0.3,
+    /** Полураспад оценки трека в графе радио, в событиях профиля (свежесть важнее давности). */
+    val graphHalfLifeEvents: Double = 40.0,
+    /** Пропуск уменьшает положительную часть аффинити артиста: pos /= 1 + k·|w| (0 — выключено). */
+    val skipPosShrink: Double = 1.5,
+    /** Порог оценки графа, с которого кандидат (сосед понравившегося) относится к «смежным». */
+    val adjacentGraph: Double = 0.3,
+    /** Доля, на которую при полной уверенности профиля сокращаются исследовательские слоты смеси (novel/mood/new/chart). */
+    val exploreMixDecay: Double = 0.0,
+    /** Порог оценки графа, с которого предсказанно-любимый кандидат считается «знакомым» слотом. */
+    val familiarGraph: Double = 9.0,
+    /** «Профиль не работает»: скользящая доля попаданий (EMA, alpha) < failHitRate после ≥ failMinOutcomes треков → больше исследования. */
+    /** Буст радио после лайка/смены направления действует, только если трек в верхней доле скоров допустимых (квантиль). */
+    val boostMinQuantile: Double = 0.5,
+    /** Множитель веса аффинити артиста при заданных настроении/занятии/языке. */
+    val settingsHistoryFactor: Double = 0.2,
+    /** Множитель Thompson-шума при заданных настроении/занятии/языке: пользователь явно сказал, чего хочет. */
+    val settingsExploreFactor: Double = 0.3,
+    /** Множитель веса графа при заданных настроении/занятии/языке. */
+    val graphSettingsFactor: Double = 0.15,
+    /** Сколько ближайших соседей по радио трека считаются «его радио» для буста после лайка. */
+    val boostNeighbours: Int = 15,
+    val failMinOutcomes: Int = 8,
+    val failHitRate: Double = 0.3,
+    val outcomeAlpha: Double = 0.15,
+    val epsilonFailing: Double = 0.25,
+    val failExploreBoost: Double = 2.0,
+    /** Детектор смены вкуса (CUSUM по исходам знакомых/смежных выборов): доля попаданий «после смены», порог, мин. исходов. */
+    val changeRate: Double = 0.15,
+    val changeThreshold: Double = 3.5,
+    val changeMinOutcomes: Int = 12,
+    val changeRefractory: Int = 12,
+    val changeBaseAlpha: Double = 0.05,
+    val changeBaseMin: Double = 0.35,
+    val changeBaseMax: Double = 0.75,
+    /** Реакция на смену вкуса: забывание накопленного (pos и neg ×), треков режима «больше исследования». */
+    val changeForget: Double = 0.2,
+    val changeBoostTracks: Int = 15,
+    /** Порог «подозрения» (CUSUM) и забывание на каждый промах при подозрении (1.0 — выключено). */
+    val changeSuspect: Double = 1.5,
+    val changeSuspectForget: Double = 1.0,
+    val suspectExplore: Boolean = true,
+    /** Лайкнутое/дослушанное возвращается, только если по его артисту в сессии нет свежих пропусков. */
+    val returnNeedsArtistOk: Boolean = true,
 )

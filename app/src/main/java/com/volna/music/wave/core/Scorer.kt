@@ -81,9 +81,9 @@ data class WaveParams(
 data class ScoreBreakdown(
     val artist: Double, val track: Double, val tag: Double, val session: Double, val setting: Double,
     val source: Double, val novelty: Double, val fresh: Double, val seed: Double,
-    val penalty: Double, val neighbour: Double = 0.0,
+    val penalty: Double, val neighbour: Double = 0.0, val graph: Double = 0.0, val sessionArtist: Double = 0.0,
 ) {
-    val total: Double get() = artist + track + tag + session + setting + source + novelty + fresh + seed + neighbour - penalty
+    val total: Double get() = artist + track + tag + session + setting + source + novelty + fresh + seed + neighbour + graph + sessionArtist - penalty
 }
 
 /**
@@ -98,7 +98,22 @@ class Scorer(
     val params: WaveParams,
     private val now: Long,
     private val bucket: Int,
+    private val graph: RadioGraph? = null,
 ) {
+    /** Оценка трека для графа радио: долговременная (с затуханием по событиям и времени) + свежая сессионная. */
+    private fun evalTrack(id: String): Double {
+        val raw = profile.trackRawRecent(id, now, cfg.graphHalfLifeEvents) + cfg.graphSessionBoost * session.sessionTrack(id, cfg.sessionEvidenceLambda)
+        return if (raw == 0.0) 0.0 else kotlin.math.tanh(raw / cfg.graphTrackScale)
+    }
+    private val graphScores: Map<String, Double> by lazy { graph?.scores(::evalTrack) ?: emptyMap() }
+    fun graphScore(videoId: String): Double = kotlin.math.tanh((graphScores[videoId] ?: 0.0) / cfg.graphScale)
+
+    /** Явный запрос (настроение/занятие/язык) важнее истории соседства: вес графа снижается. */
+    private val graphFactor: Double = with(params.settings) { if (mood != null || activity != null || language != null) cfg.graphSettingsFactor else 1.0 }
+
+    /** Явный запрос (настроение/занятие/язык) важнее истории: вклад аффинити артиста и сессионного артиста снижается. */
+    private val historyFactor: Double = with(params.settings) { if (mood != null || activity != null || language != null) cfg.settingsHistoryFactor else 1.0 }
+
     private val taste: Map<String, Float> = profile.tasteVec(bucket, now)
 
     /**
@@ -128,9 +143,10 @@ class Scorer(
         penalty += recentPenalty(m)
         penalty += skipClusterPenalty(m)
         for ((t, _) in session.avoidTags) if ((tags[t] ?: 0f) >= 0.3f) { penalty += cfg.avoidTagPenalty; break }
+        if (c.seedKey != null && isFailedSeed(c.seedKey)) penalty += cfg.failedSeedPenalty
 
         return ScoreBreakdown(
-            artist = cfg.aArt * artistAff,
+            artist = cfg.aArt * historyFactor * artistAff,
             track = cfg.aTrk * trackAff,
             tag = cfg.aTag * params.tagFactor * tagCos,
             session = cfg.aSess * sessCos,
@@ -141,8 +157,13 @@ class Scorer(
             seed = seedTerm,
             penalty = penalty,
             neighbour = cfg.aSeedAff * neighbourAffinity(c),
+            graph = cfg.aGraph * graphFactor * graphScore(m.videoId),
+            sessionArtist = cfg.aSessArt * historyFactor * kotlin.math.tanh(session.sessionArtist(m.artistKey, cfg.sessionEvidenceLambda) / cfg.sessionEvidenceScale),
         )
     }
+
+    /** «Провалившийся» seed сессии: треки из него в основном пропускают. */
+    fun isFailedSeed(seedKey: String): Boolean = session.isFailedSeed(seedKey, cfg.failedSeedMinSkips, cfg.failedSeedRate)
 
     /**
      * «Соседство» (граф радио): кандидат из радио трека/артиста наследует отношение пользователя к этому seed —
@@ -161,7 +182,7 @@ class Scorer(
         if (i <= 0) return 0.0
         val id = k.substring(i + 1)
         return when (k.substring(0, i)) {
-            "trk", "like", "dir", "rel" -> profile.trackAffinity(id, now)
+            "trk", "like", "dir", "rel" -> if (graph == null) profile.trackAffinity(id, now) else 0.0
             "art", "sim" -> profile.artistAffinity(id, bucket, now)
             else -> 0.0
         }

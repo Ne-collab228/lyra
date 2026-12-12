@@ -44,6 +44,11 @@ class InMemoryWaveStore : WaveStore {
     override suspend fun loadCandidates(minFetchedAt: Long): List<Candidate> = candidates.values.filter { it.fetchedAt >= minFetchedAt }
     override suspend fun pruneCandidates(olderThan: Long) { candidates.values.removeAll { it.fetchedAt < olderThan } }
 
+    private val edges = LinkedHashMap<String, Pair<Long, List<String>>>()
+    override suspend fun saveRadioEdges(lists: Map<String, List<String>>, at: Long) { for ((k, v) in lists) edges[k] = at to v }
+    override suspend fun loadRadioEdges(minAt: Long): Map<String, List<String>> = edges.filter { it.value.first >= minAt }.mapValues { it.value.second }
+    override suspend fun pruneRadioEdges(olderThan: Long) { edges.values.removeAll { it.first < olderThan } }
+
     override suspend fun saveSession(s: SessionSnapshot) { lastSession = s }
 
     override suspend fun loadMoodCategories(): List<StoredMoodCategory> = moods.toList()

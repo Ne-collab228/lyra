@@ -11,12 +11,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import java.io.File
 import java.io.IOException
+import kotlin.math.sqrt
 import kotlin.random.Random
 
-/** Каталог ~300 треков / 40 артистов со скрытыми свойствами (жанр, язык, настроение, «без слов»). */
+private fun gauss(r: Random): Double = sqrt(-2.0 * kotlin.math.ln(1.0 - r.nextDouble())) * kotlin.math.cos(2 * Math.PI * r.nextDouble())
+private fun normalize(v: DoubleArray): DoubleArray { val n = sqrt(v.sumOf { it * it }); return DoubleArray(v.size) { v[it] / n } }
+fun cosLatent(a: DoubleArray, b: DoubleArray): Double { var d = 0.0; for (i in a.indices) d += a[i] * b[i]; return d }
+
+/**
+ * Каталог ~300 треков / 40 артистов со скрытыми свойствами (жанр, язык, настроение, «без слов») и латентными векторами вкуса
+ * ([DIM] измерений): жанр = центр кластера, артист = центр + шум, трек = артист + шум. Радио/related фейка строятся
+ * по латентной близости, предпочтения синтетического пользователя — в том же пространстве. Движок латентных векторов не видит.
+ */
 class Catalog(seed: Long = 7, val perGenre: Int = 5) {
-    class CArtist(val id: String, val name: String, val genre: String, val ru: Boolean, val mood: String, val instrumental: Boolean)
-    class CTrack(val track: Track, val artist: CArtist, val pop: Double, val albumIdx: Int)
+    class CArtist(val id: String, val name: String, val genre: String, val ru: Boolean, val mood: String, val instrumental: Boolean, val vec: DoubleArray = DoubleArray(0))
+    class CTrack(val track: Track, val artist: CArtist, val pop: Double, val albumIdx: Int, val vec: DoubleArray = DoubleArray(0))
+    val genreCenter = HashMap<String, DoubleArray>()
 
     val genres = listOf("rock", "pop", "hiphop", "electronic", "jazz", "classical", "metal", "folk")
     val artists: List<CArtist>
@@ -36,13 +46,18 @@ class Catalog(seed: Long = 7, val perGenre: Int = 5) {
             "metal" to listOf("energetic", "sad"), "folk" to listOf("sad", "calm"),
         )
         val arts = ArrayList<CArtist>()
+        val lr = Random(seed * 17 + 3)
+        fun noise(scale: Double) = DoubleArray(DIM) { gauss(lr) * scale / sqrt(DIM.toDouble()) }
+        for (g in genres) genreCenter[g] = normalize(DoubleArray(DIM) { gauss(lr) })
         var li = 0; var ci = 0
         for ((gi, g) in genres.withIndex()) for (k in 0 until perGenre) {
             // ~40% русскоязычных в рок/поп/хип-хоп/фолк и по одному в остальных (кроме классики)
             val ruArtist = if (g in listOf("rock", "pop", "hiphop", "folk")) k % 5 < 2 else g != "classical" && g != "jazz" && k % 5 == 0
             val name = if (ruArtist) "${cadj[ci % cadj.size]} ${cnoun[(ci / cadj.size + ci) % cnoun.size]}".also { ci++ }
             else "${adj[li % adj.size]} ${noun[(li / adj.size + li) % noun.size]}".also { li++ }
-            arts += CArtist("UC${gi}_$k", name, g, ruArtist, moodByGenre.getValue(g)[k % 2], g == "classical" || g == "jazz")
+            val c = genreCenter.getValue(g)
+            val nz = noise(0.45); val av = normalize(DoubleArray(DIM) { c[it] + nz[it] })
+            arts += CArtist("UC${gi}_$k", name, g, ruArtist, moodByGenre.getValue(g)[k % 2], g == "classical" || g == "jazz", av)
         }
         artists = arts
         val wordsByMood = mapOf(
@@ -68,7 +83,7 @@ class Catalog(seed: Long = 7, val perGenre: Int = 5) {
                 val albumIdx = i / 4
                 trs += CTrack(
                     Track(id, title, listOf(ArtistRef(a.id, a.name)), AlbumRef("AL_${a.id}_$albumIdx", "Album ${a.name} $albumIdx"), durationMs = 180_000L + r.nextInt(60_000)),
-                    a, r.nextDouble(), albumIdx,
+                    a, r.nextDouble(), albumIdx, noise(0.3).let { nz -> normalize(DoubleArray(DIM) { a.vec[it] + nz[it] }) },
                 )
             }
         }
@@ -78,6 +93,8 @@ class Catalog(seed: Long = 7, val perGenre: Int = 5) {
     }
 
     fun tracksOf(a: CArtist) = tracks.filter { it.artist === a }
+
+    companion object { const val DIM = 12 }
 }
 
 /** Категории «Настроения и жанры» фейка. */
@@ -102,32 +119,38 @@ class FakeMusicRepository(
     var loggedIn: Boolean = true,
     var failAll: Boolean = false,
     private val rnd: Random = Random(1),
-    val likedIds: List<String> = emptyList(),
+    var likedIds: List<String> = emptyList(),
+    /** История аккаунта (новые сверху) и размер страницы лайков — для тестов синхронизации. */
+    var historyIds: List<String> = emptyList(),
+    var likedPageSize: Int = Int.MAX_VALUE,
 ) : MusicRepository {
     val calls = HashMap<String, Int>()
     private fun hit(name: String) { calls.merge(name, 1, Int::plus); if (failAll) throw IOException("offline") }
     private fun tr(c: Catalog.CTrack) = c.track
 
+    /** Как настоящее радио YouTube Music: соседи по латентной близости + шум + смещение к популярному. */
+    private fun neighbours(vec: DoubleArray, exclude: Set<String>, n: Int): List<Catalog.CTrack> =
+        catalog.tracks.filter { it.track.videoId !in exclude }
+            .map { it to (cosLatent(vec, it.vec) + gauss(rnd) * 0.12 + 0.25 * it.pop) }
+            .sortedByDescending { it.second }.take(n).map { it.first }
+
     override suspend fun radio(videoId: String?, playlistId: String?, continuation: String?): Page<Track> {
         hit("radio")
         val seed = videoId?.let { catalog.byId[it] }
         val ctrack = seed ?: playlistId?.removePrefix("RDEM")?.let { catalog.artistById[it] }?.let { catalog.tracksOf(it).firstOrNull() }
-            ?: return Page(catalog.tracks.shuffled(rnd).take(30).map(::tr))
-        val a = ctrack.artist
-        val same = catalog.tracks.filter { it.artist.genre == a.genre }.shuffled(rnd)
-        val near = catalog.tracks.filter { it.artist.mood == a.mood && it.artist.genre != a.genre }.shuffled(rnd)
-        val other = catalog.tracks.shuffled(rnd)
+            ?: return Page(catalog.tracks.sortedByDescending { it.pop + gauss(rnd) * 0.2 }.take(30).map(::tr))
+        val vec = if (seed == null) ctrack.artist.vec else ctrack.vec
         val out = ArrayList<Catalog.CTrack>()
         out += ctrack
-        out += same.take(30); out += near.take(12); out += other.take(8)
-        return Page(out.distinctBy { it.track.videoId }.take(50).map(::tr))
+        out += neighbours(vec, setOf(ctrack.track.videoId), 49)
+        return Page(out.map(::tr))
     }
 
     override suspend fun artist(id: String): Artist {
         hit("artist")
         val a = catalog.artistById[id] ?: throw IOException("no artist")
         val top = catalog.tracksOf(a).sortedByDescending { it.pop }.take(6).map { BrowseItem.TrackItem(tr(it)) }
-        val similar = catalog.artists.filter { it.genre == a.genre && it.id != a.id }.take(4).map { BrowseItem.ArtistItem(ArtistSummary(it.id, it.name)) }
+        val similar = catalog.artists.filter { it.id != a.id }.sortedByDescending { cosLatent(it.vec, a.vec) }.take(4).map { BrowseItem.ArtistItem(ArtistSummary(it.id, it.name)) }
         return Artist(id, a.name, radioPlaylistId = "RDEM$id", sections = listOf(
             Section("Songs", items = top), Section("Fans might also like", items = similar),
         ))
@@ -136,15 +159,15 @@ class FakeMusicRepository(
     override suspend fun related(videoId: String): List<Section> {
         hit("related")
         val t = catalog.byId[videoId] ?: return emptyList()
-        val same = catalog.tracks.filter { it.artist.genre == t.artist.genre && it.artist !== t.artist }.shuffled(rnd).take(10)
-        val arts = catalog.artists.filter { it.genre == t.artist.genre && it !== t.artist }.take(3).map { BrowseItem.ArtistItem(ArtistSummary(it.id, it.name)) }
+        val same = neighbours(t.vec, catalog.tracksOf(t.artist).map { it.track.videoId }.toSet(), 10)
+        val arts = catalog.artists.filter { it !== t.artist }.sortedByDescending { cosLatent(it.vec, t.artist.vec) }.take(3).map { BrowseItem.ArtistItem(ArtistSummary(it.id, it.name)) }
         return listOf(Section("You might also like", items = same.map { BrowseItem.TrackItem(tr(it)) }), Section("Similar artists", items = arts))
     }
 
     override suspend fun home(continuation: String?): Page<Section> {
         hit("home")
         if (!loggedIn) return Page(listOf(Section("Podcasts to get you started", items = emptyList())))
-        return Page(listOf(Section("Quick picks", items = catalog.tracks.shuffled(rnd).take(20).map { BrowseItem.TrackItem(tr(it)) })))
+        return Page(listOf(Section("Quick picks", items = catalog.tracks.sortedByDescending { it.pop + gauss(rnd) * 0.3 }.take(20).map { BrowseItem.TrackItem(tr(it)) })))
     }
 
     override suspend fun moodsAndGenres(): List<MoodCategory> {
@@ -189,9 +212,11 @@ class FakeMusicRepository(
 
     override suspend fun likedSongs(continuation: String?): Page<Track> {
         hit("liked"); if (!loggedIn) throw NotLoggedInException()
-        return Page(likedIds.mapNotNull { catalog.byId[it]?.track?.copy(likeStatus = LikeStatus.LIKE) })
+        val from = continuation?.toInt() ?: 0
+        val to = minOf(likedIds.size, from + likedPageSize)
+        return Page(likedIds.subList(from, to).mapNotNull { catalog.byId[it]?.track?.copy(likeStatus = LikeStatus.LIKE) }, if (to < likedIds.size) to.toString() else null)
     }
-    override suspend fun history(): List<Section> { hit("history"); if (!loggedIn) throw NotLoggedInException(); return listOf(Section("Today", items = catalog.tracks.take(0).map { BrowseItem.TrackItem(tr(it)) })) }
+    override suspend fun history(): List<Section> { hit("history"); if (!loggedIn) throw NotLoggedInException(); return listOf(Section("Today", items = historyIds.mapNotNull { catalog.byId[it] }.map { BrowseItem.TrackItem(tr(it)) })) }
     override suspend fun libraryArtists(): List<ArtistSummary> { hit("libArtists"); if (!loggedIn) throw NotLoggedInException(); return emptyList() }
     override suspend fun libraryPlaylists(): List<PlaylistSummary> = throw NotLoggedInException()
     override suspend fun libraryAlbums(): List<AlbumSummary> = throw NotLoggedInException()
@@ -222,6 +247,31 @@ class FakeDownloads(var tracks: List<Track> = emptyList()) : DownloadRepository 
 }
 
 /** Собранный движок с фейками и виртуальными часами. */
+/** Отладочные переопределения параметров через env WAVE_P="key=value,..." (только для подбора; по умолчанию — боевой WaveConfig). */
+fun debugConfig(): WaveConfig {
+    val raw = System.getenv("WAVE_P") ?: return WaveConfig()
+    val m = raw.split(",").filter { it.contains("=") }.associate { it.substringBefore("=") to it.substringAfter("=").toDouble() }
+    var l = WaveLearning(); var c = WaveConfig(); var tempOverride: Double? = null
+    for ((k, v) in m) when (k) {
+        "graphHalf" -> l = l.copy(graphHalfLifeEvents = v); "shrink" -> l = l.copy(skipPosShrink = v); "aGraph" -> l = l.copy(aGraph = v)
+        "aSessArt" -> l = l.copy(aSessArt = v); "epsMin" -> l = l.copy(epsilonMin = v); "thompson" -> l = l.copy(thompsonScale = v)
+        "posCap" -> l = l.copy(posCap = v); "hlPos" -> l = l.copy(halfLifePosEvents = v); "hlNeg" -> l = l.copy(halfLifeNegEvents = v)
+        "coMember" -> l = l.copy(graphCoMember = v); "rankTau" -> l = l.copy(graphRankTau = v); "failPen" -> l = l.copy(failedSeedPenalty = v)
+        "sessLambda" -> l = l.copy(sessionEvidenceLambda = v); "sessBoost" -> l = l.copy(graphSessionBoost = v)
+        "adjGraph" -> l = l.copy(adjacentGraph = v); "mixDecay" -> l = l.copy(exploreMixDecay = v); "famGraph" -> l = l.copy(familiarGraph = v); "failRate" -> l = l.copy(failHitRate = v); "epsFail" -> l = l.copy(epsilonFailing = v); "failBoost" -> l = l.copy(failExploreBoost = v); "trkScale" -> l = l.copy(graphTrackScale = v); "graphScale" -> l = l.copy(graphScale = v); "temp" -> tempOverride = v; "gap" -> c = c.copy(artistGapDefault = v.toInt()); "maxWin" -> c = c.copy(artistMaxInWindow = v.toInt()); "newShare" -> c = c.copy(newMaxShare = v); "mix" -> c = c.copy(mmrLambda = v); "likeBoost" -> c = c.copy(likeRadioTracks = v.toInt()); "dirStreak" -> c = c.copy(directionChangeStreak = v.toInt()); "boostQ" -> l = l.copy(boostMinQuantile = v); "failMin" -> l = l.copy(failMinOutcomes = v.toInt()); "alpha" -> l = l.copy(outcomeAlpha = v); "aSet" -> c = c.copy(aSet = v); "histFactor" -> l = l.copy(settingsHistoryFactor = v); "returnAfter" -> l = l.copy(positiveReturnAfterTracks = v.toInt())
+        "longMax" -> c = c.copy(artistMaxInLongWindow = v.toInt()); "longWin" -> c = c.copy(artistLongWindow = v.toInt()); "newFrom" -> c = c.copy(newWindowRuleFromTrack = v.toInt())
+        "chRate" -> l = l.copy(changeRate = v); "chThr" -> l = l.copy(changeThreshold = v); "chMin" -> l = l.copy(changeMinOutcomes = v.toInt()); "chForget" -> l = l.copy(changeForget = v); "chBoost" -> l = l.copy(changeBoostTracks = v.toInt())
+        "retAff" -> l = l.copy(returnAffinity = v); "retAfter" -> l = l.copy(positiveReturnAfterTracks = v.toInt())
+        "chSus" -> l = l.copy(changeSuspect = v); "chSusF" -> l = l.copy(changeSuspectForget = v)
+        "safeStreak" -> c = c.copy(safeModeStreak = v.toInt()); "anchorWin" -> c = c.copy(anchorWindow = v.toInt())
+        "susExp" -> l = l.copy(suspectExplore = v > 0); "retArtOk" -> l = l.copy(returnNeedsArtistOk = v > 0)
+        "eps" -> c = c.copy(epsilon = v); "classTemp" -> c = c.copy(classQualityTemp = v); "aSeedAff" -> c = c.copy(aSeedAff = v)
+        "aArt" -> c = c.copy(aArt = v); "aSrc" -> c = c.copy(aSrc = v); "topK" -> c = c.copy(topK = v.toInt()); "aNov" -> c = c.copy(aNov = v)
+        else -> error("unknown $k")
+    }
+    return c.copy(learn = l)
+}
+
 class Rig(
     scope: CoroutineScope,
     val scheduler: kotlinx.coroutines.test.TestCoroutineScheduler,
@@ -230,7 +280,7 @@ class Rig(
     online: Boolean = true,
     val store: WaveStore = InMemoryWaveStore(),
     seed: Int = 1,
-    cfg: WaveConfig = WaveConfig(),
+    cfg: WaveConfig = debugConfig(),
     downloaded: List<Track> = emptyList(),
     likedIds: List<String> = emptyList(),
     val clockMs: LongArray = longArrayOf(1_800_000_000_000L),

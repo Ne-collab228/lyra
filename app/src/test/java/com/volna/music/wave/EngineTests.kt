@@ -299,7 +299,8 @@ class EngineDislikeTest {
         runCurrent()
         assertTrue(rig.music.calls["radio"]!! >= 1)
         val head = rig.engine.queueForTest().take(2)
-        assertTrue("после лайка в начале очереди — треки из радио лайкнутого", head.any { it.seedKey == "like:${t.videoId}" })
+        val radio = rig.engine.graph.neighbours(t.videoId, 15).toSet()
+        assertTrue("после лайка в начале очереди — треки из радио лайкнутого", head.any { it.seedKey == "like:${t.videoId}" || it.videoId in radio })
         assertTrue(rig.engine.profile.trackAffinity(t.videoId, rig.clockMs[0]) > 0.4)
     }
 
@@ -365,6 +366,69 @@ class EngineColdStartAndAccountTest {
         assertEquals(aff, p.artistAffinity(liked.artist.id, 0, now), 1e-9)
         // «лайк двухнедельной давности» слабее свежего
         assertTrue(p.trackAffinity("t000", now) < Math.tanh(3.0 / 6.0))
+    }
+
+    /** Снимок профиля по затронутым импортом трекам/артистам: события, аффинити, прослушивания, лайки. */
+    private fun Rig.profileSnapshot(ids: Collection<String>, now: Long): List<Any> {
+        val p = engine.profile
+        return listOf(p.totalEvents) + ids.flatMap { id ->
+            val a = catalog.byId.getValue(id).artist.id
+            listOf(p.isLiked(id), p.trackPlays(id), p.artistPlays(a), p.artistAffinity(a, 0, now), p.trackAffinity(id, now))
+        }
+    }
+
+    @Test fun repeatedImportOfSameDataDoesNotChangeProfile() = rigTest(likedIds = (0 until 12).map { "t%03d".format(it * 7) }) { rig ->
+        rig.music.historyIds = (0 until 10).map { "t%03d".format(100 + it * 3) }
+        val ids = rig.music.likedIds + rig.music.historyIds
+        rig.engine.importFromAccount()
+        val t0 = rig.clockMs[0]
+        val first = rig.profileSnapshot(ids, t0)
+        assertTrue(rig.engine.profile.trackPlays("t100") == 1 && rig.engine.profile.isLiked("t007"))
+        for (k in 0 until 3) {
+            rig.advance(5 * 60_000L)                    // «открыл приложение» снова через 5 минут — данные те же
+            rig.engine.importFromAccount()
+            assertEquals("повторный импорт тех же данных не меняет профиль", first, rig.profileSnapshot(ids, t0))
+        }
+        // в истории появилась одна новая запись сверху — начисляется только она
+        rig.music.historyIds = listOf("t200") + rig.music.historyIds
+        rig.advance(5 * 60_000L)
+        val events = rig.engine.profile.totalEvents
+        rig.engine.importFromAccount()
+        assertEquals(events + 1, rig.engine.profile.totalEvents)
+        assertEquals(1, rig.engine.profile.trackPlays("t200"))
+        assertEquals(1, rig.engine.profile.trackPlays("t100"))
+        // лайк снят в YouTube — снимается и в профиле (положительный вклад лайка уходит)
+        val un = "t007"; val art = rig.catalog.byId.getValue(un).artist.id
+        val affBefore = rig.engine.profile.trackAffinity(un, rig.clockMs[0])
+        val likedOfArtist = rig.engine.profile.artistState(art)?.likedTracks ?: 0
+        rig.music.likedIds = rig.music.likedIds - un
+        rig.advance(5 * 60_000L)
+        rig.engine.importFromAccount()
+        assertFalse(rig.engine.profile.isLiked(un))
+        assertTrue(rig.engine.profile.trackAffinity(un, rig.clockMs[0]) < affBefore - 0.2)
+        assertEquals(likedOfArtist - 1, rig.engine.profile.artistState(art)?.likedTracks ?: 0)
+        // и повторный импорт после снятия — тоже без изменений
+        val t1 = rig.clockMs[0]
+        val after = rig.profileSnapshot(ids, t1)
+        rig.advance(5 * 60_000L)
+        rig.engine.importFromAccount()
+        assertEquals(after, rig.profileSnapshot(ids, t1))
+    }
+
+    @Test fun importIsCheapAndDoesNotTouchQueue() = rigTest(likedIds = (0 until 30).map { "t%03d".format(it * 5) }) { rig ->
+        rig.music.likedPageSize = 10
+        rig.engine.importFromAccount()                     // первая синхронизация — полная (3 страницы)
+        assertTrue(rig.engine.profile.isLiked("t145"))
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        rig.engine.next(1); runCurrent()
+        val queue = rig.engine.queueForTest().map { it.videoId }
+        val calls = rig.music.calls["liked"] ?: 0
+        rig.advance(5 * 60_000L)
+        rig.engine.importFromAccount(); runCurrent()
+        assertEquals("частая синхронизация читает только первую страницу лайков", calls + 1, rig.music.calls["liked"] ?: 0)
+        assertEquals("импорт не трогает текущую очередь волны", queue, rig.engine.queueForTest().map { it.videoId })
+        rig.engine.importFromAccount()                     // сразу же ещё раз — no-op без сети
+        assertEquals(calls + 1, rig.music.calls["liked"] ?: 0)
     }
 
     @Test fun resetProfileClearsEverything() = rigTest { rig ->
