@@ -211,6 +211,10 @@ data class AppSettings(
     val theme: ThemeMode = ThemeMode.BLACK,
     val wave: WaveSettings = WaveSettings(),
     val onboardingDone: Boolean = false,
+    /** Плавный переход между треками, секунды: 0 — выкл, 1..12. */
+    val crossfadeSeconds: Int = 6,
+    /** Умный режим: не смешивать соседние треки одного альбома. */
+    val crossfadeSkipSameAlbum: Boolean = true,
 )
 
 interface SettingsRepository {

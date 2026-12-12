@@ -144,6 +144,14 @@ fun SettingsContent(
                 RowDivider()
                 ValueRow("Качество по мобильной сети", s.streamQualityMobile.title) { dialog = Dlg.StreamMobile }
                 RowDivider()
+                CrossfadeRow(s.crossfadeSeconds) { v -> onUpdate { a -> a.copy(crossfadeSeconds = v) } }
+                if (s.crossfadeSeconds > 0) {
+                    RowDivider()
+                    SwitchRow("Не смешивать треки одного альбома", "Альбомные треки, переходящие друг в друга, играют без наложения", s.crossfadeSkipSameAlbum) {
+                        onUpdate { a -> a.copy(crossfadeSkipSameAlbum = it) }
+                    }
+                }
+                RowDivider()
                 SwitchRow("Отправлять прослушивания в историю YouTube", "Рекомендации YouTube Music будут учитывать то, что вы слушаете здесь", s.sendHistoryToYoutube) {
                     onUpdate { a -> a.copy(sendHistoryToYoutube = it) }
                 }
@@ -234,6 +242,21 @@ private fun ValueRow(title: String, value: String?, onClick: (() -> Unit)?) {
             if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun CrossfadeRow(seconds: Int, onChange: (Int) -> Unit) {
+    var drag by remember(seconds) { mutableStateOf(seconds.toFloat()) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Плавный переход", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(if (drag.toInt() == 0) "Выкл" else "${drag.toInt()} с", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.Slider(
+            value = drag, onValueChange = { drag = it }, valueRange = 0f..12f, steps = 11,
+            onValueChangeFinished = { onChange(drag.toInt()) },
+        )
     }
 }
 
