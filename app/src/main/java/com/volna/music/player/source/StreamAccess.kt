@@ -23,6 +23,8 @@ data class StreamTicket(
     val totalLength: Long? = null,
     val chunkSize: Long = RangeSource.DEFAULT_CHUNK_SIZE,
     val expiresAtMs: Long = 0L,
+    /** Байт в секунду звука (для размера Range-кусков и предзагрузки); 0 — неизвестно. */
+    val bytesPerSecond: Long = 0L,
 )
 
 /**

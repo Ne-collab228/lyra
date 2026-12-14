@@ -152,6 +152,10 @@ fun SettingsContent(
                     }
                 }
                 RowDivider()
+                SwitchRow("Экономия трафика на мобильной сети", "Буфер вперёд не больше 15 секунд, следующий трек почти не подгружается заранее", s.dataSaverMobile) {
+                    onUpdate { a -> a.copy(dataSaverMobile = it) }
+                }
+                RowDivider()
                 SwitchRow("Отправлять прослушивания в историю YouTube", "Рекомендации YouTube Music будут учитывать то, что вы слушаете здесь", s.sendHistoryToYoutube) {
                     onUpdate { a -> a.copy(sendHistoryToYoutube = it) }
                 }

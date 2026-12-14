@@ -51,6 +51,8 @@ class ChunkedRangeReader(
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxIoRetries: Int = 2,
     private val expiryMarginMs: Long = 30_000L,
+    /** Размер Range-запроса по порядковому номеру запроса после [open] (0 — первый, обычно маленький); null — [RangeSource.chunkSize]. */
+    private val chunkSizeFor: ((requestIndex: Int) -> Long)? = null,
 ) {
     private var source: RangeSource = initial
     private var total: Long = initial.totalLength ?: UNKNOWN
@@ -72,6 +74,12 @@ class ChunkedRangeReader(
     var refreshCount = 0
         private set
 
+    /** Запросов с момента последнего [open] (для политики размера куска). */
+    private var requestsSinceOpen = 0
+    /** Байт, запрошенных Range-ами всего (верхняя оценка сетевого трафика) — для тестов и диагностики. */
+    var requestedBytes = 0L
+        private set
+
     /**
      * Открывает чтение с [position]; [length] < 0 — до конца файла.
      * Возвращает число доступных байт или [UNKNOWN], если размер файла неизвестен.
@@ -82,6 +90,7 @@ class ChunkedRangeReader(
         require(position >= 0) { "position < 0" }
         close()
         opened = true
+        requestsSinceOpen = 0
         pos = position
         end = if (length >= 0) position + length else UNKNOWN
         if (total != UNKNOWN) {
@@ -170,6 +179,8 @@ class ChunkedRangeReader(
                 header("Range", "bytes=$pos-${chunkEnd - 1}")
             }.build()
             requestCount++
+            requestsSinceOpen++
+            requestedBytes += chunkEnd - pos
             val resp = client.newCall(request).execute()
             when (resp.code) {
                 206 -> {
@@ -224,7 +235,8 @@ class ChunkedRangeReader(
     }
 
     private fun chunkEndFor(from: Long): Long {
-        val byChunk = from + source.chunkSize.coerceAtLeast(1)
+        val size = chunkSizeFor?.invoke(requestsSinceOpen)?.coerceAtMost(source.chunkSize) ?: source.chunkSize
+        val byChunk = from + size.coerceAtLeast(1)
         return if (end != UNKNOWN) minOf(byChunk, end) else byChunk
     }
 

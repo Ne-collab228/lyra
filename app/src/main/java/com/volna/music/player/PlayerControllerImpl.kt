@@ -12,7 +12,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
@@ -39,7 +38,7 @@ import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Track
 import com.volna.music.player.source.NoStreamException
 import com.volna.music.player.source.VolnaDataSourceFactory
-import com.volna.music.player.source.VolnaLoadErrorPolicy
+import com.volna.music.player.source.VolnaLoadControl
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,9 +92,9 @@ class PlayerControllerImpl @Inject constructor(
 
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setLooper(Looper.getMainLooper())
-        .setMediaSourceFactory(
-            DefaultMediaSourceFactory(dataSourceFactory.create()).setLoadErrorHandlingPolicy(VolnaLoadErrorPolicy()),
-        )
+        .setMediaSourceFactory(dataSourceFactory.createMediaSourceFactory())
+        // буфер вперёд ограничен по времени и зависит от типа сети (на лету), в волне — минимальный в первые секунды
+        .setLoadControl(VolnaLoadControl(dataSourceFactory.trafficMode(), waveActive = { waveMode }))
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
             /* handleAudioFocus = */ true,
@@ -112,9 +111,9 @@ class PlayerControllerImpl @Inject constructor(
     private val ghost = GhostVoice {
         ExoPlayer.Builder(context)
             .setLooper(Looper.getMainLooper())
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(dataSourceFactory.create()).setLoadErrorHandlingPolicy(VolnaLoadErrorPolicy()),
-            )
+            // ТЕ ЖЕ источники и кэш, что у основного плеера (volna:// → файл/URL, Range-куски, заголовки, кэш стриминга)
+            .setMediaSourceFactory(dataSourceFactory.createMediaSourceFactory())
+            .setLoadControl(VolnaLoadControl(dataSourceFactory.trafficMode()))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                 /* handleAudioFocus = */ false, // фокусом владеет основной плеер, пауза/потеря синхронизируются
@@ -123,12 +122,17 @@ class PlayerControllerImpl @Inject constructor(
             .build()
             .also { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build() }
     }
-    private val crossfade = CrossfadeEngine(ExoVoices(ghost, player))
-    private var startingCrossfade = false
+    private val crossfade = CrossfadeCoordinator(
+        main = player,
+        ghost = ghost,
+        clock = androidx.media3.common.util.Clock.DEFAULT,
+        looper = Looper.getMainLooper(),
+        seconds = { settings.settings.value.crossfadeSeconds },
+        nextTrack = ::nextTrackInfo,
+        advanceMain = { leaving(LeaveKind.ENDED) { player.seekToNextMediaItem() } }, // дослушано, а не пропуск
+    )
     @Volatile private var nextReadyId: String? = null
-    private val fadeTick = object : Runnable {
-        override fun run() { if (crossfade.tick(android.os.SystemClock.elapsedRealtime())) mainHandler.postDelayed(this, FADE_TICK_MS) }
-    }
+    private var headPrefetchedId: String? = null
 
     /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
     val sessionPlayer: Player = SessionPlayer(player)
@@ -352,7 +356,7 @@ class PlayerControllerImpl @Inject constructor(
 
     internal fun onServiceDestroyed() = onMain {
         cancelCrossfade()
-        ghost.release()
+        crossfade.release()
         persist()
         releaseController()
         session = null
@@ -423,6 +427,15 @@ class PlayerControllerImpl @Inject constructor(
                 com.volna.music.util.runCatchingCancellable { resolver.resolve(next.videoId, quality) }
                     .onSuccess { nextReadyId = next.videoId }
             }
+            // Заранее — только начало трека (заголовок + несколько секунд) в кэш: мгновенный старт/кроссфейд без лишнего трафика.
+            if (headPrefetchedId != next.videoId) {
+                headPrefetchedId = next.videoId
+                val bytes = com.volna.music.util.runCatchingCancellable {
+                    withContext(Dispatchers.IO) { dataSourceFactory.prefetchHead(next.videoId) }
+                }
+                bytes.onSuccess { android.util.Log.d(TAG, "предзагрузка начала ${next.videoId}: $it байт") }
+                    .onFailure { headPrefetchedId = null }
+            }
         }
     }
 
@@ -430,50 +443,14 @@ class PlayerControllerImpl @Inject constructor(
 
     private fun isNextReady(next: Track): Boolean = next.videoId in downloadedIds || nextReadyId == next.videoId
 
-    /** Вызывается из тикера (250 мс) во время воспроизведения. */
-    private fun maybeCrossfade() {
-        if (crossfade.isActive) return
+    private fun nextTrackInfo(nextIndex: Int): NextTrackInfo? {
+        val next = tracks.getOrNull(nextIndex) ?: return null
         val cfg = settings.settings.value
-        if (cfg.crossfadeSeconds <= 0 || !player.isPlaying) return
-        if (player.repeatMode == Player.REPEAT_MODE_ONE || player.pauseAtEndOfMediaItems) return
-        val cur = player.currentMediaItemIndex
-        val nextIdx = player.nextMediaItemIndex
-        if (nextIdx == C.INDEX_UNSET || nextIdx == cur) return
-        val next = tracks.getOrNull(nextIdx) ?: return
-        if (CrossfadePlanner.blocksSameAlbum(tracks.getOrNull(cur), next, cfg.crossfadeSkipSameAlbum)) return
-        val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
-        val fade = CrossfadePlanner.fadeMs(cfg.crossfadeSeconds, dur, next.durationMs)
-        if (fade <= 0 || !isNextReady(next)) return
-        val item = player.currentMediaItem ?: return
-        val startAt = dur - fade
-        val pos = player.currentPosition
-        if (pos < startAt - WARM_AHEAD_MS) return
-        player.preloadConfiguration = ExoPlayer.PreloadConfiguration(WARM_AHEAD_MS * 1000)
-        ghost.warm(item, startAt)
-        if (pos < startAt || dur - pos < CrossfadePlanner.MIN_FADE_MS || !ghost.isWarm(item.mediaId)) return
-        startCrossfade(fade = minOf(fade, dur - pos), pos = pos)
+        val blocked = CrossfadePlanner.blocksSameAlbum(tracks.getOrNull(player.currentMediaItemIndex), next, cfg.crossfadeSkipSameAlbum)
+        return NextTrackInfo(ready = isNextReady(next), blocked = blocked, durationMs = next.durationMs)
     }
 
-    private fun startCrossfade(fade: Long, pos: Long) {
-        player.volume = 0f
-        startingCrossfade = true
-        try {
-            // Дошли до этого момента — трек «дослушан»: это Completed, а не Skipped.
-            leaving(LeaveKind.ENDED) { player.seekToNextMediaItem() }
-        } finally { startingCrossfade = false }
-        crossfade.begin(fade, pos, android.os.SystemClock.elapsedRealtime(), paused = !player.playWhenReady)
-        player.preloadConfiguration = ExoPlayer.PreloadConfiguration.DEFAULT
-        mainHandler.removeCallbacks(fadeTick)
-        mainHandler.postDelayed(fadeTick, FADE_TICK_MS)
-    }
-
-    private fun cancelCrossfade() {
-        crossfade.cancel()
-        mainHandler.removeCallbacks(fadeTick)
-        ghost.stop()
-        player.volume = 1f
-        player.preloadConfiguration = ExoPlayer.PreloadConfiguration.DEFAULT
-    }
+    private fun cancelCrossfade() = crossfade.cancel("сброс")
 
     /** Храним ограниченную историю волны для «Назад». */
     private fun trimWaveHistory() {
@@ -563,7 +540,7 @@ class PlayerControllerImpl @Inject constructor(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
-                crossfade.onIncomingPlaying(android.os.SystemClock.elapsedRealtime())
+                crossfade.onIncomingPlaying()
                 consecutiveErrors = 0
                 errorMessage = null
                 tracker.playing()
@@ -576,7 +553,7 @@ class PlayerControllerImpl @Inject constructor(
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             lastDurationMs = 0L
-            if (!startingCrossfade) cancelCrossfade() // новый трек не из кроссфейда: сбросить прогрев/громкость
+            crossfade.onForeignTransition() // новый трек не из кроссфейда: сбросить прогрев/громкость
             val t = currentTrack()
             if (t != null && mediaItem != null) {
                 tracker.trackSelected(t, source)
@@ -591,7 +568,7 @@ class PlayerControllerImpl @Inject constructor(
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-            if (!startingCrossfade && crossfade.isActive) cancelCrossfade() // перемотка/ручной переход отменяют кроссфейд
+            crossfade.onDiscontinuity(reason) // перемотка/ручной переход отменяют кроссфейд
             val itemChanged = oldPosition.mediaItemIndex != newPosition.mediaItemIndex ||
                 reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
             if (!itemChanged || tracker.currentTrack == null) return
@@ -617,15 +594,14 @@ class PlayerControllerImpl @Inject constructor(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (playWhenReady) crossfade.resume(now) else crossfade.pause(now)
+            crossfade.onPlayWhenReadyChanged(playWhenReady)
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleepTimer.onTrackEnded()
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) = persist()
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = persist()
 
-        override fun onPlayerError(error: PlaybackException) = handlePlayerError(error)
+        override fun onPlayerError(error: PlaybackException) { crossfade.onMainError(); handlePlayerError(error) }
     }
 
     // ───────────── Лайки ─────────────
@@ -706,7 +682,7 @@ class PlayerControllerImpl @Inject constructor(
             while (true) {
                 publish()
                 tracker.progress(player.currentPosition)
-                safely(TAG) { maybeCrossfade() }
+                safely(TAG) { crossfade.maybeStart() }
                 if (++tickCount % PERSIST_EVERY_TICKS == 0) persist()
                 delay(TICK_MS)
             }
@@ -831,8 +807,6 @@ class PlayerControllerImpl @Inject constructor(
         const val ACTION_LIKE = "com.volna.music.action.LIKE"
         const val ACTION_DISLIKE = "com.volna.music.action.DISLIKE"
         private const val TICK_MS = 250L
-        private const val FADE_TICK_MS = 40L
-        private const val WARM_AHEAD_MS = 5_000L
         private const val PERSIST_EVERY_TICKS = 40 // ≈ раз в 10 с
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
         private const val WAVE_HISTORY_LIMIT = 30

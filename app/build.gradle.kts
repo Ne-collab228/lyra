@@ -140,6 +140,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver) // модуль player: тесты Range-чанков
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.media3.test.utils) // кроссфейд: TestExoPlayerBuilder, FakeClock
+    testImplementation(libs.androidx.media3.test.utils.robolectric)
     // модуль ui: скриншотные тесты (Robolectric + Roborazzi) и тесты ViewModel
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)

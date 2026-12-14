@@ -215,6 +215,8 @@ data class AppSettings(
     val crossfadeSeconds: Int = 6,
     /** Умный режим: не смешивать соседние треки одного альбома. */
     val crossfadeSkipSameAlbum: Boolean = true,
+    /** Экономия трафика на мобильной сети: буфер вперёд ≤15 с, мало предзагрузки. Выкл — на мобильной как на Wi-Fi. */
+    val dataSaverMobile: Boolean = true,
 )
 
 interface SettingsRepository {

@@ -17,6 +17,8 @@ class ChunkedHttpDataSource(
     private val client: Call.Factory,
     private val access: StreamAccess?,
     private val chunkSizeOverride: Long? = null,
+    /** Политика размера Range-запроса и режим сети; null — фиксированный кусок из билета (~10 МБ). */
+    private val traffic: (() -> BufferPolicy.Mode)? = null,
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     private var reader: ChunkedRangeReader? = null
@@ -37,7 +39,12 @@ class ChunkedHttpDataSource(
             chunkSize = chunkSizeOverride ?: ticket?.chunkSize ?: RangeSource.DEFAULT_CHUNK_SIZE,
             expiresAtMs = ticket?.expiresAtMs ?: 0L,
         )
-        val r = ChunkedRangeReader(client, src, if (ticket != null && access != null) access.refresherFor(ticket) else null)
+        val bps = ticket?.bytesPerSecond ?: BufferPolicy.FALLBACK_BYTES_PER_SECOND
+        val chunkPolicy: ((Int) -> Long)? = traffic?.let { mode -> { i -> BufferPolicy.chunkBytes(mode(), i, bps, src.chunkSize) } }
+        val r = ChunkedRangeReader(
+            client, src, if (ticket != null && access != null) access.refresherFor(ticket) else null,
+            chunkSizeFor = chunkPolicy,
+        )
         val available = try {
             r.open(dataSpec.position, if (dataSpec.length == C.LENGTH_UNSET.toLong()) ChunkedRangeReader.UNKNOWN else dataSpec.length)
         } catch (e: HttpStatusException) {

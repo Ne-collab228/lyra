@@ -33,7 +33,10 @@ class VolnaDataSpecResolver(private val access: StreamAccess) : ResolvingDataSou
                 .setCustomData(cached)
                 .build()
         }
-        val ticket = StreamTicket(videoId, quality, info.itag, info.contentLength, info.chunkSize, info.expiresAtMs)
+        val ticket = StreamTicket(
+            videoId, quality, info.itag, info.contentLength, info.chunkSize, info.expiresAtMs,
+            bytesPerSecond = BufferPolicy.bytesPerSecond(info.bitrate, info.contentLength, info.durationMs),
+        )
         access.rememberTicket(ticket)
         return dataSpec.buildUpon()
             .setUri(info.url)

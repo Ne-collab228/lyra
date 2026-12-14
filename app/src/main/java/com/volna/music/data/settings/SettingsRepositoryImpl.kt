@@ -74,6 +74,7 @@ class SettingsRepositoryImpl(
         val OnboardingDone = booleanPreferencesKey("onboarding_done")
         val CrossfadeSeconds = intPreferencesKey("crossfade_seconds")
         val CrossfadeSkipAlbum = booleanPreferencesKey("crossfade_skip_same_album")
+        val DataSaverMobile = booleanPreferencesKey("data_saver_mobile")
         const val ASK = "ASK"
     }
 }
@@ -106,6 +107,7 @@ internal fun Preferences.toSettings(): AppSettings {
         onboardingDone = this[SettingsRepositoryImpl.OnboardingDone] ?: d.onboardingDone,
         crossfadeSeconds = (this[SettingsRepositoryImpl.CrossfadeSeconds] ?: d.crossfadeSeconds).coerceIn(0, 12),
         crossfadeSkipSameAlbum = this[SettingsRepositoryImpl.CrossfadeSkipAlbum] ?: d.crossfadeSkipSameAlbum,
+        dataSaverMobile = this[SettingsRepositoryImpl.DataSaverMobile] ?: d.dataSaverMobile,
     )
 }
 
@@ -131,4 +133,5 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.write(s: App
     this[SettingsRepositoryImpl.OnboardingDone] = s.onboardingDone
     this[SettingsRepositoryImpl.CrossfadeSeconds] = s.crossfadeSeconds.coerceIn(0, 12)
     this[SettingsRepositoryImpl.CrossfadeSkipAlbum] = s.crossfadeSkipSameAlbum
+    this[SettingsRepositoryImpl.DataSaverMobile] = s.dataSaverMobile
 }
