@@ -61,6 +61,16 @@ import androidx.compose.ui.unit.sp
 import com.volna.music.R
 import com.volna.music.ui.components.PlayPauseIcon
 import com.volna.music.ui.components.WaveBlobs
+import com.volna.music.domain.model.LikeStatus
+import androidx.compose.animation.core.Animatable
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.volna.music.ui.theme.LocalMotionEnabled
+import com.volna.music.ui.theme.Motion
 import com.volna.music.ui.components.rememberLivePhase
 import androidx.compose.runtime.State
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +93,8 @@ fun WaveHero(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 312.dp,
+    /** Только для кадров-скриншотов: зафиксировать реакцию и её прогресс (1 — начало, 0 — конец). */
+    reactionFrame: Pair<WaveReaction, Float>? = null,
 ) {
     val colors = MaterialTheme.volna
     val shape = RoundedCornerShape(38.dp)
@@ -90,8 +102,24 @@ fun WaveHero(
         modifier.fillMaxWidth().height(height).clip(shape),
     ) {
         val phase = rememberLivePhase(ui.playing)
+        // реакция на лайк/дизлайк ТЕКУЩЕГО трека волны: всплеск активности (лайк) или короткое затухание (дизлайк)
+        val motion = LocalMotionEnabled.current
+        val pulse = remember { Animatable(0f) }
+        var reaction by remember { mutableStateOf<WaveReaction?>(null) }
+        val prev = remember { arrayOfNulls<Pair<String?, LikeStatus>>(1) }
+        LaunchedEffect(ui.trackId, ui.like) {
+            val r = waveReaction(prev[0], ui.trackId, ui.like)
+            prev[0] = ui.trackId to ui.like
+            if (r != null && motion) {
+                reaction = r
+                pulse.snapTo(1f)
+                pulse.animateTo(0f, tween(if (r == WaveReaction.Like) 1400 else 1100, easing = LinearEasing))
+            }
+        }
         WaveHeroBackground(ui.playing, Modifier.fillMaxSize(), phase)
-        WaveBlobs(ui.playing, phase, Modifier.fillMaxSize())
+        val rx = reactionFrame?.first ?: reaction
+        val rv = { reactionFrame?.second ?: pulse.value }
+        WaveBlobs(ui.playing, phase, Modifier.fillMaxSize(), tinted = ui.active, boost = { if (rx == WaveReaction.Like) rv() else 0f })
         // затемнение снизу и слева — под текстом и кнопками (градиент остаётся ярким сверху)
         Box(
             Modifier.fillMaxSize().background(
@@ -103,7 +131,14 @@ fun WaveHero(
             ui.playing,
             Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 6.dp).size(156.dp),
             phase,
+            boost = { if (rx == WaveReaction.Like) rv() else 0f },
+            starHide = { if (rx == null) 0f else reactionAlpha(rv()) },
         )
+        // дизлайк: карточка на миг «гаснет»
+        if (rx == WaveReaction.Dislike) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.5f * rv() }.background(Color(0xFF0A0420)))
+        }
+        ReactionIcon(rx, rv, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 6.dp).size(156.dp))
         LiveBadge(ui.active, Modifier.align(Alignment.TopStart).padding(start = 22.dp, top = 22.dp))
 
         Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, end = 22.dp, bottom = 22.dp)) {
@@ -132,6 +167,44 @@ fun WaveHero(
     }
 }
 
+/** Реакция карточки на смену оценки текущего трека. */
+enum class WaveReaction { Like, Dislike }
+
+/**
+ * Реакция на смену оценки: только если трек тот же (смена трека не считается), а новый статус — LIKE или DISLIKE.
+ * [prev] — предыдущая пара (videoId, оценка), null — первое наблюдение.
+ */
+internal fun waveReaction(prev: Pair<String?, LikeStatus>?, trackId: String?, like: LikeStatus): WaveReaction? {
+    if (prev == null || trackId == null || prev.first != trackId || prev.second == like) return null
+    return when (like) {
+        LikeStatus.LIKE -> WaveReaction.Like
+        LikeStatus.DISLIKE -> WaveReaction.Dislike
+        else -> null
+    }
+}
+
+/** Видимость значка реакции по оставшемуся прогрессу (1 → 0): держится, затем тает. */
+internal fun reactionAlpha(left: Float): Float = if (left <= 0f) 0f else if (left > 0.5f) 1f else (left / 0.5f).coerceIn(0f, 1f)
+
+/** «Pop» пальца вверх/вниз поверх звезды: быстро вырастает, держится и тает. */
+@Composable
+private fun ReactionIcon(reaction: WaveReaction?, progress: () -> Float, modifier: Modifier = Modifier) {
+    if (reaction == null) return
+    val up = reaction == WaveReaction.Like
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Icon(
+            if (up) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbDown, null, tint = Color.White,
+            modifier = Modifier.size(64.dp).graphicsLayer {
+                val left = progress() // 1 → 0
+                val v = 1f - left
+                val scale = if (v < 0.2f) 0.4f + v / 0.2f * 0.9f else 1.3f - (v - 0.2f) * 0.25f
+                scaleX = scale; scaleY = scale
+                alpha = reactionAlpha(left)
+            },
+        )
+    }
+}
+
 @Composable
 private fun LiveBadge(active: Boolean, modifier: Modifier = Modifier) {
     Row(
@@ -146,17 +219,18 @@ private fun LiveBadge(active: Boolean, modifier: Modifier = Modifier) {
 
 /** Живая звезда Lyra: ореол и сама звезда «дышат» в такт общей фазе блока (медленно в паузе, активнее при игре). */
 @Composable
-fun WaveOrb(playing: Boolean, modifier: Modifier = Modifier, livePhase: State<Float>? = null) {
+fun WaveOrb(playing: Boolean, modifier: Modifier = Modifier, livePhase: State<Float>? = null, boost: () -> Float = { 0f }, starHide: () -> Float = { 0f }) {
     val phase = livePhase ?: rememberLivePhase(playing)
     val energy by animateFloatAsState(if (playing) 1f else 0f, tween(1200), label = "orbEnergy")
     Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) { drawStarGlow(phase.value, energy) }
+        Canvas(Modifier.fillMaxSize()) { drawStarGlow(phase.value, (energy + boost()).coerceAtMost(2f)) }
         Icon(
             painterResource(R.drawable.ic_launcher_monochrome), null,
             tint = Color.White,
             modifier = Modifier.fillMaxSize(0.98f).graphicsLayer {
-                val s = 1f + (0.015f + 0.025f * energy) * sin(phase.value * 3f)
+                val s = 1f + (0.015f + 0.025f * energy) * sin(phase.value * 3f) + 0.12f * boost()
                 scaleX = s; scaleY = s
+                alpha = 1f - starHide()
             },
         )
     }

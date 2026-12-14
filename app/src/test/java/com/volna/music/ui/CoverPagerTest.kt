@@ -76,4 +76,93 @@ class CoverPagerTest {
         rule.waitForIdle()
         assertEquals(listOf(2), skips)
     }
+
+    // ───────── синхронизация по идентичности текущего трека ─────────
+
+    private fun keyOf(tr: com.volna.music.domain.model.Track) = "${tr.videoId}#1"
+
+    /** Ключ страницы, на которой сейчас стоит pager (после doводки). */
+    private fun settledKey(pager: PagerState) =
+        pager.layoutInfo.visiblePagesInfo.first { it.index == pager.currentPage }.key
+
+    private fun setPager(state: androidx.compose.runtime.MutableState<PlayerUi>, skips: MutableList<Int>, nexts: IntArray): Array<PagerState?> {
+        val holder = arrayOfNulls<PagerState>(1)
+        rule.setContent { VolnaTheme { CoverPager(state.value, { skips += it }, { nexts[0]++ }, {}, { holder[0] = it }) } }
+        rule.waitForIdle()
+        return holder
+    }
+
+    private fun push(state: androidx.compose.runtime.MutableState<PlayerUi>, u: PlayerUi) {
+        rule.runOnIdle { state.value = u; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+    }
+
+    /** Волна: история обрезана спереди, очередь дописана — индекс и размер те же, трек другой. */
+    @Test fun currentTrackChangesWithSameIndexAndSize() {
+        val q0 = listOf(t[0], t[1], t[2], t[3], t[4])
+        val q1 = listOf(t[1], t[2], t[3], t[4], t[5])
+        val state = mutableStateOf(ui(q0, 2))
+        val skips = mutableListOf<Int>(); val nexts = intArrayOf(0)
+        val h = setPager(state, skips, nexts)
+        push(state, ui(q1, 2))
+        rule.waitForIdle()
+        val p = h[0]!!
+        assertEquals(0f, p.currentPageOffsetFraction, 0.001f)
+        assertEquals(2, p.currentPage)
+        assertEquals("обложка должна показывать новый текущий трек", keyOf(t[3]), settledKey(p))
+        assertEquals(emptyList<Int>(), skips); assertEquals(0, nexts[0])
+    }
+
+    @Test fun queueReplacedEntirely() {
+        val q0 = listOf(t[0], t[1], t[2], t[3], t[4])
+        val q1 = listOf(t[10], t[11], t[12], t[13], t[14])
+        val state = mutableStateOf(ui(q0, 2))
+        val skips = mutableListOf<Int>(); val nexts = intArrayOf(0)
+        val h = setPager(state, skips, nexts)
+        push(state, ui(q1, 2))
+        rule.waitForIdle()
+        val p = h[0]!!
+        assertEquals(0f, p.currentPageOffsetFraction, 0.001f)
+        assertEquals(keyOf(t[12]), settledKey(p))
+        assertEquals(emptyList<Int>(), skips); assertEquals(0, nexts[0])
+        // и в другое место очереди, с другим размером
+        val q2 = listOf(t[20], t[21], t[22])
+        push(state, ui(q2, 0))
+        rule.waitForIdle()
+        assertEquals(keyOf(t[20]), settledKey(p))
+        assertEquals(0f, p.currentPageOffsetFraction, 0.001f)
+    }
+
+    /** Быстрые «следующий» подряд: каждое нажатие сдвигает окно волны (индекс не меняется), в конце — последний трек. */
+    @Test fun rapidNextPresses() {
+        val all = (0..14).map { t[it] }
+        fun window(shift: Int) = all.subList(shift, shift + 5)
+        val state = mutableStateOf(ui(window(0), 2))
+        val skips = mutableListOf<Int>(); val nexts = intArrayOf(0)
+        val h = setPager(state, skips, nexts)
+        rule.mainClock.autoAdvance = false
+        for (shift in 1..6) {
+            push(state, ui(window(shift), 2))
+            repeat(2) { rule.mainClock.advanceTimeByFrame() }
+            rule.mainClock.advanceTimeBy(40)
+        }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        val p = h[0]!!
+        assertEquals(0f, p.currentPageOffsetFraction, 0.001f)
+        assertEquals(2, p.currentPage)
+        assertEquals(keyOf(all[8]), settledKey(p))
+        assertEquals(emptyList<Int>(), skips); assertEquals(0, nexts[0])
+    }
+
+    /** Один и тот же трек дважды в очереди: страница соответствует именно текущему вхождению. */
+    @Test fun duplicateVideoIdOccurrence() {
+        val q = listOf(t[0], t[1], t[0], t[2])
+        val state = mutableStateOf(ui(q, 0))
+        val skips = mutableListOf<Int>(); val nexts = intArrayOf(0)
+        val h = setPager(state, skips, nexts)
+        push(state, ui(q, 2))
+        rule.waitForIdle()
+        assertEquals("${t[0].videoId}#2", settledKey(h[0]!!))
+        assertEquals(emptyList<Int>(), skips)
+    }
 }
