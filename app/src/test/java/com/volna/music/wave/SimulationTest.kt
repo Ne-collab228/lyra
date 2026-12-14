@@ -62,7 +62,7 @@ class SimResult(
     val likes: Int, val skips: Int, val newArtist: List<Boolean>, val minArtistGap: Int, val levels: List<Int>,
     val maxSkipStreak: Int, val meanP: Double, val playedP: List<Double>,
     /** Флаги «новое» и уровни ослабления ограничений, как их выставил движок. */
-    val engineNew: List<Boolean> = emptyList(), val seqLevels: List<Int> = emptyList(),
+    val engineNew: List<Boolean> = emptyList(), val seqLevels: List<Int> = emptyList(), val seqClasses: List<String> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -95,7 +95,7 @@ private fun simulate(
         val seq = if (baseline) emptyList() else rig.engine.sequenceForTest()
         result = SimResult(
             hits, artists, genres, likes, skips, newFlags, gap, if (baseline) emptyList() else rig.engine.levelCounts.toList(), maxStreak, user.meanP(), playedP,
-            seq.map { it.isNew }, seq.map { it.level },
+            seq.map { it.isNew }, seq.map { it.level }, seq.map { it.cls?.name ?: "-" },
         )
     }
     return result!!
@@ -108,6 +108,7 @@ private fun entropy(items: List<String>): Double {
 
 private fun rate(l: List<Boolean>) = l.count { it } / l.size.toDouble()
 private fun pct(x: Double) = String.format(Locale.US, "%.0f%%", x * 100)
+private fun pct1(x: Double) = String.format(Locale.US, "%.2f%%", x * 100)
 private fun f2(x: Double) = String.format(Locale.US, "%.2f", x)
 
 class SimulationTest {
@@ -319,5 +320,127 @@ class SimulationTest {
 
     companion object {
         val shared: Sim by lazy { SimulationTest().runAll() }
+    }
+}
+
+/** Быстрая отладка обучения (не приёмка): `WAVE_QUICKSIM=1` [WAVE_QRUNS=N, WAVE_QMODE=drift|growth|both]; WAVE_P — параметры, см. debugConfig(). */
+class QuickSimTest {
+    private val on = System.getenv("WAVE_QUICKSIM") != null
+    private val runs = System.getenv("WAVE_QRUNS")?.toInt() ?: 24
+    private val mode = System.getenv("WAVE_QMODE") ?: "both"
+    private val catalog = Catalog(perGenre = 10, tracksPerArtist = 20)
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(3) { r -> Thread(r).apply { isDaemon = true } }
+
+    @Test fun quick() {
+        if (!on) return
+        val ts = (1..6).map { s ->
+            val r = Random(s * 31)
+            val lg = catalog.genres.shuffled(r).take(2).toSet()
+            Triple(s, lg, catalog.artists.filter { it.genre in lg }.shuffled(r).take(3).map { it.id }.toSet())
+        }
+        fun user(i: Int, run: Int, favs: Boolean) = ts[i].let { (s, lg, fav) -> SyntheticUser(catalog, s * 10 + run, lg, if (favs) fav else emptySet(), when (s % 3) { 0 -> true; 1 -> null; else -> false }) }
+        val sb = StringBuilder()
+        if (mode != "drift") {
+            val res = (0 until ts.size * runs).map { k -> pool.submit<SimResult> { simulate(user(k / runs, k % runs, true), WaveSettings(), 100) } }.map { it.get() }
+            val w = (0 until 5).map { b -> res.map { it.playedP.subList(b * 20, b * 20 + 20).average() }.average() }
+            sb.appendLine("QS growth p-windows: " + w.joinToString(" ") { pct1(it) } + "  growth=" + String.format(Locale.US, "%.4f", w[4] - w[0]) + " late=" + pct(w.drop(2).average()) + " random=" + pct(res.map { it.meanP }.average()))
+            sb.appendLine("QS maxShare=" + String.format(Locale.US, "%.2f%%", res.map { it.artists.groupingBy { a -> a }.eachCount().values.max() / 100.0 }.average() * 100) +
+                " relaxedWin=" + pct(res.sumOf { r -> (50..(r.seqLevels.size - 20)).count { i -> r.seqLevels.subList(i, i + 20).any { it >= 2 } } }.toDouble() / res.sumOf { r -> (r.seqLevels.size - 70).coerceAtLeast(0) + 1 }))
+        }
+        if (mode != "growth") {
+            val gsets = ArrayList<Pair<Set<String>, Set<String>>>()
+            val res = (0 until ts.size * runs).map { k ->
+                val i = k / runs; val run = k % runs
+                pool.submit<SimResult> {
+                    val newG = catalog.genres.filter { it !in ts[i].second }.shuffled(Random(ts[i].first)).take(2).toSet()
+                    simulate(user(i, run, false), WaveSettings(), 100, driftAt = 60, driftTo = newG)
+                }
+            }.map { it.get() }
+            for (w in listOf(40 to 60, 80 to 100)) {
+                val byCls = HashMap<String, MutableList<Double>>()
+                for (r in res) for (j in w.first until w.second) byCls.getOrPut(r.seqClasses[j]) { ArrayList() } += r.playedP[j]
+                val tot = byCls.values.sumOf { it.size }.toDouble()
+                sb.appendLine("QS drift classes[${w.first},${w.second}): " + byCls.entries.sortedBy { it.key }.joinToString("  ") { "${it.key} ${pct(it.value.size / tot)}/p${pct(it.value.average())}" })
+            }
+            run {
+                val lv = HashMap<String, Int>(); val cl = HashMap<String, Int>()
+                for ((k, r) in res.withIndex()) { val i = k / runs
+                    for (j in 80 until 100) if (r.genres[j] in ts[i].second) { lv.merge("lvl${r.seqLevels[j]}", 1, Int::plus); cl.merge(r.seqClasses[j] + if (r.engineNew[j]) "+new" else "", 1, Int::plus) } }
+                sb.appendLine("QS oldpicks[80,100) levels=${lv.toSortedMap()} classes=${cl.toSortedMap()}")
+            }
+            for (a in listOf(60 to 80, 80 to 100)) {
+                var old = 0; var nw = 0; var oth = 0; var pOld = 0.0; var pNew = 0.0; var pOth = 0.0
+                for ((k, r) in res.withIndex()) {
+                    val i = k / runs
+                    val newG = catalog.genres.filter { it !in ts[i].second }.shuffled(Random(ts[i].first)).take(2).toSet()
+                    for (j in a.first until a.second) { val g = r.genres[j]; val p = r.playedP[j]
+                        if (g in ts[i].second) { old++; pOld += p } else if (g in newG) { nw++; pNew += p } else { oth++; pOth += p } }
+                }
+                val tot = (old + nw + oth).toDouble()
+                sb.appendLine("QS drift[${a.first},${a.second}) share old=${pct(old / tot)} new=${pct(nw / tot)} other=${pct(oth / tot)}; p old=${pct(pOld / maxOf(1, old))} new=${pct(pNew / maxOf(1, nw))} other=${pct(pOth / maxOf(1, oth))}")
+            }
+            fun win(a: Int, b: Int) = res.map { it.playedP.subList(a, b).average() }.average()
+            sb.appendLine("QS drift p: before=" + pct1(win(40, 60)) + " now=" + pct(win(60, 80)) + " rec=" + pct1(win(80, 100)) + " need>=" + pct1(win(40, 60) - 0.05) + " margin=" + String.format(Locale.US, "%.2f", (win(80, 100) - win(40, 60) + 0.05) * 100) + "pp")
+        }
+        println(sb); File("build").mkdirs(); File("build/quicksim.txt").writeText(sb.toString())
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class QuickTraceTest {
+    @Test fun trace() {
+        if (System.getenv("WAVE_QTRACE") == null) return
+        val catalog = Catalog(perGenre = 10, tracksPerArtist = 20)
+        val r = Random(31)
+        val lg = catalog.genres.shuffled(r).take(2).toSet()
+        val newG = catalog.genres.filter { it !in lg }.shuffled(Random(1)).take(2).toSet()
+        val user = SyntheticUser(catalog, 10, lg, emptySet(), null)
+        runTest {
+            val rig = Rig(backgroundScope, testScheduler, catalog, seed = 10)
+            rig.engine.start(WaveSeed.MyWave, WaveSettings())
+            val sb = StringBuilder()
+            repeat(100) { i ->
+                if (i == 60) user.likedGenres = newG
+                val t = rig.engine.next(1).firstOrNull() ?: return@repeat
+                val ct = catalog.byId.getValue(t.videoId)
+                val b = rig.engine.breakdownForTest(t.videoId)
+                val st = rig.engine.sessionForTest!!
+                val cl = rig.engine.sequenceForTest().last { it.videoId == t.videoId }
+                if (i % 10 == 0 && i >= 50) {
+                    val pl = rig.engine.poolForTest().groupingBy { c -> catalog.byId.getValue(c.videoId).artist.genre }.eachCount()
+                    val el = rig.engine.eligibleForTest(0).groupingBy { c -> catalog.byId.getValue(c.first.videoId).artist.genre }.eachCount()
+                    sb.appendLine("DIAG i=$i refills=${rig.engine.diag.snapshot.value.refillCount} src=${rig.engine.diag.snapshot.value.sources.joinToString { it.name + ":" + it.count }} pivot=${rig.engine.sessionForTest?.lastPivotAt} err=${rig.engine.diag.snapshot.value.errors}")
+                    sb.appendLine("REJ i=$i ${rig.engine.rejectStatsForTest(0).entries.sortedByDescending { it.value }}")
+                    sb.appendLine("POOL i=$i new=$newG pool=${pl.entries.sortedByDescending { it.value }} elig=${el.entries.sortedByDescending { it.value }}")
+                }
+                val rr = user.react(rig, t)
+                if (i >= 52 && (i < 80 || ct.artist.genre !in user.likedGenres)) sb.appendLine("i=$i ${ct.artist.genre}${if (ct.artist.genre in user.likedGenres) "*" else " "} ${cl.cls} ${if (rr.hit) "HIT" else "-  "} p=${f2(user.p(ct))} tot=${f2(b?.total ?: 0.0)} art=${f2(b?.artist ?: 0.0)} trk=${f2(b?.track ?: 0.0)} tag=${f2(b?.tag ?: 0.0)} graph=${f2(b?.graph ?: 0.0)} style=${f2(b?.style ?: 0.0)} sessA=${f2(b?.sessionArtist ?: 0.0)} nb=${f2(b?.neighbour ?: 0.0)} tags=${ct.track.videoId.let { rig.engine.poolForTest().firstOrNull { c -> c.videoId == it }?.meta?.tags?.keys?.filter { k -> k.startsWith("genre:") } }} taste=${st.taste.artistWeights().size}")
+            }
+            println(sb); File("build/qtrace.txt").writeText(sb.toString())
+        }
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class QuickMoodTraceTest {
+    @Test fun trace() {
+        if (System.getenv("WAVE_QMOOD") == null) return
+        runTest {
+            val catalog = Catalog(perGenre = 5)
+            val rig = Rig(backgroundScope, testScheduler, catalog)
+            rig.engine.start(WaveSeed.MyWave, WaveSettings())
+            val sb = StringBuilder()
+            suspend fun play(n: Int, tag: String) = repeat(n) {
+                val t = rig.engine.next(1).first(); rig.settle(); rig.started(t); rig.completed(t)
+                val it2 = rig.engine.sequenceForTest().last { s -> s.videoId == t.videoId }
+                val b = rig.engine.breakdownForTest(t.videoId)
+                sb.appendLine("$tag ${catalog.byId.getValue(t.videoId).artist.mood} ${it2.cls} ${it2.source} lvl=${it2.level} set=${f2(b?.setting ?: 0.0)} style=${f2(b?.style ?: 0.0)} tot=${f2(b?.total ?: 0.0)} tags=${it2.meta.tags.keys.filter { k -> k.startsWith("mood") }}")
+            }
+            play(30, "A")
+            rig.engine.updateSettings(WaveSettings(mood = WaveMood.SAD)); rig.settle()
+            sb.appendLine("POOL " + rig.engine.poolForTest().groupingBy { c -> c.source }.eachCount() + " sadTagged=" + rig.engine.poolForTest().count { c -> c.meta.tags.containsKey("mood:sad") } + " diag=" + rig.engine.diag.snapshot.value.sources.joinToString { it.name + ":" + it.count })
+            play(30, "B")
+            println(sb); File("build/qmood.txt").writeText(sb.toString())
+        }
     }
 }

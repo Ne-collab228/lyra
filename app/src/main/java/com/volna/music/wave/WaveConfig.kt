@@ -185,6 +185,14 @@ data class WaveConfig(
     val refillNewAlbums: Int = 3,
     val seedRefetchMinutes: Int = 360,
     val sourceBackoffMinutes: Int = 10,
+    /** Повторы источника кандидатов при сбое сети (не для гостя) и пауза перед повтором. */
+    val sourceRetries: Int = 1,
+    val sourceRetryDelayMs: Long = 700,
+    /** Сколько ждёт start() первого сетевого пополнения, если «не лайкнутых» кандидатов мало. */
+    val startRefillWaitMs: Long = 6_000,
+    /** Лайкнутые треки пользователя: не больше [likedMaxShare] в скользящем окне [likedShareWindow] (кроме «Любимого»). */
+    val likedMaxShare: Double = 0.30,
+    val likedShareWindow: Int = 10,
     val moodCategoryTtlDays: Int = 3,
     val radioPropMinTagged: Int = 3,
     val minPoolForHardFilters: Int = 12,
@@ -237,6 +245,30 @@ data class WaveConfig(
     val epsilonFailing get() = learn.epsilonFailing
     val failExploreBoost get() = learn.failExploreBoost
     val outcomeAlpha get() = learn.outcomeAlpha
+    val aStyle get() = learn.aStyle
+    val aStylePos get() = learn.aStylePos
+    val styleScale get() = learn.styleScale
+    val styleLambda get() = learn.styleLambda
+    val styleLambdaNeg get() = learn.styleLambdaNeg
+    val styleNeighbourGain get() = learn.styleNeighbourGain
+    val styleCarry get() = learn.styleCarry
+    val styleSkipBoost get() = learn.styleSkipBoost
+    val likedSkipShareDrop get() = learn.likedSkipShareDrop
+    val likedSkipWindow get() = learn.likedSkipWindow
+    val likedMinShare get() = learn.likedMinShare
+    val styleExploreMinWeight get() = learn.styleExploreMinWeight
+    val exploreCategory get() = learn.exploreCategory
+    val stylePivotThreshold get() = learn.stylePivotThreshold
+    val stylePivotGap get() = learn.stylePivotGap
+    val pivotCategories get() = learn.pivotCategories
+    val styleCapPos get() = learn.styleCapPos
+    val styleCapNeg get() = learn.styleCapNeg
+    val confirmArtistWeight get() = learn.confirmArtistWeight
+    val styleRejectBelow get() = learn.styleRejectBelow
+    val styleKnownAbove get() = learn.styleKnownAbove
+    val styleCompleteGain get() = learn.styleCompleteGain
+    val stylePopularFactor get() = learn.stylePopularFactor
+    val styleSettingsFactor get() = learn.styleSettingsFactor
 
     fun characterParams(c: WaveCharacter): CharacterParams = when (c) {
         WaveCharacter.FAVORITE -> CharacterParams(
@@ -423,4 +455,46 @@ data class WaveLearning(
     val suspectExplore: Boolean = true,
     /** Лайкнутое/дослушанное возвращается, только если по его артисту в сессии нет свежих пропусков. */
     val returnNeedsArtistOk: Boolean = true,
+    /**
+     * Сессионная модель вкуса по стилю ([com.volna.music.wave.core.SessionTaste]): вес в скоринге, масштаб tanh,
+     * затухание на событие, вклад «соседних артистов» (граф радио) относительно тегов, доля переноса в следующую сессию.
+     */
+    val aStyle: Double = 4.0,
+    /** Вес положительной части стиля (дослушивание/лайк похожего). */
+    val aStylePos: Double = 2.5,
+    val styleScale: Double = 3.0,
+    val styleLambda: Double = 0.93,
+    /** Затухание отрицательных весов стиля на событие (медленнее положительных). */
+    val styleLambdaNeg: Double = 0.93,
+    val styleNeighbourGain: Double = 3.0,
+    val styleCarry: Double = 0.25,
+    /** Вес сессионного пропуска «знакомого» трека не ослабляется (в профиле — ×[WaveConfig.skipOfKnownFactor]). */
+    val styleSkipBoost: Double = 1.0,
+    /** Ранний пропуск лайкнутого трека в сессии: на столько снижается доля лайкнутых (за каждый в последних [likedSkipWindow] лайкнутых). */
+    val likedSkipShareDrop: Double = 0.12,
+    val likedSkipWindow: Int = 12,
+    val likedMinShare: Double = 0.05,
+    /** Жанр с сессионным весом ниже −этого не подмешивается в «исследовательские» категории; одна категория подкачки — исследовательская. */
+    val styleExploreMinWeight: Double = 0.8,
+    val exploreCategory: Boolean = true,
+    /** Негативная реакция на стиль (вес стиля трека ниже −этого после пропуска) запускает подкачку «других жанров»; не чаще раза в [stylePivotGap] треков. */
+    val stylePivotThreshold: Double = 1.2,
+    val stylePivotGap: Int = 6,
+    /** Сколько категорий «других жанров» подкачивается при развороте стиля. */
+    val pivotCategories: Int = 3,
+    /** Потолки накопления весов стиля (плюс / минус): минус больше — пропуски перевешивают дослушивания. */
+    val styleCapPos: Double = 2.0,
+    val styleCapNeg: Double = 4.0,
+    /** Вес события (дослушал/лайк), с которого артист считается подтверждённым в сессии и перестаёт быть «новым». */
+    val confirmArtistWeight: Double = 0.6,
+    /** Кандидаты со сессионным стилем ниже −этого не берутся на уровнях ослабления 0..3 (0 — выключено). */
+    val styleRejectBelow: Double = 1.2,
+    /** Кандидат со сессионным стилем выше этого не считается «новым» (сосед подтверждённых артистов); 0 — выключено. */
+    val styleKnownAbove: Double = 1.0,
+    /** Вес дослушивания в сессионной модели стиля = вес события × это. */
+    val styleCompleteGain: Double = 1.0,
+    /** Множитель веса сессионного стиля в «Популярном». */
+    val stylePopularFactor: Double = 0.25,
+    /** Множитель сессионного стиля при заданных настроении/занятии/языке: явный запрос важнее выученного стиля. */
+    val styleSettingsFactor: Double = 0.5,
 )

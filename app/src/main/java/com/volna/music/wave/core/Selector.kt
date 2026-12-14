@@ -21,8 +21,16 @@ class WaveSelector(
 ) {
     fun isLikedTrack(c: Candidate): Boolean = profile.isLiked(c.videoId) || c.meta.track.likeStatus == LikeStatus.LIKE
 
-    fun isNew(c: Candidate): Boolean {
+    /**
+     * «Новое для пользователя»: трека не слушали и не лайкали, артиста слушали ≤1 раза и не лайкали — и в этой сессии пользователь
+     * не подтвердил этого артиста (дослушал/лайкнул). Подтверждённый артист — уже не слепая ставка на новое: иначе после смены вкуса
+     * каждый артист нового жанра тратит лимит нового дважды, а старые (давно знакомые) артисты ничем не ограничены.
+     */
+    fun isNew(c: Candidate, session: WaveSession? = null, scorer: Scorer? = null): Boolean {
         val m = c.meta
+        if (session != null && m.artistKey in session.confirmedArtists) return false
+        // сосед по стилю артистов, которых пользователь в сессии подтвердил, — «смежное», а не слепая ставка на новое
+        if (scorer != null && session != null && cfg.styleKnownAbove > 0.0 && !session.taste.isEmpty && scorer.styleScore(m) >= cfg.styleKnownAbove) return false
         return profile.trackPlays(m.videoId) == 0 && !isLikedTrack(c) &&
             profile.artistPlays(m.artistKey) <= 1 && !profile.artistLiked(m.artistKey)
     }
@@ -99,6 +107,12 @@ class WaveSelector(
         for (level in 0..LAST_LEVEL) {
             var eligible = pool.filter { eligible(it, level, idx, session, scorer, now, bucket) }
             if (eligible.isEmpty()) continue
+            // стиль, от которого пользователь в этой сессии уходит (несколько ранних пропусков похожего): не предлагаем, пока есть выбор
+            // (мягкое предпочтение внутри уровня — уровни ослабления из-за него не растут)
+            if (cfg.styleRejectBelow > 0.0 && !session.taste.isEmpty) {
+                val keep = eligible.filter { scorer.styleScore(it.meta) > -cfg.styleRejectBelow }
+                if (keep.size >= MIN_AFTER_STYLE) eligible = keep
+            }
             if (session.safeModeLeft > 0) {
                 val safe = eligible.filter { isSafe(it, session, now, bucket) }
                 if (safe.isNotEmpty()) eligible = safe
@@ -198,7 +212,7 @@ class WaveSelector(
             val alb = m.albumId
             if (alb != null) { val p = idx.albumPos[alb]; if (p != null && p < cfg.albumGap) return "album" }
         }
-        if (level <= 1 && params.character == WaveCharacter.DEFAULT && isNew(c)) {
+        if (level <= 1 && params.character == WaveCharacter.DEFAULT && isNew(c, session, scorer)) {
             // спецификация 2.4: не более 2 новых подряд — после первых coldStartTracks треков (пока всё «новое», правило бессмысленно);
             // доля нового в окне — после холодного старта или с трека newWindowRuleFromTrack (к концу холодного старта окно уже в норме)
             val maxNew = (cfg.newMaxShare * cfg.newWindow).toInt()
@@ -221,7 +235,7 @@ class WaveSelector(
         val params = scorer.params
         val cfgK = cfg.topK
 
-        fun finish(c: Candidate, score: Double) = Pick(c, classify(c, bucket, now, scorer), score, isNew(c), level)
+        fun finish(c: Candidate, score: Double) = Pick(c, classify(c, bucket, now, scorer), score, isNew(c, session, scorer), level)
 
         // бусты после лайка: 2 трека из радио лайкнутого
         val boostKeys = session.boostSeeds.filter { it.remaining - (queueSeedPicks[it.seedKey] ?: 0) > 0 }.map { it.seedKey }.toSet()
@@ -276,7 +290,7 @@ class WaveSelector(
         for ((cl, list) in byClass) quality[cl] = list.map { it.second }.sortedDescending().take(3).average()
         val cls = chooseClass(byClass.keys, params.mix, session, seq, quality, settingsOn, if (failing) cfg.failExploreBoost else 1.0 - cfg.exploreMixDecay * conf)
         val r = sample(byClass.getValue(cls), seq, params.temperature) ?: return null
-        return Pick(r.first, cls, r.second, isNew(r.first), level)
+        return Pick(r.first, cls, r.second, isNew(r.first, session, scorer), level)
     }
 
     private fun gauss(): Double = Math.sqrt(-2.0 * Math.log(1.0 - random.nextDouble())) * Math.cos(2 * Math.PI * random.nextDouble())
@@ -327,6 +341,8 @@ class WaveSelector(
 
     companion object {
         const val LAST_LEVEL = 6
+        /** Если после отсева «ушедшего» стиля остаётся меньше кандидатов, отсев не применяется (выбор не должен вырождаться). */
+        const val MIN_AFTER_STYLE = 3
         val RADIO_SOURCES = setOf(CandSource.R_TRK, CandSource.R_ART, CandSource.SEED, CandSource.SIM_ART)
 
         fun dominantGenre(m: TrackMeta): String? =

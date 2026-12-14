@@ -81,9 +81,9 @@ data class WaveParams(
 data class ScoreBreakdown(
     val artist: Double, val track: Double, val tag: Double, val session: Double, val setting: Double,
     val source: Double, val novelty: Double, val fresh: Double, val seed: Double,
-    val penalty: Double, val neighbour: Double = 0.0, val graph: Double = 0.0, val sessionArtist: Double = 0.0,
+    val penalty: Double, val neighbour: Double = 0.0, val graph: Double = 0.0, val sessionArtist: Double = 0.0, val style: Double = 0.0,
 ) {
-    val total: Double get() = artist + track + tag + session + setting + source + novelty + fresh + seed + neighbour + graph + sessionArtist - penalty
+    val total: Double get() = artist + track + tag + session + setting + source + novelty + fresh + seed + neighbour + graph + sessionArtist + style - penalty
 }
 
 /**
@@ -115,6 +115,20 @@ class Scorer(
     private val historyFactor: Double = with(params.settings) { if (mood != null || activity != null || language != null) cfg.settingsHistoryFactor else 1.0 }
 
     private val taste: Map<String, Float> = profile.tasteVec(bucket, now)
+
+    /** Сессионный «стиль» кандидата: теги + соседние (по графу радио) артисты; нейтрален, пока в сессии не было оценок. */
+    /** «Популярное» идёт за чартами и не сужается до сессионного стиля. */
+    private val styleFactor: Double = (if (params.character == WaveCharacter.POPULAR) cfg.stylePopularFactor else 1.0) *
+        with(params.settings) { if (mood != null || activity != null || language != null) cfg.styleSettingsFactor else 1.0 }
+    private val styleNeighbour = HashMap<String, Double>()
+    fun styleScore(m: TrackMeta): Double {
+        val st = session.taste
+        if (st.isEmpty) return 0.0
+        val nb = styleNeighbour.getOrPut(m.artistKey) { if (graph == null) 0.0 else st.neighbourScore(m.artistKey, graph::artistSim) }
+        val sq = SessionTaste.squash(st.tagScore(m.tags) + cfg.styleNeighbourGain * nb, cfg.styleScale)
+        // минус («уходим от стиля») сильный, плюс — мягкий и слабее явных настроений/занятий/языка: иначе всё сыгранное «залипает» (+aStyle у всего знакомого)
+        return styleFactor * if (sq >= 0) cfg.aStylePos * historyFactor * sq else cfg.aStyle * sq
+    }
 
     /**
      * SettingMatch для треков без тегов настроения/занятия. По умолчанию 0.3 (пул размеченных мал — поток не должен иссякнуть);
@@ -158,6 +172,7 @@ class Scorer(
             penalty = penalty,
             neighbour = cfg.aSeedAff * neighbourAffinity(c),
             graph = cfg.aGraph * graphFactor * graphScore(m.videoId),
+            style = styleScore(m),
             sessionArtist = cfg.aSessArt * historyFactor * kotlin.math.tanh(session.sessionArtist(m.artistKey, cfg.sessionEvidenceLambda) / cfg.sessionEvidenceScale),
         )
     }
