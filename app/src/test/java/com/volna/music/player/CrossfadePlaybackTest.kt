@@ -121,7 +121,7 @@ class CrossfadePlaybackTest {
         })
         main.setMediaItems(listOf(item(a, "a"), item(b, "b")))
         val handler = clock.createHandler(looper, null)
-        // тикер контроллера (250 мс) и сэмплер (50 мс)
+        // тикер контроллера (250 мс) и сэмплер (10 мс)
         handler.post(object : Runnable {
             override fun run() { if (main.isPlaying) coordinator.maybeStart(); handler.postDelayed(this, 250) }
         })
@@ -131,7 +131,7 @@ class CrossfadePlaybackTest {
                     clock.elapsedRealtime(), coordinator.isActive, main.currentMediaItemIndex, main.volume, main.isPlaying, main.currentPosition,
                     ghostPlayer.volume, ghostPlayer.isPlaying, ghost.positionMs,
                 )
-                handler.postDelayed(this, 50)
+                handler.postDelayed(this, 10)
             }
         })
         main.prepare()
@@ -235,5 +235,25 @@ class CrossfadePlaybackTest {
         main.seekTo(5_000)
         runUntil { !coordinator.isActive }
         assertTrue("хвост отменённого перехода ${tails}", tails.all { it < 3_000 })
+    }
+
+    @Test fun `no silence before the fade - ghost sounds before main leaves the outgoing track`() {
+        build()
+        runUntil { main.currentMediaItemIndex == 1 }
+        runUntil { !coordinator.isActive }
+        val from = samples.indexOfFirst { it.ghostPlaying }
+        val to = samples.indexOfLast { it.phaseActive }
+        assertTrue("переход не найден", from >= 0 && to > from)
+        val window = samples.subList(from, to + 1)
+        val silent = window.filter { !((it.mainPlaying && it.mainVol > 0f) || (it.ghostPlaying && it.ghostVol > 0f)) }
+        assertTrue("интервалы тишины: ${silent.map { it.t }}", silent.isEmpty())
+        // уходящий трек: пока основной ещё на A, он звучит с громкостью 1; в момент ухода основного призрак уже играет
+        val firstOnB = window.first { it.mainIdx == 1 }
+        assertTrue("призрак играет к моменту ухода основного: $firstOnB", firstOnB.ghostPlaying && firstOnB.ghostVol > 0.9f)
+        // хвост продолжается с той позиции, где был уходящий трек (точность ~150 мс)
+        val firstGhost = window.first { it.ghostPlaying }
+        val lastMainA = window.last { it.mainIdx == 0 }
+        assertTrue("призрак стартовал с ${firstGhost.ghostPos}, основной на ${firstGhost.mainPos}", firstGhost.mainIdx == 0 && kotlin.math.abs(firstGhost.ghostPos - firstGhost.mainPos) <= 150)
+        assertTrue("при уходе основного A=${lastMainA.mainPos}, призрак=${firstOnB.ghostPos}", kotlin.math.abs(firstOnB.ghostPos - lastMainA.mainPos) <= 200)
     }
 }
