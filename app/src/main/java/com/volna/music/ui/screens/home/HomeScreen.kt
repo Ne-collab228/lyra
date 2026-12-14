@@ -97,6 +97,7 @@ fun HomeScreen(
     val nav = LocalNavigator.current
     val actions = rememberItemActions()
     val actionsVm = hiltViewModel<ActionsViewModel>()
+    val month by hiltViewModel<com.volna.music.ui.screens.stats.MonthStatsViewModel>().ui.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf(false) }
 
     HomeContent(
@@ -112,6 +113,7 @@ fun HomeScreen(
                 }
             }
         },
+        month = month, onOpenStats = { nav.push(Route.Stats) },
         onProfile = { nav.selectTab(Tab.Profile) },
         onSettings = { nav.selectTab(Tab.Profile) },
         onNewPlaylist = {
@@ -164,6 +166,8 @@ fun HomeContent(
     modifier: Modifier = Modifier,
     onSettings: () -> Unit = {},
     onNewPlaylist: () -> Unit = {},
+    month: com.volna.music.ui.screens.stats.MonthCardUi? = null,
+    onOpenStats: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER")
     hour: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
 ) {
@@ -193,6 +197,9 @@ fun HomeContent(
                 }
             }
             item(key = "quick") { Box(Modifier.cascadeIn("home/quick", 2)) { QuickAccess(onQuick) } }
+            if (month != null) item(key = "month") {
+                com.volna.music.ui.screens.stats.MonthCard(month, onOpenStats, Modifier.padding(horizontal = 16.dp).cascadeIn("home/month", 3))
+            }
 
             when (ui.tab) {
                 HomeTab.ForYou -> forYouItems(ui.forYou, actions, onRetry)

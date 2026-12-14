@@ -107,6 +107,7 @@ fun CollectionScreen(
         onCreatePlaylist = vm::createPlaylist,
         onPlayDownload = vm::playDownload, onPlayAllDownloads = vm::playAllDownloads,
         onRemoveDownloads = vm::removeDownloads, onTrackMenu = vm::menu,
+        onOpenStats = { nav.push(Route.Stats) },
     )
 }
 
@@ -128,6 +129,7 @@ fun CollectionContent(
     onRemoveDownloads: (List<String>) -> Unit,
     onTrackMenu: (Track) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenStats: () -> Unit = {},
 ) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = LocalChromeBottomPadding.current
@@ -144,6 +146,9 @@ fun CollectionContent(
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
             item(key = "liked") {
                 LikedCard(ui, onOpenLiked, onPlayLiked, onFavoriteWave, Modifier.padding(horizontal = 16.dp))
+            }
+            item(key = "stats") {
+                com.volna.music.ui.screens.stats.StatsEntryCard(onOpenStats, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
             }
             item(key = "chips") {
                 LazyRow(
