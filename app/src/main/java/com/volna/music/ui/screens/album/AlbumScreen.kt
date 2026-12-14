@@ -12,6 +12,7 @@ import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.QueueSource
 import com.volna.music.domain.WaveSeed
 import com.volna.music.domain.model.Album
+import com.volna.music.domain.model.displayNames
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.ui.components.Load
 import com.volna.music.ui.components.OverflowAction
@@ -83,7 +84,8 @@ fun AlbumScreen(
         title = album?.title ?: "",
         topBarTitle = album?.title ?: "Альбом",
         coverUrl = album?.thumbnailUrl,
-        subtitle = album?.artists?.joinToString { it.name },
+        subtitle = album?.artists?.displayNames(),
+        onSubtitleClick = album?.artists?.takeIf { l -> l.any { it.id != null } }?.let { l -> { actions.openArtists(l) } },
         meta = album?.let {
             listOfNotNull(it.type, it.year, tracksCountText(it.tracks.size),
                 it.tracks.sumOf { t -> t.durationMs ?: 0L }.takeIf { ms -> ms > 0 }?.let { ms -> "${ms / 60_000} мин" }).joinToString(" · ")

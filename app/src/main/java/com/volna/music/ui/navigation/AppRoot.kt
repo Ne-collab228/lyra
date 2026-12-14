@@ -127,6 +127,7 @@ import com.volna.music.ui.theme.volna
 import com.volna.music.ui.components.LocalChromeBottomPadding
 import com.volna.music.ui.components.LocalReselectTick
 import com.volna.music.ui.components.TrackMenuHost
+import com.volna.music.ui.components.ArtistPickerHost
 import com.volna.music.ui.screens.album.AlbumScreen
 import com.volna.music.ui.screens.artist.ArtistScreen
 import com.volna.music.ui.screens.browse.BrowseScreen
@@ -334,6 +335,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     BackHandler(enabled = expanded) { collapse() }
 
     TrackMenuHost()
+    ArtistPickerHost(coordinator)
     val prompt by coordinator.downloadPrompt.collectAsStateWithLifecycle()
     prompt?.let {
         DownloadQualityDialog(it.tracks, it.title, onConfirm = coordinator::confirmDownload, onDismiss = coordinator::dismissDownloadPrompt)

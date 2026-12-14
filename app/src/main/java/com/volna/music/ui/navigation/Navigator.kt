@@ -73,6 +73,7 @@ class ActionsViewModel @Inject constructor(
 
     fun menu(track: Track) = coordinator.showTrackMenu(track)
     fun download(tracks: List<Track>, title: String = "") = coordinator.download(tracks, title)
+    fun openArtists(artists: List<com.volna.music.domain.model.ArtistRef>) = coordinator.openArtists(artists)
 }
 
 @Composable
@@ -87,6 +88,7 @@ fun rememberItemActions(source: QueueSource = QueueSource.Other): ItemActions {
             openPlaylist = nav::openPlaylist,
             openMore = { s -> s.more?.let { nav.push(Route.Browse(it.browseId, it.params, s.title)) } },
             trackMenu = vm::menu,
+            openArtists = vm::openArtists,
         )
     }
 }

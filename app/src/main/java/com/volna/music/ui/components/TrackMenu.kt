@@ -158,7 +158,7 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(t.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(t.artistsText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(t.artistsDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 val close = coordinator::dismissTrackMenu
@@ -168,8 +168,9 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                 MenuItem(if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUpOutline, if (liked) "Убрать из «Мне нравится»" else "В «Мне нравится»", 4) { vm.toggleLike(t); close() }
                 MenuItem(Icons.Rounded.Download, "Скачать", 5) { vm.download(t); close() }
                 MenuItem(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", 6) { close(); vm.loadPlaylists(); coordinator.showAddToPlaylist(t) }
-                t.artists.firstOrNull { it.id != null }?.let { a ->
-                    MenuItem(Icons.Rounded.Person, "К артисту: ${a.name}", 7) { close(); coordinator.navigate(Route.Artist(a.id!!)) }
+                if (t.artists.any { it.id != null }) {
+                    val label = if (t.artists.size == 1) "К исполнителю: ${t.artists[0].name}" else "К исполнителю"
+                    MenuItem(Icons.Rounded.Person, label, 7) { close(); coordinator.openArtists(t.artists) }
                 }
                 t.album?.let { al ->
                     MenuItem(Icons.Rounded.Album, "К альбому: ${al.title}", 8) { close(); coordinator.navigate(Route.Album(al.id)) }

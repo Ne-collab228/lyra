@@ -80,6 +80,7 @@ class ItemActions(
     val openPlaylist: (String) -> Unit = {},
     val openMore: (Section) -> Unit = {},
     val trackMenu: (Track) -> Unit = {},
+    val openArtists: (List<com.volna.music.domain.model.ArtistRef>) -> Unit = {},
 ) {
     companion object { val None = ItemActions() }
 }

@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -128,6 +129,7 @@ fun TracksHeader(
     modifier: Modifier = Modifier,
     extraActions: @Composable () -> Unit = {},
     coverIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onSubtitleClick: (() -> Unit)? = null,
 ) {
     val palette = rememberCoverPalette(coverUrl, title)
     val glow = palette.dominant.aura(0.4f, 0.7f)
@@ -155,7 +157,8 @@ fun TracksHeader(
             Text(
                 subtitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.volna.onMediaVariant,
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                modifier = (if (onSubtitleClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSubtitleClick) else Modifier)
+                    .padding(horizontal = 24.dp, vertical = 4.dp),
             )
         }
         if (!meta.isNullOrBlank()) {
@@ -207,6 +210,7 @@ fun TracksDetailScreen(
     onNearEnd: (() -> Unit)? = null,
     coverIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     footer: LazyListScope.() -> Unit = {},
+    onSubtitleClick: (() -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
     val bottom = LocalChromeBottomPadding.current
@@ -220,6 +224,7 @@ fun TracksDetailScreen(
                 TracksHeader(
                     title = title, coverUrl = coverUrl, meta = meta, subtitle = subtitle,
                     onPlay = { onPlay(null) }, onShuffle = onShuffle, onDownload = onDownload, extraActions = extraActions, coverIcon = coverIcon,
+                    onSubtitleClick = onSubtitleClick,
                 )
             }
             when (load) {
