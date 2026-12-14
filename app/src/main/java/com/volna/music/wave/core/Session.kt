@@ -15,8 +15,6 @@ data class SeqItem(
     var outcome: Outcome = Outcome.PENDING,
     /** Уровень ослабления ограничений, на котором выбран трек (0 — без ослаблений). */
     val level: Int = 0,
-    /** Лайкнутый пользователем трек (на момент выбора): доля таких в окне ограничена ([com.volna.music.wave.WaveConfig.likedMaxShare]). */
-    val liked: Boolean = false,
 ) {
     val videoId get() = meta.videoId
 }
@@ -33,8 +31,6 @@ class WaveSession(
     var seed: WaveSeed,
     var settings: WaveSettings,
     val startedAt: Long,
-    styleCapPos: Double = 2.0,
-    styleCapNeg: Double = 4.0,
 ) {
     /** «Куда идём»: λ-затухание по числу треков, со знаком (минус — «от чего уходим»). */
     val sessionVec = HashMap<String, Float>()
@@ -46,18 +42,6 @@ class WaveSession(
     /** Кластер двух последних пропущенных: после серии пропусков его треки в очередь не попадают. */
     val skipExclude = ArrayList<SkipRecord>()
     val boostSeeds = ArrayList<BoostSeed>()
-    /** Сессионная модель вкуса по стилю (теги + соседние артисты): быстрое обучение на пропусках/дослушиваниях. */
-    /** Артисты, которых пользователь в этой сессии подтвердил (дослушал/лайкнул) и не отверг пропуском. */
-    val confirmedArtists = HashSet<String>()
-    val taste = SessionTaste(styleCapPos, styleCapNeg)
-    /** Исходы недавних лайкнутых треков сессии (true — пропущен): доля лайкнутых в волне падает после их пропусков. */
-    val likedOutcomes = ArrayDeque<Boolean>()
-
-    /** Допустимая доля лайкнутых в скользящем окне: базовая − [drop] за каждый пропуск лайкнутого среди последних лайкнутых, но не меньше [minShare]. */
-    fun likedShare(base: Double, drop: Double, minShare: Double): Double =
-        (base - drop * likedOutcomes.count { it }).coerceAtLeast(minShare)
-    /** Номер выдачи, на котором последний раз запускалась подкачка «других жанров» из-за негативной реакции на стиль. */
-    var lastPivotAt = -1000
 
     /** Сессионные оценки с затуханием по числу событий (быстрая память: «что нравится прямо сейчас»). */
     private class Ev(var w: Double, var at: Int)
@@ -160,7 +144,7 @@ class WaveSession(
     fun resetDirection() {
         sessionVec.clear(); skipped.clear(); skipExclude.clear(); avoidTags.clear(); srcBoost.clear()
         skipStreak = 0; temperatureBump = 0.0; seedBias = 0.0; forcedFamiliar = 0; forcedAdjacent = 0; safeModeLeft = 0
-        boostSeeds.clear(); seedForced.clear(); taste.clear(); likedOutcomes.clear(); confirmedArtists.clear()
+        boostSeeds.clear(); seedForced.clear()
         trackEv.clear(); artistEv.clear(); seedStats.clear(); outcomes = 0
     }
 
