@@ -1,0 +1,156 @@
+package com.volna.music.player
+
+import android.os.Looper
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.util.Clock
+import androidx.media3.exoplayer.ExoPlayer
+
+/** Что координатору нужно знать о следующем треке очереди (знает контроллер). */
+internal data class NextTrackInfo(
+    /** Скачан или поток разрешён: входящий заиграет быстро. */
+    val ready: Boolean,
+    /** Умный режим: тот же альбом — без перехода. */
+    val blocked: Boolean,
+    val durationMs: Long?,
+)
+
+/**
+ * Оркестровка кроссфейда поверх основного плеера (входящий трек) и [GhostVoice] (уходящий хвост).
+ * Вынесено из PlayerControllerImpl, чтобы проверять на настоящих ExoPlayer с FakeClock.
+ * Все вызовы — на потоке [looper].
+ */
+internal class CrossfadeCoordinator(
+    private val main: ExoPlayer,
+    private val ghost: GhostVoice,
+    private val clock: Clock,
+    looper: Looper,
+    private val seconds: () -> Int,
+    private val nextTrack: (nextIndex: Int) -> NextTrackInfo?,
+    /** Перейти к следующему треку основного плеера как к «дослушанному» (LeaveKind.ENDED в контроллере). */
+    private val advanceMain: () -> Unit,
+    private val warmAheadMs: Long = WARM_AHEAD_MS,
+    /** Допуск на опоздание призрака: позже этого после расчётной точки старта — обычный переход в конце трека. */
+    private val lateStartToleranceMs: Long = LATE_START_TOLERANCE_MS,
+) {
+    private val engine = CrossfadeEngine(ExoVoices(ghost, main))
+    private val handler = clock.createHandler(looper, null)
+    private var starting = false
+    private var warmedFor: String? = null
+
+    /** Переход идёт (ожидание входящего или затухание). */
+    val isActive get() = engine.isActive
+
+    /** Идёт собственный переход к следующему — слушатели плеера не должны считать его ручным. */
+    val isStarting get() = starting
+
+    private val fadeTick = object : Runnable {
+        override fun run() {
+            if (engine.tick(clock.elapsedRealtime())) handler.postDelayed(this, FADE_TICK_MS)
+            else Log.d(CF_TAG, "переход завершён (фаза=${engine.phase})")
+        }
+    }
+
+    /** Вызывается тикером (~250 мс) во время воспроизведения. */
+    fun maybeStart() {
+        if (engine.isActive) return
+        val sec = seconds()
+        if (sec <= 0 || !main.isPlaying) return
+        if (main.repeatMode == Player.REPEAT_MODE_ONE || main.pauseAtEndOfMediaItems) return
+        val cur = main.currentMediaItemIndex
+        val nextIdx = main.nextMediaItemIndex
+        if (nextIdx == C.INDEX_UNSET || nextIdx == cur) return
+        val next = nextTrack(nextIdx) ?: return
+        if (next.blocked) return
+        val dur = main.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
+        val fade = CrossfadePlanner.fadeMs(sec, dur, next.durationMs)
+        if (fade <= 0 || !next.ready) return
+        val item = main.currentMediaItem ?: return
+        val startAt = dur - fade
+        val pos = main.currentPosition
+        if (pos < startAt - warmAheadMs) return
+        // ближе к концу даём основному плееру подгрузить начало следующего трека
+        main.preloadConfiguration = ExoPlayer.PreloadConfiguration(warmAheadMs * 1000)
+        if (warmedFor != item.mediaId) {
+            warmedFor = item.mediaId
+            Log.d(CF_TAG, "прогрев призрака: ${item.mediaId}, старт перехода на ${startAt}мс из ${dur}мс, fade=${fade}мс")
+        }
+        ghost.warm(item, startAt)
+        if (pos < startAt) return
+        if (pos > startAt + lateStartToleranceMs || dur - pos < CrossfadePlanner.MIN_FADE_MS) {
+            // Призрак не успел: НЕ стартуем с опозданием — обычный gapless в конце трека, хвост не теряется.
+            Log.w(CF_TAG, "призрак не готов к ${startAt}мс (pos=$pos, error=${ghost.error?.errorCodeName}) — обычный переход в конце трека")
+            return
+        }
+        if (!ghost.isWarm(item.mediaId)) return // ждём готовности; пока позиция в допуске — повторим на следующем тике
+        start(fade = minOf(fade, dur - pos), pos = pos)
+    }
+
+    private fun start(fade: Long, pos: Long) {
+        Log.d(CF_TAG, "старт: fade=${fade}мс pos=${pos}мс; призрак играет с pos, входящий заходит с громкостью 0")
+        main.volume = 0f
+        starting = true
+        try {
+            advanceMain()
+        } finally { starting = false }
+        engine.begin(fade, pos, clock.elapsedRealtime(), paused = !main.playWhenReady)
+        main.preloadConfiguration = ExoPlayer.PreloadConfiguration.DEFAULT
+        handler.removeCallbacks(fadeTick)
+        handler.postDelayed(fadeTick, FADE_TICK_MS)
+    }
+
+    fun cancel(reason: String) {
+        if (engine.isActive) Log.d(CF_TAG, "отмена перехода: $reason")
+        engine.cancel()
+        handler.removeCallbacks(fadeTick)
+        ghost.stop()
+        warmedFor = null
+        main.volume = 1f
+        main.preloadConfiguration = ExoPlayer.PreloadConfiguration.DEFAULT
+    }
+
+    fun onIncomingPlaying() {
+        if (engine.phase == CrossfadeEngine.Phase.WAITING) Log.d(CF_TAG, "входящий зазвучал — затухание")
+        engine.onIncomingPlaying(clock.elapsedRealtime())
+    }
+
+    fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
+        val now = clock.elapsedRealtime()
+        if (playWhenReady) engine.resume(now) else engine.pause(now)
+    }
+
+    /** Смена трека, начатая не нами (ручной переход, замена очереди, gapless): сбросить прогрев/громкость. */
+    fun onForeignTransition() { if (!starting) cancel("смена трека не из кроссфейда") }
+
+    /**
+     * Перемотка/ручной переход/удаление трека во время перехода отменяют его.
+     *
+     * ВАЖНО: после нашего же seekToNextMediaItem() ExoPlayer присылает ВТОРОЕ, асинхронное событие
+     * `DISCONTINUITY_REASON_SEEK_ADJUSTMENT` (1@0 → 1@0, когда плейбэк-поток довёл перемотку). Раньше оно принималось за
+     * ручную перемотку и мгновенно отменяло переход: призрак глушился, громкость входящего прыгала на 1 — старый трек
+     * «вырубался за 6 с до конца», следующий начинался сразу. Поэтому реагируем только на реальные причины.
+     */
+    fun onDiscontinuity(reason: Int) {
+        if (starting || !engine.isActive) return
+        when (reason) {
+            Player.DISCONTINUITY_REASON_SEEK, Player.DISCONTINUITY_REASON_SKIP, Player.DISCONTINUITY_REASON_REMOVE ->
+                cancel("перемотка/разрыв позиции (reason=$reason)")
+            else -> Log.d(CF_TAG, "разрыв позиции reason=$reason игнорируем (поправка после нашей перемотки)")
+        }
+    }
+
+    /** Ошибка основного плеера во время перехода. */
+    fun onMainError() { if (engine.isActive) cancel("ошибка основного плеера") }
+
+    fun release() {
+        handler.removeCallbacks(fadeTick)
+        ghost.release()
+    }
+
+    companion object {
+        const val WARM_AHEAD_MS = 5_000L
+        const val LATE_START_TOLERANCE_MS = 1_000L
+        const val FADE_TICK_MS = 40L
+    }
+}

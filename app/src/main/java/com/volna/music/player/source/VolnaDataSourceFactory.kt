@@ -4,8 +4,8 @@ import android.content.Context
 import androidx.media3.database.StandaloneDatabaseProvider
 import android.net.Uri
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -44,9 +44,34 @@ class VolnaDataSourceFactory @Inject constructor(
     private val client: OkHttpClient,
     private val access: StreamAccess,
     private val streamCache: StreamCache,
+    private val traffic: TrafficMode,
 ) {
+    /** Единая сборка источников плеера и «призрака» кроссфейда: [VolnaMediaSourceFactory] поверх [create]. */
+    fun createMediaSourceFactory(): VolnaMediaSourceFactory = VolnaMediaSourceFactory(create())
+
+    /** Режим сети для [VolnaLoadControl] и политики кусков. */
+    fun trafficMode(): () -> BufferPolicy.Mode = traffic::current
+
+    /**
+     * Кладёт в кэш стриминга первые секунды трека (заголовок контейнера + несколько секунд звука) — для мгновенного
+     * старта и кроссфейда следующего трека. Блокирующий: вызывать с фонового потока. Возвращает скачанные байты.
+     */
+    fun prefetchHead(videoId: String, isCancelled: () -> Boolean = { false }): Long {
+        if (access.localFile(videoId) != null) return 0
+        val spec = VolnaDataSpecResolver(access).resolveDataSpec(DataSpec(VolnaDataSpecResolver.uriFor(videoId)))
+        val ticket = spec.customData as? StreamTicket ?: return 0
+        val bytes = BufferPolicy.headPrefetchBytes(traffic.current(), ticket.bytesPerSecond.takeIf { it > 0 } ?: BufferPolicy.FALLBACK_BYTES_PER_SECOND)
+        return HeadPrefetcher.prefetch(
+            cache = streamCache.cache,
+            upstream = { ChunkedHttpDataSource(client, access, traffic = traffic::current) },
+            spec = spec,
+            bytes = bytes,
+            isCancelled = isCancelled,
+        )
+    }
+
     fun create(): DataSource.Factory {
-        val upstream = DataSource.Factory { ChunkedHttpDataSource(client, access) }
+        val upstream = DataSource.Factory { ChunkedHttpDataSource(client, access, traffic = traffic::current) }
         // createDataSource() вызывается на главном потоке (поток плеера), а open() — на потоке загрузки:
         // SimpleCache (файловая работа + БД) создаём только при первом open().
         val cached = DataSource.Factory {

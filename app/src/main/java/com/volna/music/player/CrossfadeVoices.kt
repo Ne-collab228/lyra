@@ -1,22 +1,45 @@
 package com.volna.music.player
 
+import android.util.Log
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+
+internal const val CF_TAG = "Crossfade"
 
 /**
  * Уходящий голос кроссфейда: второй ExoPlayer («призрак»). Заранее прогревается на тот же трек и позицию,
  * где начнётся переход, поэтому в момент старта играет без буферизации. Без аудио-фокуса: им владеет основной плеер.
+ * Плеер создаёт [create] — в приложении с теми же MediaSource/DataSource-фабриками, что у основного.
  */
 internal class GhostVoice(private val create: () -> ExoPlayer) {
     private var player: ExoPlayer? = null
     private var warmedId: String? = null
 
-    private fun p(): ExoPlayer = player ?: create().also { player = it }
+    /** Последняя ошибка призрака (после неё он не считается прогретым до следующего [warm]). */
+    var error: PlaybackException? = null
+        private set
 
+    private val listener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w(CF_TAG, "ghost: ошибка ${error.errorCodeName}: ${error.message}", error)
+            this@GhostVoice.error = error
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            Log.d(CF_TAG, "ghost: состояние=${stateName(playbackState)} pos=${player?.currentPosition}")
+        }
+    }
+
+    private fun p(): ExoPlayer = player ?: create().also { it.addListener(listener); player = it }
+
+    /** Подготовить призрак на [item] с позиции [positionMs] (громкость 0, на паузе). Повторный вызов для того же трека — no-op. */
     fun warm(item: MediaItem, positionMs: Long) {
-        if (warmedId == item.mediaId) return
+        if (warmedId == item.mediaId && error == null) return
         warmedId = item.mediaId
+        error = null
+        Log.d(CF_TAG, "ghost: warm ${item.mediaId} с ${positionMs}мс")
         p().apply {
             volume = 0f
             playWhenReady = false
@@ -26,9 +49,14 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
     }
 
     fun isWarm(mediaId: String?): Boolean =
-        mediaId != null && warmedId == mediaId && player?.playbackState == Player.STATE_READY
+        mediaId != null && warmedId == mediaId && error == null && player?.playbackState == Player.STATE_READY
+
+    /** Позиция/громкость призрака — для логов и тестов. */
+    val positionMs: Long get() = player?.currentPosition ?: 0L
+    val isPlaying: Boolean get() = player?.isPlaying == true
 
     fun start(positionMs: Long) {
+        Log.d(CF_TAG, "ghost: start с ${positionMs}мс")
         p().apply { seekTo(positionMs.coerceAtLeast(0)); volume = 1f; play() }
     }
 
@@ -44,8 +72,16 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
 
     fun release() {
         warmedId = null
-        player?.release()
+        player?.run { removeListener(listener); release() }
         player = null
+    }
+
+    private fun stateName(s: Int) = when (s) {
+        Player.STATE_IDLE -> "IDLE"
+        Player.STATE_BUFFERING -> "BUFFERING"
+        Player.STATE_READY -> "READY"
+        Player.STATE_ENDED -> "ENDED"
+        else -> "?$s"
     }
 }
 
