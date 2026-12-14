@@ -151,7 +151,7 @@ class PlayerViewModel @Inject constructor(
     fun showMenu() { ui.value.track?.let(coordinator::showTrackMenu) }
     fun waveByTrack() { ui.value.track?.let { player.playWave(WaveSeed.ByTrack(it)) } }
 
-    fun openArtist(): Route? = ui.value.track?.artists?.firstOrNull { it.id != null }?.let { Route.Artist(it.id!!) }
+    fun openArtists() { ui.value.track?.artists?.let(coordinator::openArtists) }
     fun openAlbum(): Route? = ui.value.track?.album?.let { Route.Album(it.id) }
     fun navigate(route: Route) = coordinator.navigate(route)
 

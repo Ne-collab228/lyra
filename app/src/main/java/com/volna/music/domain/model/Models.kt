@@ -28,6 +28,8 @@ data class Track(
     val likeStatus: LikeStatus = LikeStatus.NONE,
 ) {
     val artistsText: String get() = artists.joinToString(", ") { it.name }
+    /** Для показа: «А, Б и В». */
+    val artistsDisplay: String get() = artists.displayNames()
 }
 
 data class ArtistSummary(val id: String, val name: String, val thumbnailUrl: String? = null, val subtitle: String? = null)
@@ -131,3 +133,10 @@ data class Account(
     /** X-Goog-PageId для бренд-аккаунта; null — основной аккаунт. */
     val pageId: String? = null,
 )
+
+/** «А», «А и Б», «А, Б и В». */
+fun List<ArtistRef>.displayNames(): String = when (size) {
+    0 -> ""
+    1 -> first().name
+    else -> dropLast(1).joinToString(", ") { it.name } + " и " + last().name
+}

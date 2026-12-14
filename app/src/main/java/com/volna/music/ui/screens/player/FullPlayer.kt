@@ -183,7 +183,7 @@ fun FullPlayer(
             repeat = vm::cycleRepeat, skipTo = vm::skipToIndex,
             openQueue = { queue = true }, openLyrics = { lyricsOpen = true }, openMenu = vm::showMenu,
             openSleep = { sleep = true }, openWaveSettings = { waveSheet = true }, download = vm::download,
-            openArtist = { vm.openArtist()?.let { r -> onCollapse(); vm.navigate(r) } },
+            openArtist = { onCollapse(); vm.openArtists() },
         )
     }
     FullPlayerContent(ui, callbacks, modifier, expansion, coverAlpha)
@@ -437,7 +437,7 @@ private fun TrackInfo(ui: PlayerUi, cb: PlayerCallbacks, direction: Int = 1) {
                 )
             }
             AnimatedContent(
-                targetState = t?.artistsText?.ifBlank { null } ?: if (t?.isVideo == true) "Видео YouTube" else " ",
+                targetState = t?.artistsDisplay?.ifBlank { null } ?: if (t?.isVideo == true) "Видео YouTube" else " ",
                 transitionSpec = { trackTextTransition(direction) }, label = "artist",
             ) { artist ->
                 Text(

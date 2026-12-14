@@ -99,7 +99,22 @@ internal fun splitRuns(runs: List<JsonElement>): List<List<JsonElement>> {
     return groups.filter { it.isNotEmpty() }
 }
 
-private val separatorTexts = setOf(",", "&", "и", "и ", ", ", " & ", " и ", "×", " × ", "x", "/", " / ", "feat.", "feat", "&amp;")
+private val separatorTexts = setOf(",", "&", "и", "×", "x", "/", "feat.", "feat", "ft.", "ft", "&amp;", "with", "при участии", ";")
+private val leadingFeatRe = Regex("""^(feat\.?|ft\.?|при участии|with)\s+""", RegexOption.IGNORE_CASE)
+private val nameSplitRe = Regex("""\s*,\s*|\s+&\s+|\s+и\s+|\s+×\s+|\s*;\s*|\s+(?:feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)
+
+/** Имена из текста run'а без ссылки: отбрасывает разделители/«feat.» и режет «А, Б & В». */
+internal fun splitArtistNames(text: String): List<String> =
+    text.trim().replace(leadingFeatRe, "").split(nameSplitRe)
+        .map { it.trim().replace(leadingFeatRe, "").trim() }
+        .filter { it.isNotEmpty() && it.lowercase() !in separatorTexts }
+
+/** Режет по запятым/«feat.» всегда, а по « & » и « и » — только если уже была запятая или feat (иначе «Simon & Garfunkel» — одно имя). */
+internal fun splitPlainArtistNames(text: String): List<String> {
+    val t = text.trim()
+    val strong = Regex("""\s*,\s*|\s*;\s*|\s+(?:feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)
+    return if (strong.containsMatchIn(t)) splitArtistNames(t) else listOf(t).filter { it.isNotEmpty() }
+}
 private val statsRe = Regex("""(просмотр|прослуш|подписчик|views|plays|subscribers|listeners|слушател)""", RegexOption.IGNORE_CASE)
 private val typeLabels = setOf(
     "песня", "видео", "клип", "трек", "эпизод", "подкаст", "альбом", "сингл", "ep", "плейлист", "исполнитель", "артист",
@@ -143,7 +158,7 @@ internal fun parseSubtitle(runs: List<JsonElement>, typeFirst: Boolean = false):
                     val txt = r["text"].str.orEmpty()
                     val link = r.runBrowseLink()
                     if (link != null && link.isArtist()) artists += ArtistRef(link.browseId, txt)
-                    else if (link == null && txt.trim().isNotEmpty() && txt.trim() !in separatorTexts && !isStats(txt)) artists += ArtistRef(null, txt.trim())
+                    else if (link == null && txt.trim().isNotEmpty() && !isStats(txt)) splitArtistNames(txt).forEach { artists += ArtistRef(null, it) }
                 }
             }
             links.any { it.second.isAlbum() } -> {
@@ -160,7 +175,7 @@ internal fun parseSubtitle(runs: List<JsonElement>, typeFirst: Boolean = false):
     if (!linkedArtists && plain.isNotEmpty()) {
         val name = plain.firstOrNull { !isStats(it) }
         if (name != null) {
-            artists += ArtistRef(null, name)
+            splitPlainArtistNames(name).forEach { artists += ArtistRef(null, it) }
             plain.remove(name)
         }
     }

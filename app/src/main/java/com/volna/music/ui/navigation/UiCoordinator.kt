@@ -52,6 +52,10 @@ class UiCoordinator @Inject constructor(
     private val _menuTrack = MutableStateFlow<Track?>(null)
     val menuTrack: StateFlow<Track?> = _menuTrack.asStateFlow()
 
+    private val _artistPicker = MutableStateFlow<List<com.volna.music.domain.model.ArtistRef>?>(null)
+    /** Список артистов для шторки «Перейти к исполнителю» (null — закрыта). */
+    val artistPicker: StateFlow<List<com.volna.music.domain.model.ArtistRef>?> = _artistPicker.asStateFlow()
+
     private val _addToPlaylist = MutableStateFlow<Track?>(null)
     val addToPlaylist: StateFlow<Track?> = _addToPlaylist.asStateFlow()
 
@@ -111,6 +115,16 @@ class UiCoordinator @Inject constructor(
 
     fun showTrackMenu(track: Track) { _menuTrack.value = track }
     fun dismissTrackMenu() { _menuTrack.value = null }
+    /** Один артист — сразу переход; несколько — шторка выбора; ни одного с id — ничего. */
+    fun openArtists(artists: List<com.volna.music.domain.model.ArtistRef>) {
+        val single = artists.singleOrNull()
+        when {
+            artists.none { it.id != null } -> Unit
+            single != null -> navigate(Route.Artist(single.id!!))
+            else -> _artistPicker.value = artists
+        }
+    }
+    fun dismissArtistPicker() { _artistPicker.value = null }
     fun showAddToPlaylist(track: Track) { _addToPlaylist.value = track }
     fun dismissAddToPlaylist() { _addToPlaylist.value = null }
 
