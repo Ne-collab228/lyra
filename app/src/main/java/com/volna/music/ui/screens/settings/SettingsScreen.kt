@@ -87,22 +87,15 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), actions: ActionsView
         onDismissAccounts = vm::dismissAccounts,
         onResetWave = vm::resetWave,
         onManageDownloads = { actions.coordinator.requestCollection(CollectionTab.Downloads); nav.selectTab(Tab.Collection) },
+        onStorage = { nav.push(Route.Storage) },
         onDiagnostics = { nav.push(Route.Diagnostics) },
     )
-}
-
-private val storageLimits = listOf(0, 500, 1024, 2048, 5120, 10240, 20480)
-
-private fun limitLabel(mb: Int) = when {
-    mb == 0 -> "Без ограничений"
-    mb >= 1024 -> "${mb / 1024} ГБ"
-    else -> "$mb МБ"
 }
 
 private val ThemeMode.label: String
     get() = when (this) { ThemeMode.DARK, ThemeMode.BLACK -> "Чёрная"; ThemeMode.AURA -> "Аура"; ThemeMode.LIGHT -> "Светлая"; ThemeMode.SYSTEM -> "Как в системе" }
 
-private enum class Dlg { StreamWifi, StreamMobile, Download, Limit, Theme, ResetWave, Logout }
+private enum class Dlg { StreamWifi, StreamMobile, Download, Theme, ResetWave, Logout }
 
 @Composable
 fun SettingsContent(
@@ -117,6 +110,7 @@ fun SettingsContent(
     onManageDownloads: () -> Unit,
     onDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onStorage: () -> Unit = {},
 ) {
     val s = ui.settings
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -163,11 +157,9 @@ fun SettingsContent(
                 RowDivider()
                 SwitchRow("Только по Wi-Fi", null, s.downloadWifiOnly) { onUpdate { a -> a.copy(downloadWifiOnly = it) } }
                 RowDivider()
-                ValueRow("Лимит памяти", limitLabel(s.storageLimitMb)) { dialog = Dlg.Limit }
-                RowDivider()
                 SwitchRow("Автоскачивание «Мне нравится»", "Новые лайки будут скачиваться сами", s.autoDownloadLiked) { onUpdate { a -> a.copy(autoDownloadLiked = it) } }
                 RowDivider()
-                ValueRow("Скачанное", "Занято ${formatBytes(ui.usedBytes)}", onManageDownloads)
+                com.volna.music.ui.screens.storage.StorageEntryRow(ui.usedBytes, onStorage)
             }
         }
         item {
@@ -200,7 +192,6 @@ fun SettingsContent(
             AudioQuality.entries.map { it as AudioQuality? to it.title } + (null to "Спрашивать каждый раз"),
             s.downloadQuality, { onUpdate { a -> a.copy(downloadQuality = it) } },
         ) { dialog = null }
-        Dlg.Limit -> ChoiceDialog("Лимит памяти для загрузок", storageLimits.map { it to limitLabel(it) }, s.storageLimitMb, { onUpdate { a -> a.copy(storageLimitMb = it) } }) { dialog = null }
         Dlg.Theme -> ChoiceDialog("Тема", listOf(ThemeMode.BLACK, ThemeMode.AURA, ThemeMode.LIGHT, ThemeMode.SYSTEM).map { it to it.label }, if (s.theme == ThemeMode.DARK) ThemeMode.BLACK else s.theme, { onUpdate { a -> a.copy(theme = it) } }) { dialog = null }
         Dlg.ResetWave -> ConfirmDialog("Сбросить статистику волны?", "Волна забудет ваши лайки, дизлайки и пропуски и начнёт подбирать музыку заново.", "Сбросить", { onResetWave(); dialog = null }) { dialog = null }
         Dlg.Logout -> ConfirmDialog("Выйти из аккаунта?", "Лайки, плейлисты и история станут недоступны, пока вы снова не войдёте.", "Выйти", { onLogout(); dialog = null }) { dialog = null }
