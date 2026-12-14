@@ -11,7 +11,11 @@ import com.volna.music.data.stats.StatsRepository
 import com.volna.music.ui.navigation.UiCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -58,15 +62,44 @@ data class StatsUi(
         }
 }
 
+/**
+ * Текущая дата; эмитит новое значение при смене суток. Проверка раз в минуту (не один длинный delay до полуночи:
+ * сон устройства сдвигает таймеры, а проверка даты устойчива к этому).
+ */
+internal fun currentDateFlow(today: () -> LocalDate = { LocalDate.now() }, checkEveryMs: Long = 60_000L): Flow<LocalDate> = flow {
+    var last = today()
+    emit(last)
+    while (true) {
+        delay(checkEveryMs)
+        val d = today()
+        if (d != last) { last = d; emit(d) }
+    }
+}
+
 @HiltViewModel
 class StatsViewModel @Inject constructor(private val repo: StatsRepository) : ViewModel() {
     private val zone = ZoneId.systemDefault()
     private val period = MutableStateFlow(StatsPeriod.current(PeriodKind.MONTH))
+    private val today = currentDateFlow({ LocalDate.now(zone) })
+
+    init {
+        // Наступил новый день/месяц: период, который был «текущим», переезжает на новый текущий.
+        viewModelScope.launch {
+            var prev: LocalDate? = null
+            today.collect { t ->
+                val old = prev
+                if (old != null) period.update { if (it.isCurrent(old)) StatsPeriod.current(it.kind, t) else it }
+                prev = t
+            }
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val ui: StateFlow<StatsUi> = period.flatMapLatest { p ->
-        combine(repo.report(p, zone), repo.hasData, repo.earliest) { report, has, first ->
-            StatsUi(p, report, has, first?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }, LocalDate.now(zone))
+    val ui: StateFlow<StatsUi> = today.flatMapLatest { t ->
+        period.flatMapLatest { p ->
+            combine(repo.report(p, zone, { t }), repo.hasData, repo.earliest) { report, has, first ->
+                StatsUi(p, report, has, first?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }, t)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatsUi(period.value, null))
 
@@ -117,8 +150,12 @@ data class MonthCardUi(
 /** Данные для карточки «Ваш месяц» на главной. */
 @HiltViewModel
 class MonthStatsViewModel @Inject constructor(repo: StatsRepository) : ViewModel() {
-    val ui: StateFlow<MonthCardUi?> = repo.report(StatsPeriod.current(PeriodKind.MONTH)).map { r ->
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val ui: StateFlow<MonthCardUi?> = currentDateFlow().flatMapLatest { t ->
+        // Месяц пересчитывается при смене даты (раньше фиксировался при создании ViewModel).
+        repo.report(StatsPeriod.current(PeriodKind.MONTH, t), today = { t })
+    }.map { r ->
         val a = r.artistOfPeriod
         MonthCardUi(com.volna.music.data.stats.monthName(r.period.anchor.monthValue), r.totalPlayedMs, r.plays, a?.name, a?.coverUrl)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 }

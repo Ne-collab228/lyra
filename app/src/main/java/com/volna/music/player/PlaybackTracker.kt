@@ -76,6 +76,45 @@ class PlaybackTracker(
     /** Аудио остановилось (пауза/буферизация/перемотка): время звучания не копится. */
     fun paused() {
         meter.pause()
+        checkpoint()
+    }
+
+    /** Чекпоинт после паузы/остановки: хвост до 20 с не теряется, если процесс убьют. */
+    private fun checkpoint() {
+        val t = track ?: return
+        if (!started || listens == null) return
+        val total = meter.totalMs()
+        if (total - lastCheckpointMs < MIN_CHECKPOINT_DELTA_MS) return
+        lastCheckpointMs = total
+        listens.checkpoint(snapshot(t, source, total, t.durationMs ?: 0L))
+    }
+
+    /**
+     * Сервис остановлен посреди трека: корректный финал без ложного «пропуска» — статистика получает INTERRUPTED
+     * (или COMPLETED, если уже ≥ [completedFraction]). События шины и отчёт в историю не шлём.
+     */
+    fun interrupted(positionMs: Long, durationMs: Long) {
+        val t = track ?: return
+        val wasStarted = started
+        track = null
+        started = false
+        if (!wasStarted) return
+        val duration = durationMs.takeIf { it > 0 } ?: t.durationMs ?: 0L
+        meter.pause()
+        val outcome = if (duration > 0 && positionMs >= duration * completedFraction) ListenOutcome.COMPLETED else ListenOutcome.INTERRUPTED
+        listens?.finish(snapshot(t, source, meter.totalMs(), duration), outcome)
+        meter.reset()
+    }
+
+    private var lastFinished: Pair<ListenSnapshot, ListenOutcome>? = null
+
+    /** Кроссфейд: призрак реально проиграл [ms] хвоста только что завершённого (ENDED) трека — добавляем к его прослушиванию. */
+    fun addTail(ms: Long) {
+        val (snap, outcome) = lastFinished ?: return
+        if (listens == null || ms < MIN_TAIL_MS) return
+        val updated = snap.copy(playedMs = snap.playedMs + minOf(ms, MAX_TAIL_MS))
+        lastFinished = updated to outcome
+        listens.finish(updated, outcome)
     }
 
     fun playing() {
@@ -113,15 +152,13 @@ class PlaybackTracker(
         val completed = kind == LeaveKind.ENDED ||
             (duration > 0 && positionMs >= duration * completedFraction)
         val playedMs = if (kind == LeaveKind.ENDED && duration > 0) maxOf(positionMs, duration) else positionMs
-        // Статистика: реально звучавшее время. При кроссфейде уходящий трек доигрывает хвост на втором плеере
-        // уже после перехода — этот хвост (до конца трека) тоже звучал, добавляем его к своему треку.
+        // Статистика: реально звучавшее время. Хвост кроссфейда, доигранный призраком, добавляет [addTail] по факту.
         if (listens != null) {
-            val rawTail = if (kind == LeaveKind.ENDED && duration > 0) duration - positionMs else 0L
-            val tail = if (rawTail >= MIN_TAIL_MS) minOf(rawTail, MAX_TAIL_MS) else 0L
             meter.pause()
-            meter.add(tail)
             val outcome = if (completed || kind == LeaveKind.ENDED) ListenOutcome.COMPLETED else ListenOutcome.SKIPPED
-            listens.finish(snapshot(t, src, meter.totalMs(), duration), outcome)
+            val snap = snapshot(t, src, meter.totalMs(), duration)
+            lastFinished = snap to outcome
+            listens.finish(snap, outcome)
         }
         meter.reset()
         when {
@@ -137,6 +174,7 @@ class PlaybackTracker(
     private companion object {
         /** Хвост короче минимального кроссфейда (500 мс) — погрешность позиции при обычном переходе, не кроссфейд. */
         const val MIN_TAIL_MS = 500L
+        const val MIN_CHECKPOINT_DELTA_MS = 1_000L
         /** Не длиннее максимального кроссфейда (12 с): защита от ложного «хвоста». */
         const val MAX_TAIL_MS = 12_500L
     }

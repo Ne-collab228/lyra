@@ -1,5 +1,7 @@
 package com.volna.music.ui.screens.home
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -83,6 +85,20 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
+ * Всплеск реакции на лайк/дизлайк. Если корутину отменили (трек сменился, пришёл новый лайк) на полпути, в `finally`
+ * значение и реакция сбрасываются — иначе [pulse] застревает на промежуточном значении.
+ */
+internal suspend fun playWaveReaction(pulse: Animatable<Float, *>, r: WaveReaction, setReaction: (WaveReaction?) -> Unit) {
+    setReaction(r)
+    try {
+        pulse.snapTo(1f)
+        pulse.animateTo(0f, tween(if (r == WaveReaction.Like) 1400 else 1100, easing = LinearEasing))
+    } finally {
+        withContext(NonCancellable) { pulse.snapTo(0f); setReaction(null) }
+    }
+}
+
+/**
  * Блок «Моя волна» в духе «Ауры»: стеклянная плашка, живая капля-орб со звездой Lyra,
  * кнопка play и «Настроить».
  */
@@ -110,11 +126,8 @@ fun WaveHero(
         LaunchedEffect(ui.trackId, ui.like) {
             val r = waveReaction(prev[0], ui.trackId, ui.like)
             prev[0] = ui.trackId to ui.like
-            if (r != null && motion) {
-                reaction = r
-                pulse.snapTo(1f)
-                pulse.animateTo(0f, tween(if (r == WaveReaction.Like) 1400 else 1100, easing = LinearEasing))
-            }
+            if (r != null && motion) playWaveReaction(pulse, r) { reaction = it }
+            else { pulse.snapTo(0f); reaction = null }
         }
         WaveHeroBackground(ui.playing, Modifier.fillMaxSize(), phase)
         val rx = reactionFrame?.first ?: reaction

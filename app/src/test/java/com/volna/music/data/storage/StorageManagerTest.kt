@@ -106,9 +106,9 @@ class StorageManagerTest {
 
     @Test fun `clear other removes leftover cache files but keeps stream cache`() = runBlocking {
         putStream("s1", 1000)
-        File(context.cacheDir, "junk/x.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(777)) }
+        File(context.cacheDir, "tmp/x.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(777)) }
         manager.clear(StorageCategory.OTHER)
-        assertFalse(File(context.cacheDir, "junk").exists())
+        assertFalse(File(context.cacheDir, "tmp/x.bin").exists())
         assertEquals(1000L, manager.scan().breakdown.of(StorageCategory.STREAM))
     }
 

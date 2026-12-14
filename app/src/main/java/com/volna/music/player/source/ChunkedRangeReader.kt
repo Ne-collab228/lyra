@@ -223,6 +223,9 @@ class ChunkedRangeReader(
                     resp.close()
                     // Запрошено за концом файла: если размер известен — это просто EOF.
                     if (total != UNKNOWN && pos >= total) { chunkRemaining = 0; end = total; return }
+                    // Размер неизвестен, а мы уже читали с этого open() и дошли до конца: 416 на следующем куске — это EOF.
+                    // total не выставляем: размер так и не подтверждён (загрузка в файл по-прежнему не сочтёт это «готовым»).
+                    if (total == UNKNOWN && requestsSinceOpen > 1) { chunkRemaining = 0; end = pos; return }
                     throw HttpStatusException(416)
                 }
                 else -> {

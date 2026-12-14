@@ -59,8 +59,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private suspend fun run(ep: DownloadEntryPoint, id: String): Result {
         val dao = ep.dao()
         val storage = ep.storage()
+        // Загрузки, поставленные во время переноса файлов, ждут его окончания (иначе пишут в корень, который переключается).
+        storage.movingFlow.first { !it }
         val entity = dao.get(id) ?: return Result.success()
-        if (entity.status == "DONE" && entity.fileName?.let { storage.audioFile(it).exists() } == true) return Result.success()
+        if (entity.status == "DONE" && entity.fileName?.let { storage.findAudio(it) } != null) return Result.success()
 
         ep.settings().loaded.first { it }
         val s = ep.settings().settings.value

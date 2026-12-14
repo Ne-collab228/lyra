@@ -68,6 +68,7 @@ fun WaveHeroBackground(playing: Boolean, modifier: Modifier = Modifier, livePhas
 private fun rememberHeroPhase(playing: Boolean): State<Float> {
     val frozen = LocalWaveFrozenTime.current
     if (frozen != null) return remember(frozen) { mutableFloatStateOf(frozen) }
+    if (!com.volna.music.ui.components.rememberAppStarted()) return remember { mutableFloatStateOf(0f) }
     val t = rememberInfiniteTransition(label = "heroBg")
     return t.animateFloat(
         0f, (2 * PI).toFloat(),

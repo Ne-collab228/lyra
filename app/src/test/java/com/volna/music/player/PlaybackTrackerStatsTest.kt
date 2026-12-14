@@ -92,10 +92,11 @@ class PlaybackTrackerStatsTest {
         tracker.left(LeaveKind.ENDED, 194_000, 200_000) // переход «как дослушан»: позиция = длительность − fade
         tracker.trackSelected(b, wave); tracker.playing()
         advance(6_000)                                   // оба звучат
+        tracker.addTail(6_000)                           // призрак реально доиграл 6 с хвоста A
         advance(174_000)
         tracker.left(LeaveKind.ENDED, 180_000, 180_000)
-        val (sa, oa) = sink.finals[0]
-        val (sb, _) = sink.finals[1]
+        val (sa, oa) = sink.finals[1]
+        val (sb, _) = sink.finals[2]
         assertEquals(200_000, sa.playedMs)               // 194 с + хвост 6 с, не больше длины трека
         assertEquals(ListenOutcome.COMPLETED, oa)
         assertEquals(180_000, sb.playedMs)               // B: ровно своё звучание (6 + 174 с)
@@ -155,5 +156,33 @@ class PlaybackTrackerStatsTest {
         assertEquals(2_500, m.totalMs())
         m.reset()
         assertEquals(0, m.totalMs())
+    }
+
+    @Test fun `cancelled crossfade credits only the tail the ghost actually played`() {
+        tracker.trackSelected(a, wave); tracker.playing()
+        advance(194_000)
+        tracker.left(LeaveKind.ENDED, 194_000, 200_000)
+        tracker.addTail(900)                             // переход отменили через 0,9 с
+        assertEquals(194_900, sink.finals.last().first.playedMs)
+        assertEquals(ListenOutcome.COMPLETED, sink.finals.last().second)
+    }
+
+    @Test fun `pause writes a checkpoint so up to twenty seconds are not lost`() {
+        tracker.trackSelected(a, wave); tracker.playing()
+        advance(12_000)
+        tracker.paused()
+        assertEquals(12_000, sink.checkpoints.last().playedMs)
+        assertTrue(sink.finals.isEmpty())
+    }
+
+    @Test fun `service destroyed finishes the listen as interrupted, not skipped`() {
+        tracker.trackSelected(a, wave); tracker.playing()
+        advance(30_000)
+        tracker.interrupted(30_000, 200_000)
+        val (s, o) = sink.finals.single()
+        assertEquals(30_000, s.playedMs)
+        assertEquals(ListenOutcome.INTERRUPTED, o)
+        tracker.interrupted(30_000, 200_000)             // идемпотентно
+        assertEquals(1, sink.finals.size)
     }
 }

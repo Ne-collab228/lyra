@@ -145,6 +145,13 @@ class ChunkedRangeReaderTest {
         assertEquals(416, assertThrows(HttpStatusException::class.java) { r.open(26) }.code)
     }
 
+    @Test fun `416 at the end of a file with unknown length is EOF, not an error`() {
+        server.hideTotal = true
+        val r = ChunkedRangeReader(client, source(total = null, chunk = 5))
+        r.open(0)
+        assertArrayEquals(data, r.readAll())
+    }
+
     @Test fun `open exactly at the end yields empty stream`() {
         val r = ChunkedRangeReader(client, source())
         assertEquals(0L, r.open(25))

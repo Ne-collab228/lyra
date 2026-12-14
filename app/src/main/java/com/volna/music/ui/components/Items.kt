@@ -227,8 +227,10 @@ fun PlayingBars(active: Boolean, modifier: Modifier = Modifier, color: Color = M
     val motion = LocalMotionEnabled.current
     val live by animateFloatAsState(if (active) 1f else 0f, tween(Motion.Medium), label = "barsLive")
     val frozen = LocalWaveFrozenTime.current
-    val phase: State<Float> = if (frozen != null || !motion) {
-        remember(frozen) { mutableFloatStateOf(frozen ?: 0f) }
+    // Бесконечный переход живёт, только пока бары играют или ещё опускаются (live > 0); на паузе кадры не крутятся.
+    val running = active || live > 0.001f
+    val phase: State<Float> = if (frozen != null || !motion || !running) {
+        remember(frozen, motion, running) { mutableFloatStateOf(frozen ?: 0f) }
     } else {
         rememberInfiniteTransition(label = "bars").animateFloat(
             0f, (2 * PI).toFloat(), infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "barsPhase",

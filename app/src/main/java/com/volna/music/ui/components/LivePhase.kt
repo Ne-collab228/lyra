@@ -11,13 +11,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -26,7 +28,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.volna.music.ui.theme.LocalMotionEnabled
 import com.volna.music.ui.theme.Motion
 import kotlin.math.PI
@@ -46,7 +47,8 @@ data class CoverAccent(val primary: Color, val secondary: Color)
 val LocalCoverAccent = compositionLocalOf<CoverAccent?> { null }
 
 /** Фаза, интегрируемая по часам бесконечной анимации: значение читается (и считается) в draw-блоках. */
-private class IntegratedPhase(private val clock: State<Float>, private val speed: State<Float>) : State<Float> {
+private class IntegratedPhase(private val speed: State<Float>) : State<Float> {
+    var clock: State<Float> = mutableFloatStateOf(0f)
     private var last = Float.NaN
     private var acc = 0f
     override val value: Float
@@ -56,6 +58,20 @@ private class IntegratedPhase(private val clock: State<Float>, private val speed
             last = t
             return acc
         }
+}
+
+/** true, пока приложение на экране (lifecycle ≥ STARTED): в фоне бесконечные анимации не крутят кадры. */
+@Composable
+fun rememberAppStarted(): Boolean {
+    val owner = LocalLifecycleOwner.current
+    var started by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, _ -> started = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+        owner.lifecycle.addObserver(obs)
+        started = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    return started
 }
 
 /**
@@ -70,10 +86,15 @@ fun rememberLivePhase(playing: Boolean): State<Float> {
     if (frozen != null) return remember(frozen) { mutableFloatStateOf(frozen) }
     if (!motion) return remember { mutableFloatStateOf(0.8f) }
     val speed = animateFloatAsState(if (playing) SpeedPlaying else SpeedIdle, tween(1800), label = "liveSpeed")
-    val clock = rememberInfiniteTransition(label = "liveClock").animateFloat(
-        0f, 3600f, infiniteRepeatable(tween(3_600_000, easing = LinearEasing), RepeatMode.Restart), label = "liveClockT",
-    )
-    return remember(clock, speed) { IntegratedPhase(clock, speed) }
+    val started = rememberAppStarted()
+    // В фоне часы не создаются вовсе: ни кадров, ни перерисовки (фаза просто стоит).
+    val clock: State<Float> = if (started) {
+        rememberInfiniteTransition(label = "liveClock").animateFloat(
+            0f, 3600f, infiniteRepeatable(tween(3_600_000, easing = LinearEasing), RepeatMode.Restart), label = "liveClockT",
+        )
+    } else remember { mutableFloatStateOf(0f) }
+    // Один интегратор на всё время жизни: переключение часов (фон/передний план) не сбрасывает накопленную фазу.
+    return remember(speed) { IntegratedPhase(speed) }.also { it.clock = clock }
 }
 
 internal val ZeroBoost: () -> Float = { 0f }

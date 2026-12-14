@@ -32,8 +32,8 @@ object StatsExport {
     }
 
     internal fun csvCell(v: String): String {
-        // защита от «формул» в Excel/Sheets: ячейка, начинающаяся с = + - @, получает апостроф
-        val safe = if (v.isNotEmpty() && v[0] in "=+-@") "'$v" else v
+        // защита от «формул» в Excel/Sheets: ячейка, начинающаяся с = + - @ (а также табуляции/CR), получает апостроф
+        val safe = if (v.isNotEmpty() && v[0] in "=+-@\t\r") "'$v" else v
         return if (safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + safe.replace("\"", "\"\"") + "\"" else safe
     }
 

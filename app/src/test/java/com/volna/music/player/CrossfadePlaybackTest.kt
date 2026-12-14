@@ -54,6 +54,8 @@ class CrossfadePlaybackTest {
     private lateinit var a: File
     private lateinit var b: File
     private var seconds = 6
+    private val tails = ArrayList<Long>()
+    private val ghostErrors = java.util.concurrent.atomic.AtomicInteger()
 
     @Before fun setUp() {
         org.robolectric.shadows.ShadowLog.stream = System.out
@@ -103,7 +105,11 @@ class CrossfadePlaybackTest {
             nextTrack = { NextTrackInfo(ready = nextReady, blocked = false, durationMs = 20_000) },
             advanceMain = { main.seekToNextMediaItem() },
             lateStartToleranceMs = tolerance,
+            onGhostTail = { tails += it },
         )
+        ghostPlayer.addListener(object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { ghostErrors.incrementAndGet() }
+        })
         main.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) coordinator.onIncomingPlaying() }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = coordinator.onForeignTransition()
@@ -193,5 +199,41 @@ class CrossfadePlaybackTest {
         runUntil { !coordinator.isActive }
         assertTrue(volAtPause < 1f)
         assertEquals(1f, main.volume, 1e-4f)
+    }
+
+    @Test fun `failed ghost warm-up is not retried every tick for the rest of the track`() {
+        build(ghostBroken = true)
+        runUntil { main.currentMediaItemIndex == 1 }
+        assertTrue("призрак падал ${ghostErrors.get()} раз, ожидалось не больше 2", ghostErrors.get() in 1..2)
+    }
+
+    @Test fun `no fade ticks are scheduled while paused`() {
+        build()
+        runUntil { coordinator.isActive && main.volume > 0.1f }
+        main.pause()
+        runUntil { !ghostPlayer.isPlaying }
+        val before = coordinator.tickCount
+        val until = clock.elapsedRealtime() + 5_000
+        runUntil { clock.elapsedRealtime() >= until }
+        assertTrue("тиков на паузе: ${coordinator.tickCount - before}", coordinator.tickCount - before <= 1)
+        main.play()
+        runUntil { !coordinator.isActive }
+        assertEquals(1f, main.volume, 1e-4f)
+    }
+
+    @Test fun `tail credited to stats is what the ghost really played`() {
+        build()
+        runUntil { main.currentMediaItemIndex == 1 }
+        runUntil { !coordinator.isActive }
+        assertEquals(tails.toString(), 1, tails.size)
+        assertTrue("хвост ${tails[0]}", tails[0] in 4_500..6_500)
+    }
+
+    @Test fun `cancelled fade credits only the short played tail`() {
+        build()
+        runUntil { coordinator.isActive && main.volume > 0.05f }
+        main.seekTo(5_000)
+        runUntil { !coordinator.isActive }
+        assertTrue("хвост отменённого перехода ${tails}", tails.all { it < 3_000 })
     }
 }

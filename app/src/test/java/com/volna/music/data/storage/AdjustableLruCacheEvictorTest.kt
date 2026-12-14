@@ -43,4 +43,25 @@ class AdjustableLruCacheEvictorTest {
         listOf("g", "h", "i").forEach { put(c, it, 1_000) }
         assertTrue(c.cacheSpace >= 4_000)
     }
+
+    @Test(timeout = 30_000) fun `shrinking the limit while the cache is busy does not deadlock`() {
+        val evictor = AdjustableLruCacheEvictor(AdjustableLruCacheEvictor.NO_LIMIT)
+        val c = SimpleCache(tmp.newFolder(), evictor, StandaloneDatabaseProvider(ApplicationProvider.getApplicationContext())).also { cache = it }
+        listOf("seed1", "seed2").forEach { put(c, it, 500) }
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val writer = Thread {
+            try { var i = 0; while (!stop.get()) { put(c, "k${i++ % 50}", 500); c.getCachedSpans("seed1") } } catch (t: Throwable) { errors += t }
+        }
+        val shrinker = Thread {
+            try { repeat(300) { evictor.setMaxBytes(if (it % 2 == 0) 2_000 else AdjustableLruCacheEvictor.NO_LIMIT) } } catch (t: Throwable) { errors += t }
+        }
+        writer.start(); shrinker.start()
+        shrinker.join(20_000)
+        stop.set(true)
+        writer.join(10_000)
+        assertTrue("дедлок: shrinker жив=${shrinker.isAlive}", !shrinker.isAlive)
+        assertTrue("дедлок: writer жив=${writer.isAlive}", !writer.isAlive)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
 }

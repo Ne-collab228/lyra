@@ -64,4 +64,26 @@ class ArtistsParsingTest {
         assertEquals("", emptyList<com.volna.music.domain.model.ArtistRef>().displayNames())
         assertEquals("А и Б", listOf(com.volna.music.domain.model.ArtistRef("1", "А"), com.volna.music.domain.model.ArtistRef("2", "Б")).displayNames())
     }
+
+    private fun names(vararg runs: String) = parse(*runs, run(" • "), album("Alb", "MPREb_x")).artists.map { it.name }
+
+    @Test fun ampersandNameWithoutLinkStaysOneArtist() {
+        assertEquals(listOf("Hall & Oates"), names(run("Hall & Oates")))
+        assertEquals(listOf("Simon & Garfunkel"), names(run("Simon & Garfunkel")))
+    }
+
+    @Test fun listWithAmpersandSplitsAfterComma() {
+        assertEquals(listOf("A", "B", "C"), names(run("A, B & C")))
+    }
+
+    @Test fun artistsNamedLikeSeparatorsAreKept() {
+        assertEquals(listOf("X"), names(run("X")))
+        assertEquals(listOf("A", "X"), names(run("A, X")))
+        assertEquals(listOf("Главный", "With", "Ft"), names(run("Главный", "UC1"), run(" & "), run("With"), run(" , "), run("Ft")))
+        assertEquals(listOf("Главный", "X"), names(run("Главный", "UC1"), run(" x "), run("X")))
+    }
+
+    @Test fun unlinkedAmpersandNameBesideLinkedArtist() {
+        assertEquals(listOf("Первый", "Hall & Oates"), names(run("Первый", "UC1"), run(" & "), run("Hall & Oates")))
+    }
 }

@@ -10,10 +10,15 @@ import com.volna.music.domain.DownloadRepository
 import com.volna.music.player.source.StreamCache
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** Смену места хранения нельзя начинать, пока в очереди есть загрузки. */
+class ActiveDownloadsException : IllegalStateException("Дождитесь окончания загрузок, чтобы сменить место хранения")
 
 /** Скачанный трек для списка в «Память»: размер — реальный размер файла. */
 data class DownloadedFile(
@@ -115,8 +120,9 @@ class StorageManager @Inject constructor(
                 (before - StorageScanner.size(dir)).coerceAtLeast(0)
             }
             StorageCategory.OTHER -> {
-                val keep = setOf(imageCacheDir(), streamCache.dir)
-                StorageScanner.clearDir(context.cacheDir, keep) + StorageScanner.clearDir(context.codeCacheDir)
+                // Только известные подпапки/файлы «прочего», а не весь cacheDir (там могут лежать чужие рабочие файлы).
+                val known = listOf("exports", "tmp")
+                known.sumOf { StorageScanner.clearDir(File(context.cacheDir, it)) } + StorageScanner.clearDir(context.codeCacheDir)
             }
             StorageCategory.DOWNLOADS, StorageCategory.APP_DATA -> 0L
         }
@@ -165,25 +171,50 @@ class StorageManager @Inject constructor(
     /** Текущий корень загрузок: null — внутренняя память. */
     fun currentRoot(): File? = prefs.downloadRoot?.takeIf { it.isDirectory }
 
+    private val moveLock = Mutex()
+
+    /** Есть ли загрузки в очереди/идут (по записям, которые ведёт WorkManager-воркер). */
+    private suspend fun hasActiveDownloads() = dao.all().any { it.status == "QUEUED" || it.status == "DOWNLOADING" }
+
     /**
      * Переносит скачанные файлы на выбранный том с прогрессом и переключает место для новых загрузок.
-     * Незавершённые загрузки не переносятся — вызывающий должен проверить, что их нет.
+     * Отказывает ([ActiveDownloadsException]), если есть незавершённые загрузки; загрузки, поставленные во время
+     * переноса, ждут его окончания (воркер смотрит на [DownloadStorage.movingFlow]).
      */
     suspend fun moveDownloads(target: File?, onProgress: (Long, Long) -> Unit) = withContext(Dispatchers.IO) {
-        val newRoot = target ?: context.filesDir
-        val newAudio = File(newRoot, "downloads/audio")
-        val newCovers = File(newRoot, "downloads/covers")
-        val pairs = (storage.allAudioDirs().filter { it != newAudio }.map { it to newAudio } +
-            storage.allCoversDirs().filter { it != newCovers }.map { it to newCovers })
-        newAudio.mkdirs(); newCovers.mkdirs()
-        DownloadMover.move(pairs, onProgress)
-        prefs.downloadRoot = target
+        moveLock.withLock {
+            if (hasActiveDownloads()) throw ActiveDownloadsException()
+            val newRoot = target ?: context.filesDir
+            val newAudio = File(newRoot, "downloads/audio")
+            val newCovers = File(newRoot, "downloads/covers")
+            storage.moving = true
+            try {
+                // Цель известна поиску файлов с этого момента и до успешного переключения (и после обрыва).
+                prefs.pendingRoot = target
+                target?.let { prefs.knownRoots = prefs.knownRoots + it.path }
+                newAudio.mkdirs(); newCovers.mkdirs()
+                val pairs = (storage.allAudioDirs().filter { it != newAudio }.map { it to newAudio } +
+                    storage.allCoversDirs().filter { it != newCovers }.map { it to newCovers })
+                DownloadMover.move(pairs, onProgress = onProgress)
+                prefs.downloadRoot = target
+                prefs.pendingRoot = null
+                prefs.knownRoots = setOfNotNull(target?.path)
+            } finally {
+                storage.moving = false
+            }
+        }
     }
 
-    /** Только новые загрузки пойдут на другой том; уже скачанное остаётся (его по-прежнему находят во внутренней памяти). */
-    fun setDownloadRootOnly(target: File?) {
-        target?.let { File(it, "downloads/audio").mkdirs(); File(it, "downloads/covers").mkdirs() }
-        prefs.downloadRoot = target
+    /** Только новые загрузки пойдут на другой том; уже скачанное остаётся (его находят во всех известных корнях). */
+    suspend fun setDownloadRootOnly(target: File?) = withContext(Dispatchers.IO) {
+        moveLock.withLock {
+            if (hasActiveDownloads()) throw ActiveDownloadsException()
+            target?.let {
+                File(it, "downloads/audio").mkdirs(); File(it, "downloads/covers").mkdirs()
+                prefs.knownRoots = prefs.knownRoots + it.path
+            }
+            prefs.downloadRoot = target
+        }
     }
 
     private fun statFs(f: File): Pair<Long, Long> = runCatching {

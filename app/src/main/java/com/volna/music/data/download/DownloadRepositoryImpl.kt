@@ -62,6 +62,7 @@ class DownloadRepositoryImpl @Inject constructor(
 ) : DownloadRepository {
 
     private val dao = db.dao()
+    private val files = DownloadFiles(dao, storage)
     private val work by lazy { WorkManager.getInstance(context) }
     private val artistsSerializer = ListSerializer(ArtistDto.serializer())
 
@@ -108,7 +109,7 @@ class DownloadRepositoryImpl @Inject constructor(
             for (t in tracks.distinctBy { it.videoId }) {
                 val existing = dao.get(t.videoId)
                 when {
-                    existing != null && existing.status == "DONE" && existing.fileName?.let { storage.audioFile(it).exists() } == true -> continue
+                    existing != null && existing.status == "DONE" && existing.fileName?.let { storage.findAudio(it) } != null -> continue
                     existing != null && (existing.status == "QUEUED" || existing.status == "DOWNLOADING") -> {
                         enqueue(t.videoId, replace = false)
                         continue
@@ -142,18 +143,11 @@ class DownloadRepositoryImpl @Inject constructor(
     override suspend fun usedBytes(): Long = withContext(Dispatchers.IO) { dao.sumBytes() }
 
     override suspend fun localFile(videoId: String): File? = withContext(Dispatchers.IO) {
-        val e = dao.get(videoId) ?: return@withContext null
-        if (e.status != "DONE") return@withContext null
-        val f = e.fileName?.let(storage::audioFile)
-        if (f != null && f.length() > 0) f else {
-            // Файл пропал (очистили данные, вручную): запись больше не соответствует действительности.
-            dao.delete(listOf(videoId))
-            null
-        }
+        files.localFile(videoId)
     }
 
     override suspend fun downloadedTracks(): List<Track> = withContext(Dispatchers.IO) {
-        dao.all().filter { it.status == "DONE" && it.fileName?.let { n -> storage.audioFile(n).exists() } == true }
+        dao.all().filter { it.status == "DONE" && it.fileName?.let { n -> storage.findAudio(n) } != null }
             .sortedByDescending { it.addedAt }
             .map(::toTrack)
     }
@@ -185,10 +179,11 @@ class DownloadRepositoryImpl @Inject constructor(
 
     /** Запуск приложения: незавершённые записи возвращаются в очередь, записи без файлов удаляются. */
     private suspend fun reconcile() {
+        runCatching { files.dropMissing() }
         runCatching {
             for (e in dao.all()) {
                 when (e.status) {
-                    "DONE" -> if (e.fileName?.let { storage.audioFile(it).exists() } != true) dao.delete(listOf(e.videoId))
+                    "DONE" -> Unit // записи без файлов чистит dropMissing — только когда отсутствие достоверно
                     "DOWNLOADING", "QUEUED" -> {
                         if (e.status == "DOWNLOADING") dao.setStatus(e.videoId, "QUEUED", null, System.currentTimeMillis())
                         val infos = work.getWorkInfosForUniqueWork(workName(e.videoId)).get()
