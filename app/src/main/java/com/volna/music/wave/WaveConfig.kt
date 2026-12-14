@@ -192,6 +192,8 @@ data class WaveConfig(
     val sourceRetryDelayMs: Long = 700,
     /** Сколько ждёт start() первого сетевого пополнения, если «не лайкнутых» кандидатов мало. */
     val startRefillWaitMs: Long = 2_500,
+    /** Общий потолок ожидания старта (мс): дальше — что есть в пуле, включая лайкнутые. */
+    val startMaxWaitMs: Long = 9_000,
     /** Сколько незнакомых (не лайкнутых) кандидатов должно быть в пуле, чтобы start() не ждал сеть. */
     val startUnfamiliarMin: Int = 15,
     /** Лайкнутые треки пользователя: не больше [likedMaxShare] в скользящем окне [likedShareWindow] (кроме «Любимого»). */

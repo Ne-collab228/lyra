@@ -255,8 +255,17 @@ class Scorer(
 
     /** Сезонный трек (рождественская классика и т.п.), если пользователь в этой сессии/профиле сезонного не слушал. */
     private val seasonalOk: Boolean by lazy {
+        seedIsSeasonal() ||
         profile.tagAffinity(Tags.SEASONAL, 0, now) > 0.05 ||
             session.sequence.takeLast(cfg.ctxWindow * 2).any { it.outcome == Outcome.COMPLETED && (it.meta.tags[Tags.SEASONAL] ?: 0f) >= 0.5f }
+    }
+    /** Сезонный seed волны (трек/альбом/плейлист с рождественским названием или тегом): пользователь сам просит сезонное. */
+    private fun seedIsSeasonal(): Boolean = when (val sd = session.seed) {
+        is com.volna.music.domain.WaveSeed.ByTrack -> (sd.track.title.let { TagHeuristics.isSeasonalText(it) }) || (sd.track.album?.let { TagHeuristics.isSeasonalText(it.title) } ?: false)
+        is com.volna.music.domain.WaveSeed.ByAlbum -> TagHeuristics.isSeasonalText(sd.title)
+        is com.volna.music.domain.WaveSeed.ByPlaylist -> TagHeuristics.isSeasonalText(sd.title)
+        is com.volna.music.domain.WaveSeed.ByArtist -> TagHeuristics.isSeasonalText(sd.name)
+        else -> false
     }
     private fun isSeasonalOut(m: TrackMeta) = (m.tags[Tags.SEASONAL] ?: 0f) >= 0.5f && !seasonalOk
 

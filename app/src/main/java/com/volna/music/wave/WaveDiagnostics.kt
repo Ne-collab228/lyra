@@ -35,6 +35,8 @@ data class WaveDiagSnapshot(
     val refillCount: Int = 0,
     val sources: List<WaveSourceStat> = emptyList(),
     val errors: List<String> = emptyList(),
+    /** Сколько раз источник вернул пустой ответ (не ошибка). */
+    val emptyResponses: Int = 0,
     val poolSize: Int = 0,
     val poolLiked: Int = 0,
     val slots: WaveSlotShares = WaveSlotShares(),
@@ -54,6 +56,8 @@ class WaveDiagnostics @Inject constructor() {
     fun recordError(now: Long, message: String) = _snapshot.update { cur ->
         cur.copy(errors = (cur.errors + "${stamp(now)} $message").takeLast(MAX_ERRORS))
     }
+
+    fun recordEmpty() = _snapshot.update { it.copy(emptyResponses = it.emptyResponses + 1) }
 
     fun recordSlots(slots: WaveSlotShares) = _snapshot.update { it.copy(slots = slots) }
 
