@@ -40,6 +40,8 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -72,6 +74,8 @@ class WaveEngineImpl internal constructor(
     private val clock: () -> Long,
     private val random: Random,
     internal val diag: WaveDiagnostics = WaveDiagnostics(),
+    /** Контекст тяжёлых расчётов (в тестах — пустой, чтобы не ломать виртуальное время). */
+    private val cpuContext: kotlin.coroutines.CoroutineContext = Dispatchers.Default,
 ) : WaveEngine {
 
     @Inject constructor(
@@ -84,6 +88,9 @@ class WaveEngineImpl internal constructor(
 
     private val lock = Mutex()
     private val refillMutex = Mutex()
+
+    /** Тяжёлые расчёты (скоринг, подбор очереди, граф) — не на главном потоке; вызывается под [lock]. */
+    private suspend fun <T> cpu(block: suspend () -> T): T = withContext(cpuContext) { block() }
     private val ready = CompletableDeferred<Unit>()
     private val writer = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -158,7 +165,7 @@ class WaveEngineImpl internal constructor(
         scope.launch { for (op in writer) guarded("запись в хранилище") { op() } }
         scope.launch { loadPersisted() }
         // одно «плохое» событие (ошибка в разметке/профиле/скоринге) не должно убивать подписку волны и обучение
-        scope.launch { bus.events.collect { ev -> ready.await(); guarded("событие ${ev::class.simpleName}") { lock.withLock { onEvent(ev) } } } }
+        scope.launch { bus.events.collect { ev -> ready.await(); guarded("событие ${ev::class.simpleName}") { lock.withLock { cpu { onEvent(ev) } } } } }
         scope.launch {
             var first = true
             network.isOnline.collect { online ->
@@ -214,44 +221,66 @@ class WaveEngineImpl internal constructor(
                 }
             }
         }
-        val out = lock.withLock {
+        var out: List<Track>? = lock.withLock {
             if (session !== s) return emptyList()
-            fillQueueLocked(likedOverflow = 1)   // сеть не успела: допустим один знакомый, не больше
+            cpu { fillQueueLocked(likedOverflow = 1) }   // сеть не успела: допустим один знакомый, не больше
             if (queue.isEmpty() && !offline) null else handOutLocked(cfg.startReturnCount)
-        } ?: run {
-            // пул пуст: одна повторная попытка с принудительной подкачкой (если сети нет совсем — отдаём и лайкнутые)
-            refillMutex.withLock { doRefill(force = true) }
-            lock.withLock { fillQueueLocked(likedOverflow = cfg.queueSize); handOutLocked(cfg.startReturnCount) }
         }
+        if (out == null) {
+            // Пул пуст. Общий потолок ожидания — startMaxWaitMs: сначала дожидаемся уже идущей фоновой подкачки и повторяем заполнение,
+            // и только потом (если и это не помогло) — принудительное пополнение; по истечении потолка берём что есть, включая лайкнутые.
+            withTimeoutOrNull(cfg.startMaxWaitMs) {
+                refillJob?.join()
+                val got = lock.withLock {
+                    if (session !== s) emptyList() else { cpu { fillQueueLocked(likedOverflow = 1) }; if (queue.isEmpty()) null else handOutLocked(cfg.startReturnCount) }
+                }
+                out = got ?: run {
+                    refillMutex.withLock { doRefill(force = true) }
+                    null
+                }
+            }
+            if (out == null) {
+                if (session !== s) return emptyList()
+                lock.withLock { if (session === s) { cpu { fillQueueLocked(likedOverflow = cfg.queueSize) }; out = handOutLocked(cfg.startReturnCount) } }
+            }
+        }
+        val result = out ?: emptyList()
         lock.withLock {
             _state.value = _state.value.copy(
                 loading = false,
-                error = if (out.isEmpty()) (if (offline) "Нет скачанных треков для волны без сети" else "Не удалось получить треки для волны") else null,
+                error = if (result.isEmpty()) (if (offline) "Нет скачанных треков для волны без сети" else "Не удалось получить треки для волны") else null,
             )
             persistSessionLocked()
         }
         if (!offline) scheduleRefillIfLow()
-        return out
+        return result
     }
 
     override suspend fun next(count: Int): List<Track> {
         ready.await()
         val n = count.coerceAtLeast(1)
         var needFetch = false
+        var bgRefill = false
         lock.withLock {
             if (session == null) return emptyList()
-            if (queue.size < n) fillQueueLocked()
+            if (queue.size < n) cpu { fillQueueLocked() }
             needFetch = queue.size < n && !offline
+            if (needFetch) {
+                // Очередь пуста из-за лимита лайков, а в пуле кандидаты есть: берём знакомых сразу, без ожидания сети; пополнение — в фоне.
+                cpu { fillQueueLocked(likedOverflow = cfg.queueSize) }
+                if (queue.isNotEmpty()) { needFetch = false; bgRefill = true }
+            }
         }
+        if (bgRefill) launchRefill(force = false)
         if (needFetch) {
             _state.value = _state.value.copy(loading = true)
             refillMutex.withLock { doRefill(force = true) }
         }
         val out = lock.withLock {
             if (session == null) return emptyList()
-            if (queue.size < n) fillQueueLocked(likedOverflow = if (needFetch) cfg.queueSize else 0)
+            if (queue.size < n) cpu { fillQueueLocked(likedOverflow = if (needFetch) cfg.queueSize else 0) }
             val res = handOutLocked(n)
-            if (queue.size < 4) fillQueueLocked()
+            if (queue.size < 4) cpu { fillQueueLocked() }
             _state.value = _state.value.copy(loading = false, error = if (res.isEmpty()) _state.value.error ?: "Закончились подходящие треки" else null)
             res
         }
@@ -268,7 +297,7 @@ class WaveEngineImpl internal constructor(
             s.noveltyBonusLeft = cfg.shakeBonusTracks
             s.seedKey = null
             queue.clear()
-            fillQueueLocked()
+            cpu { fillQueueLocked() }
         }
         launchRefill(force = true)
     }
@@ -282,13 +311,13 @@ class WaveEngineImpl internal constructor(
             // смена настроек = новое направление: сессионный вектор и серии пропусков не тянем за собой
             s.sessionVec.clear(); s.skipped.clear(); s.skipExclude.clear(); s.skipStreak = 0; s.safeModeLeft = 0; s.clearEvidence(); s.taste.clear(); s.confirmedArtists.clear()
             queue.clear()
-            fillQueueLocked()
+            cpu { fillQueueLocked() }
             _state.value = _state.value.copy(settings = settings)
             queue.isEmpty() && !offline
         }
         if (needFetch) {
             refillMutex.withLock { doRefill(force = true) }
-            lock.withLock { fillQueueLocked() }
+            lock.withLock { cpu { fillQueueLocked() } }
         } else launchRefill(force = true)
     }
 
@@ -302,8 +331,7 @@ class WaveEngineImpl internal constructor(
                 lock.withLock {
                     persistSessionLocked()
                     session?.let { old -> if (!old.taste.isEmpty) { tasteCarry.clear(); tasteCarry.inherit(old.taste, 1.0) } }
-                    val rawTaste = tasteCarry.serialize()
-                    writer.trySend { store.setKv(KV_TASTE, rawTaste) }
+                    if (!tasteCarry.isEmpty) { val rawTaste = tasteCarry.serialize(); writer.trySend { store.setKv(KV_TASTE, rawTaste) } }
                     session = null
                     queue.clear()
                 }
@@ -320,7 +348,7 @@ class WaveEngineImpl internal constructor(
             val raw = artists.joinToString("\u0002") { it.id + "\u0001" + it.name }
             writer.trySend { store.setKv(KV_FAVORITES, raw) }
             flushProfileLocked()
-            if (session != null) { queue.clear(); fillQueueLocked() }
+            if (session != null) { queue.clear(); cpu { fillQueueLocked() } }
         }
         if (session != null) launchRefill(force = true)
     }
@@ -460,7 +488,7 @@ class WaveEngineImpl internal constructor(
                 profile.updateArtist(key, a.name) { it.copy(libraryImported = true) }
             }
             lastImportAt = now
-            addToPoolLocked(newCands)
+            cpu { addToPoolLocked(newCands) }
             flushProfileLocked()
             // очередь волны не трогаем: изменения профиля учтутся при ближайшей перестройке хвоста
         }
@@ -491,9 +519,10 @@ class WaveEngineImpl internal constructor(
             session?.resetDirection()
             session?.sequence?.clear()
             playedTracks.clear()
+            tasteCarry.clear(); session?.taste?.clear()
             lastImportAt = Long.MIN_VALUE / 2; lastFullLikesSync = Long.MIN_VALUE / 2; historyHead = emptyList(); lastHistoryImportAt = 0L
-            writer.trySend { store.clearProfile(); store.setKv(KV_FAVORITES, null); store.setKv(KV_HISTORY_HEAD, null) }
-            if (session != null) { queue.clear(); fillQueueLocked() } else publishLocked()
+            writer.trySend { store.clearProfile(); store.setKv(KV_FAVORITES, null); store.setKv(KV_HISTORY_HEAD, null); store.setKv(KV_TASTE, null) }
+            if (session != null) { queue.clear(); cpu { fillQueueLocked() } } else publishLocked()
         }
     }
 
@@ -518,7 +547,7 @@ class WaveEngineImpl internal constructor(
             val cands = store.loadCandidates(now - cfg.candidateTtlDays * DAY_MS)
             lock.withLock {
                 for (c in cands) { langIndex.observe(c.meta); metaCache[c.videoId] = c.meta }
-                addToPoolLocked(cands, persist = false)
+                cpu { addToPoolLocked(cands, persist = false) }
                 graph.rebuildArtists()
                 tasteCarry.load(store.getKv(KV_TASTE))
             }
@@ -530,7 +559,7 @@ class WaveEngineImpl internal constructor(
     // ═════════════════════════ события ═════════════════════════
 
     /** Обработка события воспроизведения (вызывается подпиской на шину; открыт для тестов). */
-    internal suspend fun handleEvent(e: PlaybackEvent) { ready.await(); lock.withLock { onEvent(e) } }
+    internal suspend fun handleEvent(e: PlaybackEvent) { ready.await(); lock.withLock { cpu { onEvent(e) } } }
 
     private fun metaFor(t: Track): TrackMeta = metaCache[t.videoId] ?: tagger.meta(t).also { metaCache[t.videoId] = it }
 
@@ -685,7 +714,9 @@ class WaveEngineImpl internal constructor(
             val x = s.taste.tagScore(meta.tags) + cfg.styleNeighbourGain * s.taste.neighbourScore(meta.artistKey, graph::artistSim2)
             if (x <= -cfg.stylePivotThreshold) {
                 s.lastPivotAt = s.handedOut; s.exploreGenres = true
-                launchRefill(force = true)
+                // стиль, от которого уходим, не должен доигрываться из уже собранного хвоста очереди
+                queue.removeAll { !it.locked }; rebuildTailLocked()
+                if (refillJob?.isActive != true) launchRefill(force = true)
             }
         }
         if (track && liked) {
@@ -1116,7 +1147,7 @@ class WaveEngineImpl internal constructor(
             if (session == null || wasOffline == offline) { publishLocked(); return@withLock }
             if (offline) loadOfflinePoolLocked() else loadLocalLibLocked()
             queue.clear()
-            fillQueueLocked()
+            cpu { fillQueueLocked() }
             refill = !offline
         }
         if (refill) launchRefill(force = false)
@@ -1148,8 +1179,8 @@ class WaveEngineImpl internal constructor(
             lock.withLock {
                 radioInFlight.remove(videoId)
                 guarded("радио $seedKey") {
-                    if (edgesOnly) recordEdgesLocked(cands, clock()) else addToPoolLocked(cands)
-                    if (session != null) rebuildTailLocked()
+                    cpu { if (edgesOnly) recordEdgesLocked(cands, clock()) else addToPoolLocked(cands) }
+                    if (session != null) cpu { rebuildTailLocked() }
                 }
             }
         }
@@ -1176,7 +1207,7 @@ class WaveEngineImpl internal constructor(
 
     private suspend fun doRefill(force: Boolean) {
         if (offline) {
-            lock.withLock { loadOfflinePoolLocked(); if (session != null && queue.isEmpty()) fillQueueLocked() }
+            lock.withLock { cpu { loadOfflinePoolLocked(); if (session != null && queue.isEmpty()) fillQueueLocked() } }
             return
         }
         val tasks = lock.withLock { loadLocalLibLocked(); buildPlanLocked(force) }
@@ -1190,9 +1221,9 @@ class WaveEngineImpl internal constructor(
                     val (stat, cands) = runTask(t)
                     stats += stat
                     lock.withLock {
-                        if (cands.isNotEmpty()) addToPoolLocked(cands)
+                        if (cands.isNotEmpty()) cpu { addToPoolLocked(cands) }
                         // новые кандидаты (в т.ч. под новые настройки) — сразу учитываем в хвосте очереди
-                        if (session != null) { if (cands.isNotEmpty()) rebuildTailLocked() else fillQueueLocked() }
+                        if (session != null) cpu { if (cands.isNotEmpty()) rebuildTailLocked() else fillQueueLocked() }
                     }
                 }
             }.awaitAll()
@@ -1217,7 +1248,7 @@ class WaveEngineImpl internal constructor(
                 lock.withLock { fetchedAt[t.name] = clock() }
                 if (r.isEmpty()) {
                     WaveLog.warn("источник ${t.name}: пусто (0 кандидатов)")
-                    diag.recordError(clock(), "${t.name}: пустой ответ")
+                    diag.recordEmpty()
                 }
                 return WaveSourceStat(t.name, t.group, r.size, null, clock() - t0, attempt, clock()) to r
             } catch (e: TimeoutCancellationException) {

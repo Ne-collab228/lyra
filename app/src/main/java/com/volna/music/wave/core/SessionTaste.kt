@@ -88,13 +88,14 @@ class SessionTaste(private val capPos: Double = 2.0, private val capNeg: Double 
         for (p in raw.split("\u0002")) {
             val f = p.split("\u0001")
             if (f.size != 3) continue
-            val v = f[2].toDoubleOrNull() ?: continue
+            val v = f[2].toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceIn(-MAX_ABS, MAX_ABS) ?: continue
             if (f[0] == "t") tagW[f[1]] = v else if (f[0] == "a") artW[f[1]] = v
         }
         version++
     }
 
     companion object {
+        private const val MAX_ABS = 10.0
         /** Какие теги описывают «стиль»: жанр — главный, настроение/язык — слабее; служебные (x:live) — нет. */
         fun tagScale(tag: String): Double = when {
             tag.startsWith("genre:") -> 1.0

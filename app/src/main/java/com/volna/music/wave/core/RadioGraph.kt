@@ -31,8 +31,13 @@ class RadioGraph(private val cfg: WaveConfig) {
 
     private fun addArtistPair(a: String, b: String, w: Float) {
         if (a == b) return
-        artistCooc.getOrPut(a) { HashMap() }.merge(b, w) { x, y -> (x + y).coerceAtLeast(0f) }
-        artistCooc.getOrPut(b) { HashMap() }.merge(a, w) { x, y -> (x + y).coerceAtLeast(0f) }
+        bump(a, b, w); bump(b, a, w)
+    }
+
+    private fun bump(a: String, b: String, w: Float) {
+        val row = artistCooc.getOrPut(a) { HashMap() }
+        val nv = ((row[b] ?: 0f) + w).coerceAtLeast(0f)
+        if (nv <= 0f) { row.remove(b); if (row.isEmpty()) artistCooc.remove(a) } else row[b] = nv
     }
 
     /** Вклад одного списка в граф артистов (sign = +1 добавить, −1 убрать). */
@@ -51,7 +56,7 @@ class RadioGraph(private val cfg: WaveConfig) {
 
     /** Пересчитать граф артистов с нуля (после загрузки кандидатов, когда стали известны артисты треков). */
     fun rebuildArtists() {
-        artistCooc.clear(); artistMaxOther.clear()
+        artistCooc.clear(); artistMaxOther.clear(); topCache.clear(); sim2Cache.clear()
         for ((seed, e) in lists) contribute(seed, e.neighbours, 1f)
     }
 
@@ -65,16 +70,50 @@ class RadioGraph(private val cfg: WaveConfig) {
         return if (mx <= 0f) 0.0 else (v / mx).toDouble().coerceIn(0.0, 1.0)
     }
 
+    private val topCache = HashMap<String, List<String>>()
+    private var topVersion = -1
+
+    /** Топ-[SMOOTH_TOP] ближайших соседей артиста одним проходом (без сортировки всей строки); кэш живёт до смены версии графа. */
+    private fun topNeighbours(a: String): List<String> {
+        if (topVersion != artistVersion) { topCache.clear(); topVersion = artistVersion }
+        topCache[a]?.let { return it }
+        val row = artistCooc[a]
+        val res: List<String> = if (row == null) emptyList() else {
+            val keys = arrayOfNulls<String>(SMOOTH_TOP); val vals = FloatArray(SMOOTH_TOP); var n = 0
+            for ((k, v) in row) {
+                if (n == SMOOTH_TOP && v <= vals[n - 1]) continue
+                var i = if (n < SMOOTH_TOP) n++ else n - 1
+                while (i > 0 && vals[i - 1] < v) { vals[i] = vals[i - 1]; keys[i] = keys[i - 1]; i-- }
+                vals[i] = v; keys[i] = k
+            }
+            (0 until n).map { keys[it]!! }
+        }
+        topCache[a] = res
+        return res
+    }
+
     /**
      * Близость артистов с транзитивным сглаживанием: артисты одного стиля не всегда встречались в одном радио, но у них общие соседи
      * (a ~ c ~ b). Берётся максимум из прямой близости и 0.6 × лучшая цепочка через одного из ближайших соседей [a].
      */
     fun artistSim2(a: String, b: String): Double {
+        if (a == b) return 1.0
+        if (sim2Version != artistVersion || sim2Cache.size > SIM2_CACHE_MAX) { sim2Cache.clear(); sim2Version = artistVersion }
+        val key = a + "\u0001" + b
+        sim2Cache[key]?.let { return it }
+        return computeSim2(a, b).also { sim2Cache[key] = it }
+    }
+
+    private val sim2Cache = HashMap<String, Double>()
+    private var sim2Version = -1
+
+    private fun computeSim2(a: String, b: String): Double {
         val direct = artistSim(a, b)
         if (direct >= 0.6 || a == b) return direct
-        val row = artistCooc[a] ?: return direct
+        val top = topNeighbours(a)
+        if (top.isEmpty()) return direct
         var best = direct
-        for ((c, _) in row.entries.sortedByDescending { it.value }.take(SMOOTH_TOP)) {
+        for (c in top) {
             if (c == b) continue
             val x = artistSim(a, c)
             if (x * 0.6 <= best) continue
@@ -128,7 +167,7 @@ class RadioGraph(private val cfg: WaveConfig) {
     /** Первые [n] соседей сида в порядке выдачи радио (пусто, если радио не запрашивали). */
     fun neighbours(seedId: String, n: Int): List<String> = lists[seedId]?.neighbours?.take(n).orEmpty()
 
-    private companion object { const val ARTIST_PAIR_TOP = 20; const val SMOOTH_TOP = 8; const val INFER_TOP = 12; const val INFER_MIN_SHARE = 0.25; const val INFER_MAX = 0.5 }
+    private companion object { const val ARTIST_PAIR_TOP = 20; const val SMOOTH_TOP = 8; const val SIM2_CACHE_MAX = 200_000; const val INFER_TOP = 12; const val INFER_MIN_SHARE = 0.25; const val INFER_MAX = 0.5 }
 
     fun weight(rank: Int): Double = exp(-rank.toDouble() / cfg.graphRankTau)
 

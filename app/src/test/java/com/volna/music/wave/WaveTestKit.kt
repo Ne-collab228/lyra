@@ -306,7 +306,7 @@ class Rig(
     val network = FakeNetwork(online)
     val downloads = FakeDownloads(downloaded)
     val bus = PlaybackEventBusImpl()
-    val engine = WaveEngineImpl(music, downloads, network, bus, store, cfg, scope, { clockMs[0] }, Random(seed))
+    val engine = WaveEngineImpl(music, downloads, network, bus, store, cfg, scope, { clockMs[0] }, Random(seed), cpuContext = kotlin.coroutines.EmptyCoroutineContext)
 
     fun advance(ms: Long) { clockMs[0] += ms }
     /** Дать фоновым корутинам движка (подкачка, запись в хранилище) выполниться. */
