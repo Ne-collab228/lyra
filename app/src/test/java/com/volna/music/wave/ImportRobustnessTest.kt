@@ -41,7 +41,7 @@ class ImportRobustnessTest {
             }
         }
         val bus = PlaybackEventBusImpl()
-        val engine = WaveEngineImpl(music, FakeDownloads(), FakeNetwork(), bus, InMemoryWaveStore(), WaveConfig(), scope, { clock[0] }, kotlin.random.Random(1), cpuContext = kotlin.coroutines.EmptyCoroutineContext)
+        val engine = WaveEngineImpl(music, FakeDownloads(), FakeNetwork(), bus, InMemoryWaveStore(), WaveConfig(), scope, { clock[0] }, kotlin.random.Random(1))
     }
 
     private fun envTest(liked: List<String> = (0 until 8).map { "t%03d".format(it * 7) }, block: suspend TestScope.(Env) -> Unit) = runTest {

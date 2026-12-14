@@ -81,9 +81,9 @@ data class WaveParams(
 data class ScoreBreakdown(
     val artist: Double, val track: Double, val tag: Double, val session: Double, val setting: Double,
     val source: Double, val novelty: Double, val fresh: Double, val seed: Double,
-    val penalty: Double, val neighbour: Double = 0.0, val graph: Double = 0.0, val sessionArtist: Double = 0.0, val style: Double = 0.0,
+    val penalty: Double, val neighbour: Double = 0.0, val graph: Double = 0.0, val sessionArtist: Double = 0.0,
 ) {
-    val total: Double get() = artist + track + tag + session + setting + source + novelty + fresh + seed + neighbour + graph + sessionArtist + style - penalty
+    val total: Double get() = artist + track + tag + session + setting + source + novelty + fresh + seed + neighbour + graph + sessionArtist - penalty
 }
 
 /**
@@ -116,20 +116,6 @@ class Scorer(
 
     private val taste: Map<String, Float> = profile.tasteVec(bucket, now)
 
-    /** Сессионный «стиль» кандидата: теги + соседние (по графу радио) артисты; нейтрален, пока в сессии не было оценок. */
-    /** «Популярное» идёт за чартами и не сужается до сессионного стиля. */
-    private val styleFactor: Double = (if (params.character == WaveCharacter.POPULAR) cfg.stylePopularFactor else 1.0) *
-        with(params.settings) { if (mood != null || activity != null || language != null) cfg.styleSettingsFactor else 1.0 }
-    private val styleNeighbour = HashMap<String, Double>()
-    fun styleScore(m: TrackMeta): Double {
-        val st = session.taste
-        if (st.isEmpty) return 0.0
-        val nb = styleNeighbour.getOrPut(m.artistKey) { if (graph == null) 0.0 else st.neighbourScore(m.artistKey, graph::artistSim2) }
-        val sq = SessionTaste.squash(st.tagScore(m.tags) + cfg.styleNeighbourGain * nb, cfg.styleScale)
-        // минус («уходим от стиля») сильный, плюс — мягкий и слабее явных настроений/занятий/языка: иначе всё сыгранное «залипает» (+aStyle у всего знакомого)
-        return styleFactor * if (sq >= 0) cfg.aStylePos * historyFactor * sq else cfg.aStyle * sq
-    }
-
     /**
      * SettingMatch для треков без тегов настроения/занятия. По умолчанию 0.3 (пул размеченных мал — поток не должен иссякнуть);
      * селектор снижает его, когда размеченных подходящих треков уже достаточно.
@@ -158,7 +144,6 @@ class Scorer(
         penalty += skipClusterPenalty(m)
         for ((t, _) in session.avoidTags) if ((tags[t] ?: 0f) >= 0.3f) { penalty += cfg.avoidTagPenalty; break }
         if (c.seedKey != null && isFailedSeed(c.seedKey)) penalty += cfg.failedSeedPenalty
-        penalty += alienPenalty(c)
 
         return ScoreBreakdown(
             artist = cfg.aArt * historyFactor * artistAff,
@@ -173,124 +158,8 @@ class Scorer(
             penalty = penalty,
             neighbour = cfg.aSeedAff * neighbourAffinity(c),
             graph = cfg.aGraph * graphFactor * graphScore(m.videoId),
-            style = styleScore(m),
             sessionArtist = cfg.aSessArt * historyFactor * kotlin.math.tanh(session.sessionArtist(m.artistKey, cfg.sessionEvidenceLambda) / cfg.sessionEvidenceScale),
         )
-    }
-
-    // ───── близость к контексту сессии (фильтр «чуждого») ─────
-
-    private val explicitMoodOrActivity: Boolean get() = params.settings.mood != null || params.settings.activity != null
-
-    /**
-     * Сила контекста 0..1: насколько мы уверены, что знаем, чего хочет пользователь прямо сейчас. Растёт с дослушанными/лайкнутыми
-     * треками сессии, задана явным seed (трек/артист/альбом) и зрелостью профиля (в т.ч. импортированных лайков). Холодный старт —
-     * слабый контекст: чарты и новинки допустимы без проверки близости.
-     */
-    val baseContextStrength: Double by lazy {
-        val pos = session.sequence.takeLast(cfg.ctxWindow).count { it.outcome == Outcome.COMPLETED }
-        val bySession = (pos / cfg.ctxFullAfter).coerceAtMost(1.0)
-        val bySeed = if (session.seed is com.volna.music.domain.WaveSeed.MyWave) 0.0 else cfg.ctxSeedStrength
-        val byProfile = (profile.totalEvents / cfg.matureEvents.toDouble()).coerceIn(0.0, 1.0) * cfg.ctxProfileStrength
-        maxOf(bySession, bySeed, byProfile)
-    }
-
-    /**
-     * Контекст «не работает»: из последних оценённых треков пропущено ≥ [WaveConfig.ctxFailSkips] из [WaveConfig.ctxFailWindow]
-     * (или идёт режим после смены вкуса) — пользователь отвергает то, что мы считали его вкусом, и волне нужно искать новое;
-     * фильтр близости отступает (иначе он закрыл бы ровно те источники, из которых берётся разведка).
-     */
-    private val contextFailing: Boolean by lazy {
-        if (session.driftBoostLeft > 0) return@lazy true
-        val ev = session.sequence.filter { it.outcome != Outcome.PENDING }.takeLast(cfg.ctxFailWindow)
-        ev.size >= cfg.ctxFailWindow && ev.count { it.outcome == Outcome.SKIPPED } >= cfg.ctxFailSkips
-    }
-
-    val contextStrength: Double get() = if (contextFailing) baseContextStrength * cfg.ctxFailFactor else baseContextStrength
-
-    /** Артисты «вокруг которых» строится контекст: подтверждённые в сессии (дослушал/лайк) и любимые в профиле. */
-    private val anchorArtists: List<String> by lazy {
-        val out = LinkedHashSet<String>()
-        for ((a, w) in session.taste.artistWeights().entries.sortedByDescending { it.value }.take(12)) if (w >= cfg.ctxAnchorMinWeight) out += a
-        for (it in session.sequence.takeLast(cfg.ctxWindow)) if (it.outcome == Outcome.COMPLETED) out += it.meta.artistKey
-        for ((a, _) in profile.topArtists(cfg.ctxProfileArtists, now)) out += a
-        out.toList()
-    }
-
-    private val closenessCache = HashMap<String, Double>()
-
-    /**
-     * Близость кандидата к контексту 0..1 (максимум по сигналам, каждый нормирован): сосед по радио оценённых треков (граф),
-     * аффинити артиста (профиль/сессия), совпадение жанровых тегов со вкусом, «артистное соседство» (совстречаемость в радио
-     * с якорными артистами) и сессионный стиль. Теги языка/«вокал» не учитываются: они общие у половины каталога.
-     */
-    fun closeness(c: Candidate): Double = closenessCache.getOrPut(c.videoId) {
-        val m = c.meta
-        var best = 0.0
-        fun take(x: Double) { if (x > best) best = x }
-        take(graphScore(m.videoId).coerceAtLeast(0.0) / cfg.closenessGraph)
-        take(profile.artistAffinity(m.artistKey, bucket, now).coerceAtLeast(0.0) / cfg.closenessAffinity)
-        take(kotlin.math.tanh(session.sessionArtist(m.artistKey, cfg.sessionEvidenceLambda) / cfg.sessionEvidenceScale).coerceAtLeast(0.0) / cfg.closenessAffinity)
-        if (best < 1.0) take(genreCosine(m.tags) / cfg.closenessGenre)
-        if (best < 1.0 && graph != null) for (a in anchorArtists) { if (a == m.artistKey) { take(1.0); break }; take(graph.artistSim(a, m.artistKey)) }
-        if (best < 1.0 && !session.taste.isEmpty) take(styleCloseness(m) / cfg.closenessStyle)
-        best.coerceIn(0.0, 1.0)
-    }
-
-    /** Положительная часть сессионного стиля без языка/«вокала»: жанр/настроение + артисты, соседние с подтверждёнными в сессии. */
-    private fun styleCloseness(m: TrackMeta): Double {
-        val st = session.taste
-        val nb = styleNeighbour.getOrPut(m.artistKey) { if (graph == null) 0.0 else st.neighbourScore(m.artistKey, graph::artistSim2) }
-        return SessionTaste.squash(st.styleTagScore(m.tags) + cfg.styleNeighbourGain * nb, cfg.styleScale).coerceAtLeast(0.0)
-    }
-
-    /** Косинус только по жанровым тегам (кандидат ↔ вкус профиля): единственный тег-сигнал, различающий стили. */
-    private fun genreCosine(tags: Map<String, Float>): Double {
-        var dot = 0.0; var na = 0.0; var nb = 0.0
-        for ((k, v) in tags) if (k.startsWith("genre:")) { na += v * v; dot += v * (taste[k] ?: 0f).coerceAtLeast(0f) }
-        if (dot <= 0.0) return 0.0
-        for ((k, v) in taste) if (k.startsWith("genre:") && v > 0f) nb += v * v
-        return if (na == 0.0 || nb == 0.0) 0.0 else dot / (kotlin.math.sqrt(na) * kotlin.math.sqrt(nb))
-    }
-
-    /** Сезонный трек (рождественская классика и т.п.), если пользователь в этой сессии/профиле сезонного не слушал. */
-    private val seasonalOk: Boolean by lazy {
-        seedIsSeasonal() ||
-        profile.tagAffinity(Tags.SEASONAL, 0, now) > 0.05 ||
-            session.sequence.takeLast(cfg.ctxWindow * 2).any { it.outcome == Outcome.COMPLETED && (it.meta.tags[Tags.SEASONAL] ?: 0f) >= 0.5f }
-    }
-    /** Сезонный seed волны (трек/альбом/плейлист с рождественским названием или тегом): пользователь сам просит сезонное. */
-    private fun seedIsSeasonal(): Boolean = when (val sd = session.seed) {
-        is com.volna.music.domain.WaveSeed.ByTrack -> (sd.track.title.let { TagHeuristics.isSeasonalText(it) }) || (sd.track.album?.let { TagHeuristics.isSeasonalText(it.title) } ?: false)
-        is com.volna.music.domain.WaveSeed.ByAlbum -> TagHeuristics.isSeasonalText(sd.title)
-        is com.volna.music.domain.WaveSeed.ByPlaylist -> TagHeuristics.isSeasonalText(sd.title)
-        is com.volna.music.domain.WaveSeed.ByArtist -> TagHeuristics.isSeasonalText(sd.name)
-        else -> false
-    }
-    private fun isSeasonalOut(m: TrackMeta) = (m.tags[Tags.SEASONAL] ?: 0f) >= 0.5f && !seasonalOk
-
-    /** Источники без привязки к контексту: что угодно из чартов/«Главной»/настроений/новинок может оказаться чужим стилем. */
-    private fun contextFreeSource(s: CandSource) = s == CandSource.CHART || s == CandSource.HOME || s == CandSource.MOOD || s == CandSource.NEW
-
-    /** Проверка близости применяется: не «Популярное», нет явных настроения/занятия (явный запрос важнее вкуса). */
-    private val closenessFilterOn: Boolean get() = params.character != WaveCharacter.POPULAR && !explicitMoodOrActivity
-
-    /** Кандидат «чужой»: контекст сильный, а источник без привязки к контексту (или сезонный трек вне сезона) не близок ни к чему. */
-    fun isAlien(c: Candidate): Boolean {
-        if (!closenessFilterOn) return false
-        val m = c.meta
-        // сезонное вне сезона отсекается и когда контекст «не работает»: человек, который всё пропускает, не ищет рождественскую классику
-        if (isSeasonalOut(m)) return baseContextStrength >= cfg.alienMinStrength
-        if (contextStrength < cfg.alienMinStrength) return false
-        return contextFreeSource(c.source) && closeness(c) < cfg.alienCloseness
-    }
-
-    /** Мягкий штраф за отдалённость от контекста: растёт с силой контекста, снимается по мере близости. */
-    private fun alienPenalty(c: Candidate): Double {
-        if (!closenessFilterOn) return 0.0
-        val m = c.meta
-        val far = if (isSeasonalOut(m)) 1.0 else if (contextFreeSource(c.source)) (1.0 - closeness(c) / cfg.closenessFree).coerceIn(0.0, 1.0) else 0.0
-        return if (far <= 0.0) 0.0 else cfg.aAlien * (if (isSeasonalOut(m)) baseContextStrength else contextStrength) * far
     }
 
     /** «Провалившийся» seed сессии: треки из него в основном пропускают. */

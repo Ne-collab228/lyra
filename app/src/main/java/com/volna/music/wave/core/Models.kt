@@ -12,8 +12,6 @@ object TagSource {
     const val ARTIST_LANG = "ARTIST_LANG"
     /** Теги артиста, перенесённые на его неразмеченные треки. */
     const val ARTIST_PROP = "ARTIST_PROP"
-    /** Жанровые теги, выведенные для трека без тегов из его соседей по графу радио. */
-    const val GRAPH_PROP = "GRAPH_PROP"
 }
 
 /** Карта тегов трека с закэшированной нормой (косинус считается для каждого кандидата × каждого пропуска — норма не пересчитывается). */
@@ -36,8 +34,6 @@ object Tags {
     const val INSTRUMENTAL = "vocal:instrumental"
     const val LIVE = "x:live"
     const val REMIX = "x:remix"
-    /** Сезонные хиты (рождественская классика и т.п.): уместны только в контексте, где их уже слушали. */
-    const val SEASONAL = "x:seasonal"
 
     /** (valence, energy) для настроений — таблица 2.2. */
     val moodPoint: Map<String, Pair<Double, Double>> = mapOf(
