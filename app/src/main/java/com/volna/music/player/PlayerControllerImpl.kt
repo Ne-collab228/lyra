@@ -84,6 +84,7 @@ class PlayerControllerImpl @Inject constructor(
     private val likeRater: com.volna.music.util.LikeRater,
     private val likeStore: com.volna.music.data.likes.LikeStateStore,
     private val likeResolver: com.volna.music.data.likes.LikeStatusResolver,
+    private val stats: com.volna.music.data.stats.StatsRecorder,
 ) : PlayerController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -173,6 +174,8 @@ class PlayerControllerImpl @Inject constructor(
         reporter = reporter,
         sendHistory = { settings.loaded.first { it }; settings.settings.value.sendHistoryToYoutube },
         scope = appScope,
+        listens = stats,
+        offline = { currentTrack()?.videoId.let { it != null && it in downloadedIds } || !network.isOnline.value },
     )
 
     private val feeder = WaveFeeder(
@@ -546,6 +549,7 @@ class PlayerControllerImpl @Inject constructor(
                 tracker.playing()
                 startTicker()
             } else {
+                tracker.paused()
                 stopTicker()
                 persist()
             }

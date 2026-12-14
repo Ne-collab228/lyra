@@ -402,6 +402,7 @@ private fun Screen(k: ScreenKey, nav: AppNavState) {
         is Route.Playlist -> PlaylistScreen(r.id)
         is Route.Browse -> BrowseScreen(r.browseId, r.params, r.title)
         Route.Liked -> LikedScreen()
+        Route.Stats -> com.volna.music.ui.screens.stats.StatsScreen()
         Route.Login -> Box(Modifier.fillMaxSize().systemBarsPadding()) { LoginScreen(onDone = { nav.back() }) }
         Route.Diagnostics -> Box(Modifier.fillMaxSize().systemBarsPadding()) { DiagnosticsScreen(onBack = { nav.back() }) }
     }

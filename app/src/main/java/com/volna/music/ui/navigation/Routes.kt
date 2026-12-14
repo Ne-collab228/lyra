@@ -18,6 +18,7 @@ sealed interface Route {
     @Serializable data class Playlist(val id: String) : Route
     @Serializable data class Browse(val browseId: String, val params: String? = null, val title: String = "") : Route
     @Serializable data object Liked : Route
+    @Serializable data object Stats : Route
     @Serializable data object Login : Route { override val hidesChrome get() = true }
     @Serializable data object Diagnostics : Route { override val hidesChrome get() = true }
 }

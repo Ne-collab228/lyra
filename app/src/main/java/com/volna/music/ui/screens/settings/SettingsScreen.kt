@@ -77,6 +77,8 @@ import com.volna.music.ui.navigation.ActionsViewModel
 fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), actions: ActionsViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
+    val statsVm = hiltViewModel<com.volna.music.ui.screens.stats.StatsSettingsViewModel>()
+    val context = androidx.compose.ui.platform.LocalContext.current
     SettingsContent(
         ui = ui,
         onUpdate = vm::update,
@@ -88,6 +90,8 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), actions: ActionsView
         onResetWave = vm::resetWave,
         onManageDownloads = { actions.coordinator.requestCollection(CollectionTab.Downloads); nav.selectTab(Tab.Collection) },
         onDiagnostics = { nav.push(Route.Diagnostics) },
+        onResetStats = statsVm::reset,
+        onExportStats = { format -> statsVm.export(format) { file, mime -> com.volna.music.ui.screens.stats.shareExportFile(context, file, mime) } },
     )
 }
 
@@ -102,7 +106,7 @@ private fun limitLabel(mb: Int) = when {
 private val ThemeMode.label: String
     get() = when (this) { ThemeMode.DARK, ThemeMode.BLACK -> "Чёрная"; ThemeMode.AURA -> "Аура"; ThemeMode.LIGHT -> "Светлая"; ThemeMode.SYSTEM -> "Как в системе" }
 
-private enum class Dlg { StreamWifi, StreamMobile, Download, Limit, Theme, ResetWave, Logout }
+private enum class Dlg { StreamWifi, StreamMobile, Download, Limit, Theme, ResetWave, ResetStats, ExportStats, Logout }
 
 @Composable
 fun SettingsContent(
@@ -117,6 +121,8 @@ fun SettingsContent(
     onManageDownloads: () -> Unit,
     onDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
+    onResetStats: () -> Unit = {},
+    onExportStats: (com.volna.music.data.stats.StatsExportFormat) -> Unit = {},
 ) {
     val s = ui.settings
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -188,6 +194,13 @@ fun SettingsContent(
             }
         }
         item {
+            SettingsGroup("Статистика") {
+                ValueRow("Экспорт статистики", "CSV или JSON, через «Поделиться»") { dialog = Dlg.ExportStats }
+                RowDivider()
+                ValueRow("Сбросить статистику", "Удалит всю историю прослушиваний на этом телефоне") { dialog = Dlg.ResetStats }
+            }
+        }
+        item {
             Text(
                 "Шрифт Manrope — SIL Open Font License 1.1. «Lyra» — неофициальный клиент YouTube Music.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -207,6 +220,11 @@ fun SettingsContent(
         Dlg.Limit -> ChoiceDialog("Лимит памяти для загрузок", storageLimits.map { it to limitLabel(it) }, s.storageLimitMb, { onUpdate { a -> a.copy(storageLimitMb = it) } }) { dialog = null }
         Dlg.Theme -> ChoiceDialog("Тема", listOf(ThemeMode.BLACK, ThemeMode.AURA, ThemeMode.LIGHT, ThemeMode.SYSTEM).map { it to it.label }, if (s.theme == ThemeMode.DARK) ThemeMode.BLACK else s.theme, { onUpdate { a -> a.copy(theme = it) } }) { dialog = null }
         Dlg.ResetWave -> ConfirmDialog("Сбросить статистику волны?", "Волна забудет ваши лайки, дизлайки и пропуски и начнёт подбирать музыку заново.", "Сбросить", { onResetWave(); dialog = null }) { dialog = null }
+        Dlg.ResetStats -> ConfirmDialog("Сбросить статистику?", "Вся история прослушиваний, итоги и счётчики «Моей волны» на этом телефоне будут удалены без возможности восстановления. Вкусы волны это не затронет.", "Сбросить", { onResetStats(); dialog = null }) { dialog = null }
+        Dlg.ExportStats -> ChoiceDialog(
+            "Экспорт статистики", com.volna.music.data.stats.StatsExportFormat.entries.map { it to (if (it == com.volna.music.data.stats.StatsExportFormat.CSV) "CSV (таблица)" else "JSON (все данные)") },
+            null, { onExportStats(it) },
+        ) { dialog = null }
         Dlg.Logout -> ConfirmDialog("Выйти из аккаунта?", "Лайки, плейлисты и история станут недоступны, пока вы снова не войдёте.", "Выйти", { onLogout(); dialog = null }) { dialog = null }
         null -> Unit
     }
