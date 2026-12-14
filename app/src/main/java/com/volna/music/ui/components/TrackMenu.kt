@@ -156,8 +156,8 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Cover(t.thumbnailUrl, t.title, Modifier.size(60.dp), RoundedCornerShape(16.dp))
                     Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(t.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        ScrollingText(t.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold))
                         Text(t.artistsDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

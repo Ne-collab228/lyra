@@ -283,6 +283,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
                     MiniPlayerHost(
                         playerVm, { expand() },
                         Modifier.padding(bottom = Dimens.MiniPlayerGap).graphicsLayer { alpha = 1f - stageOf(expansion.value, 0f, 0.3f) },
+                        scrollTitle = !expanded,
                     )
                 }
                 AnimatedVisibility(
@@ -347,11 +348,11 @@ private fun WindowInsets.asPaddingValuesBottom(): androidx.compose.ui.unit.Dp =
     with(LocalDensity.current) { getBottom(this).toDp() }
 
 @Composable
-private fun MiniPlayerHost(vm: PlayerViewModel, onExpand: () -> Unit, modifier: Modifier = Modifier) {
+private fun MiniPlayerHost(vm: PlayerViewModel, onExpand: () -> Unit, modifier: Modifier = Modifier, scrollTitle: Boolean = true) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     MiniPlayer(
         ui = ui, onExpand = onExpand, onPlayPause = vm::playPause, onNext = vm::next, onPrevious = vm::previous,
-        onLike = vm::toggleLike, modifier = modifier,
+        onLike = vm::toggleLike, modifier = modifier, scrollTitle = scrollTitle,
     )
 }
 

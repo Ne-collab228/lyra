@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.player
 
+import com.volna.music.ui.components.ScrollingText
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -79,6 +80,8 @@ fun MiniPlayer(
     onPrevious: () -> Unit,
     onLike: () -> Unit,
     modifier: Modifier = Modifier,
+    // false, пока поверх раскрыт полный плеер: мини-плеер прозрачен, бегущей строке незачем крутиться
+    scrollTitle: Boolean = true,
 ) {
     val track = ui.track ?: return
     val palette = rememberCoverPalette(track.thumbnailUrl, track.title)
@@ -140,9 +143,9 @@ fun MiniPlayer(
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
+                ScrollingText(
                     track.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.volna.onMedia,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    active = scrollTitle,
                 )
                 Text(
                     if (ui.isWave) "Моя волна · ${track.artistsText}" else track.artistsText,
