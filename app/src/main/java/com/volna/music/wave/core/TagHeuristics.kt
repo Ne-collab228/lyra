@@ -36,6 +36,13 @@ object TagHeuristics {
         kw("music for (?:sleep|study|focus|work)") to 0.6f,
     )
 
+    /** Сезонные хиты: рождество/Новый год/хэллоуин в названии трека или альбома. */
+    private val seasonalRe = Regex(
+        kw("christmas", "xmas", "x-mas", "рождеств", "новогодн", "новый год", "новым годом", "с новым", "дед мороз", "снегурочк", "halloween", "хэллоуин", "хеллоуин", "navidad", "noche buena", "noël", "weihnacht").pattern + "|" +
+            word("santa", "santa claus", "jingle bells?", "silent night", "winter wonderland", "let it snow", "sleigh", "snowman").pattern,
+        RegexOption.IGNORE_CASE,
+    )
+
     private val remixRe = kw("remix", "mix\\)", "edit\\)", "bootleg", "ремикс", "рэмикс", "mashup", "rework", "\\(.*\\b(?:vip|flip)\\b")
     private val liveRe = word("live", "лайв", "концерт", "unplugged", "в прямом эфире", "live at", "live from")
 
@@ -216,6 +223,7 @@ object TagHeuristics {
         for ((tag, _) in keywordMoodTags(text)) entries += TagEntry(tag, TagSource.KEYWORD, kwf)
         val instr = instrumentalScore(text)
         if (instr > 0f) entries += TagEntry(Tags.INSTRUMENTAL, TagSource.KEYWORD, instr)
+        if (seasonalRe.containsMatchIn(text)) entries += TagEntry(Tags.SEASONAL, TagSource.KEYWORD, 1f)
 
         for (label in labels) {
             val w = if (label.source == TagSource.MOOD_PL) cfg.tagWeightMoodPl.toFloat() else kwf

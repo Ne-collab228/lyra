@@ -328,6 +328,8 @@ class QuickSimTest {
     private val on = System.getenv("WAVE_QUICKSIM") != null
     private val runs = System.getenv("WAVE_QRUNS")?.toInt() ?: 24
     private val mode = System.getenv("WAVE_QMODE") ?: "both"
+    /** Сдвиг зёрен прогонов (WAVE_QOFF=100): независимая от приёмки выборка для проверки, что настройка не подогнана под зёрна теста. */
+    private val off = System.getenv("WAVE_QOFF")?.toInt() ?: 0
     private val catalog = Catalog(perGenre = 10, tracksPerArtist = 20)
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(3) { r -> Thread(r).apply { isDaemon = true } }
 
@@ -338,7 +340,7 @@ class QuickSimTest {
             val lg = catalog.genres.shuffled(r).take(2).toSet()
             Triple(s, lg, catalog.artists.filter { it.genre in lg }.shuffled(r).take(3).map { it.id }.toSet())
         }
-        fun user(i: Int, run: Int, favs: Boolean) = ts[i].let { (s, lg, fav) -> SyntheticUser(catalog, s * 10 + run, lg, if (favs) fav else emptySet(), when (s % 3) { 0 -> true; 1 -> null; else -> false }) }
+        fun user(i: Int, run: Int, favs: Boolean) = ts[i].let { (s, lg, fav) -> SyntheticUser(catalog, s * 10 + run + off, lg, if (favs) fav else emptySet(), when (s % 3) { 0 -> true; 1 -> null; else -> false }) }
         val sb = StringBuilder()
         if (mode != "drift") {
             val res = (0 until ts.size * runs).map { k -> pool.submit<SimResult> { simulate(user(k / runs, k % runs, true), WaveSettings(), 100) } }.map { it.get() }
@@ -442,5 +444,47 @@ class QuickMoodTraceTest {
             play(30, "B")
             println(sb); File("build/qmood.txt").writeText(sb.toString())
         }
+    }
+}
+
+/** Диагностика дрейфа (не приёмка): `WAVE_QOLD=1` — разбор score «старых» (до дрейфа любимых) жанров в окне 21–40 треков после смены вкуса. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class QuickOldPicksTest {
+    @Test fun oldPicks() {
+        if (System.getenv("WAVE_QOLD") == null) return
+        val catalog = Catalog(perGenre = 10, tracksPerArtist = 20)
+        val sb = StringBuilder()
+        val agg = HashMap<String, DoubleArray>(); var n = 0; var all = 0; var withTag = 0
+        for (s in 1..6) for (run in 0 until 6) {
+            val r = Random(s * 31)
+            val lg = catalog.genres.shuffled(r).take(2).toSet()
+            val newG = catalog.genres.filter { it !in lg }.shuffled(Random(s)).take(2).toSet()
+            val user = SyntheticUser(catalog, s * 10 + run, lg, emptySet(), when (s % 3) { 0 -> true; 1 -> null; else -> false })
+            runTest {
+                val rig = Rig(backgroundScope, testScheduler, catalog, seed = s * 10 + run)
+                rig.engine.start(WaveSeed.MyWave, WaveSettings())
+                repeat(100) { i ->
+                    if (i == 60) user.likedGenres = newG
+                    val t = rig.engine.next(1).firstOrNull() ?: return@repeat
+                    val ct = catalog.byId.getValue(t.videoId)
+                    val b = rig.engine.breakdownForTest(t.videoId)
+                    if (i in 80 until 100) {
+                        all++
+                        if (ct.artist.genre in lg && b != null) {
+                            n++
+                            val hasTag = rig.engine.poolForTest().firstOrNull { it.videoId == t.videoId }?.meta?.tags?.keys?.any { it.startsWith("genre:") } == true
+                            if (hasTag) withTag++
+                            val cls = rig.engine.sequenceForTest().last { it.videoId == t.videoId }.cls?.name ?: "-"
+                            val a = agg.getOrPut(cls) { DoubleArray(9) }
+                            a[0] += 1.0; a[1] += b.total; a[2] += b.artist; a[3] += b.graph; a[4] += b.style; a[5] += b.sessionArtist; a[6] += b.neighbour; a[7] += b.tag; a[8] += b.source
+                        }
+                    }
+                    user.react(rig, t)
+                }
+            }
+        }
+        sb.appendLine("OLD picks in [80,100): $n of $all, with genre tag: $withTag")
+        for ((k, a) in agg.entries.sortedBy { it.key }) sb.appendLine("  $k n=${a[0].toInt()} tot=${f2(a[1] / a[0])} art=${f2(a[2] / a[0])} graph=${f2(a[3] / a[0])} style=${f2(a[4] / a[0])} sessA=${f2(a[5] / a[0])} nb=${f2(a[6] / a[0])} tag=${f2(a[7] / a[0])} src=${f2(a[8] / a[0])}")
+        println(sb); File("build/qold.txt").writeText(sb.toString())
     }
 }

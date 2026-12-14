@@ -48,6 +48,14 @@ class SessionTaste(private val capPos: Double = 2.0, private val capNeg: Double 
         return s
     }
 
+    /** Как [tagScore], но только по жанру и настроению: язык/«вокал» общие у половины каталога и ничего не говорят о близости стиля. */
+    fun styleTagScore(tags: Map<String, Float>): Double {
+        if (tagW.isEmpty()) return 0.0
+        var s = 0.0
+        for ((t, tw) in tags) { if (!t.startsWith("genre:") && !t.startsWith("mood:")) continue; val w = tagW[t] ?: continue; s += w * tw }
+        return s
+    }
+
     fun tagWeight(tag: String): Double = tagW[tag] ?: 0.0
 
     /** Артисты с заметным сессионным весом (знак: минус — «уходим»). */

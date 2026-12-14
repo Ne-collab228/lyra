@@ -39,6 +39,8 @@ class WaveSelector(
     fun classify(c: Candidate, bucket: Int, now: Long, scorer: Scorer? = null): SlotClass {
         val m = c.meta
         val aff = profile.artistAffinity(m.artistKey, bucket, now)
+        // «Популярное»: чартовый трек остаётся «чартовым» слотом, даже если он ещё и сосед по радио (иначе слот чартов пустеет)
+        if (c.source == CandSource.CHART && scorer?.params?.character == WaveCharacter.POPULAR && !isLikedTrack(c) && aff <= cfg.familiarAffinity) return SlotClass.CHART
         if (isLikedTrack(c) || aff > cfg.familiarAffinity || profile.trackAffinity(m.videoId, now) > 0.3) return SlotClass.FAMILIAR
         // сосед по радио понравившихся треков — «смежное», каким бы источником он ни пришёл
         if (scorer != null) {
@@ -54,7 +56,7 @@ class WaveSelector(
         }
     }
 
-    private class Idx(seq: List<SeqItem>, cfg: WaveConfig) {
+    private class Idx(seq: List<SeqItem>, cfg: WaveConfig, val likedCap: Boolean = false, session: WaveSession? = null) {
         val artistPos = HashMap<String, Int>()
         val artistWindowCount = HashMap<String, Int>()
         val artistLongCount = HashMap<String, Int>()
@@ -63,6 +65,9 @@ class WaveSelector(
         val normPos = HashMap<String, Int>()
         var newInRow = 0
         var newInWindow = 0
+        /** Сколько лайкнутых в последних [WaveConfig.likedShareWindow]−1 треках и сколько их допустимо с новым (≥1). */
+        var likedInWindow = 0
+        var likedAllowed = Int.MAX_VALUE
         val lastSeedKey: String? = seq.lastOrNull()?.seedKey
         val genreRun: String?
         init {
@@ -78,6 +83,12 @@ class WaveSelector(
                 if (pos < cfg.artistWindow) artistWindowCount.merge(it.meta.artistKey, 1, Int::plus)
                 if (pos < cfg.artistLongWindow) artistLongCount.merge(it.meta.artistKey, 1, Int::plus)
                 if (it.isNew) { if (pos <= cfg.newWindow - 1) newInWindow++; if (rowOpen) newInRow++ } else rowOpen = false
+            }
+            if (likedCap && session != null) {
+                val tail = seq.takeLast(cfg.likedShareWindow - 1)
+                likedInWindow = tail.count { it.liked }
+                val share = session.likedShare(cfg.likedMaxShare, cfg.likedSkipShareDrop, cfg.likedMinShare)
+                likedAllowed = Math.round(share * (tail.size + 1)).toInt().coerceAtLeast(1)
             }
             // жанр последних maxSameGenreInRow треков, если он один
             val tail = seq.takeLast(cfg.maxSameGenreInRow).map { dominantGenre(it.meta) }
@@ -101,14 +112,21 @@ class WaveSelector(
         now: Long,
         bucket: Int,
         queueSeedPicks: Map<String, Int> = emptyMap(),
+        likedCap: Boolean = false,
     ): Pick? {
         val params = scorer.params
-        val idx = Idx(seq, cfg)
+        val idx = Idx(seq, cfg, likedCap, session)
         for (level in 0..LAST_LEVEL) {
             var eligible = pool.filter { eligible(it, level, idx, session, scorer, now, bucket) }
             if (eligible.isEmpty()) continue
             // стиль, от которого пользователь в этой сессии уходит (несколько ранних пропусков похожего): не предлагаем, пока есть выбор
             // (мягкое предпочтение внутри уровня — уровни ослабления из-за него не растут)
+            // чужое по контексту (чарты/главная/новинки/сезонные хиты без связи с тем, что слушают): тоже мягко, пока есть выбор —
+            // жёсткое правило съедало бы кандидатов и толкало выбор на уровни ослабления (зазор артиста и т.п.)
+            if (level <= 3) {
+                val keep = eligible.filter { !scorer.isAlien(it) }
+                if (keep.size >= MIN_AFTER_STYLE) eligible = keep
+            }
             if (cfg.styleRejectBelow > 0.0 && !session.taste.isEmpty) {
                 val keep = eligible.filter { scorer.styleScore(it.meta) > -cfg.styleRejectBelow }
                 if (keep.size >= MIN_AFTER_STYLE) eligible = keep
@@ -158,6 +176,9 @@ class WaveSelector(
         if (profile.isTrackBanned(m.videoId, m.normKey, now)) return "ban"
         if (profile.isArtistBanned(m.artistKey, now)) return "ban"
         if (session.blockedArtists.containsKey(m.artistKey)) return "blocked"
+        // лайкнутые пользователем — меньшинство (иначе сотни импортированных лайков вытесняют незнакомое); не ослабляется уровнями:
+        // нужен совсем другой путь (движок явно разрешает превышение, когда незнакомого взять негде)
+        if (idx.likedCap && idx.likedInWindow + 1 > idx.likedAllowed && isLikedTrack(c)) return "likedCap"
 
         // язык / «без слов» / исключающие теги занятия
         if (level <= 4) {

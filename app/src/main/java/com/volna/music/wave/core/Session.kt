@@ -15,6 +15,8 @@ data class SeqItem(
     var outcome: Outcome = Outcome.PENDING,
     /** Уровень ослабления ограничений, на котором выбран трек (0 — без ослаблений). */
     val level: Int = 0,
+    /** Лайкнутый пользователем трек (на момент выбора): доля таких в окне ограничена ([com.volna.music.wave.WaveConfig.likedMaxShare]). */
+    val liked: Boolean = false,
 ) {
     val videoId get() = meta.videoId
 }
@@ -48,8 +50,12 @@ class WaveSession(
     /** Артисты, которых пользователь в этой сессии подтвердил (дослушал/лайкнул) и не отверг пропуском. */
     val confirmedArtists = HashSet<String>()
     val taste = SessionTaste(styleCapPos, styleCapNeg)
-    /** Номера (handedOut) недавних лайкнутых треков и признак «ранний пропуск»: доля лайкнутых в волне падает после ранних пропусков. */
+    /** Исходы недавних лайкнутых треков сессии (true — пропущен): доля лайкнутых в волне падает после их пропусков. */
     val likedOutcomes = ArrayDeque<Boolean>()
+
+    /** Допустимая доля лайкнутых в скользящем окне: базовая − [drop] за каждый пропуск лайкнутого среди последних лайкнутых, но не меньше [minShare]. */
+    fun likedShare(base: Double, drop: Double, minShare: Double): Double =
+        (base - drop * likedOutcomes.count { it }).coerceAtLeast(minShare)
     /** Номер выдачи, на котором последний раз запускалась подкачка «других жанров» из-за негативной реакции на стиль. */
     var lastPivotAt = -1000
 

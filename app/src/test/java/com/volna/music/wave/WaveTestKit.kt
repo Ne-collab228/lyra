@@ -128,7 +128,11 @@ class FakeMusicRepository(
     var homeWorks: Boolean = false,
 ) : MusicRepository {
     val calls = HashMap<String, Int>()
-    private fun hit(name: String) { calls.merge(name, 1, Int::plus); if (failAll) throw IOException("offline") }
+    /** Источники, которые «падают» (имена вызовов: radio, artist, related, home, moods, browse, playlist, new, album, charts) — частичный отказ сети. */
+    var failSources: Set<String> = emptySet()
+    /** Чужие треки, которые лежат наверху чартов и в «Главной» (например, сезонные хиты) — для проверки фильтра близости к контексту. */
+    var extraChartTracks: List<Track> = emptyList()
+    private fun hit(name: String) { calls.merge(name, 1, Int::plus); if (failAll || name in failSources) throw IOException("offline") }
     private fun tr(c: Catalog.CTrack) = c.track
 
     /** Как настоящее радио YouTube Music: соседи по латентной близости + шум + смещение к популярному. */
@@ -173,7 +177,8 @@ class FakeMusicRepository(
         // (popularCharacterPrefersCharts, moodShiftsStreamTowardsMood) на рабочей «Главной» красные даже на старом движке — поэтому по умолчанию она недоступна.
         if (!homeWorks) throw IOException("home unavailable (fake)")
         if (!loggedIn) return Page(listOf(Section("Podcasts to get you started", items = emptyList())))
-        return Page(listOf(Section("Quick picks", items = catalog.tracks.map { it to it.pop + gauss(rnd) * 0.3 }.sortedByDescending { it.second }.take(20).map { BrowseItem.TrackItem(tr(it.first)) })))
+        return Page(listOf(Section("Quick picks", items = extraChartTracks.map { BrowseItem.TrackItem(it) } +
+            catalog.tracks.map { it to it.pop + gauss(rnd) * 0.3 }.sortedByDescending { it.second }.take(20).map { BrowseItem.TrackItem(tr(it.first)) })))
     }
 
     override suspend fun moodsAndGenres(): List<MoodCategory> {
@@ -213,7 +218,8 @@ class FakeMusicRepository(
 
     override suspend fun charts(): List<Section> {
         hit("charts")
-        return listOf(Section("Top songs", items = catalog.tracks.sortedByDescending { it.pop }.take(30).map { BrowseItem.TrackItem(tr(it)) }))
+        return listOf(Section("Top songs", items = extraChartTracks.map { BrowseItem.TrackItem(it) } +
+            catalog.tracks.sortedByDescending { it.pop }.take(30).map { BrowseItem.TrackItem(tr(it)) }))
     }
 
     override suspend fun likedSongs(continuation: String?): Page<Track> {
@@ -276,6 +282,8 @@ fun debugConfig(): WaveConfig {
         "aArt" -> c = c.copy(aArt = v); "aSrc" -> c = c.copy(aSrc = v); "topK" -> c = c.copy(topK = v.toInt()); "aNov" -> c = c.copy(aNov = v)
         "aStyle" -> l = l.copy(aStyle = v); "styleScale" -> l = l.copy(styleScale = v); "styleLambda" -> l = l.copy(styleLambda = v)
         "styleNb" -> l = l.copy(styleNeighbourGain = v); "styleBoost" -> l = l.copy(styleSkipBoost = v); "likedShare" -> c = c.copy(likedMaxShare = v); "styleReject" -> l = l.copy(styleRejectBelow = v); "confirmW" -> l = l.copy(confirmArtistWeight = v); "styleKnown" -> l = l.copy(styleKnownAbove = v); "styleComplete" -> l = l.copy(styleCompleteGain = v); "aStylePos" -> l = l.copy(aStylePos = v); "styleLambdaNeg" -> l = l.copy(styleLambdaNeg = v); "pivotCats" -> l = l.copy(pivotCategories = v.toInt()); "capPos" -> l = l.copy(styleCapPos = v); "capNeg" -> l = l.copy(styleCapNeg = v); "pivotThr" -> l = l.copy(stylePivotThreshold = v); "exploreCat" -> l = l.copy(exploreCategory = v > 0)
+        "alienMin" -> l = l.copy(alienMinStrength = v); "alienClose" -> l = l.copy(alienCloseness = v); "aAlien" -> l = l.copy(aAlien = v); "ctxProfile" -> l = l.copy(ctxProfileStrength = v)
+        "pivotGap" -> l = l.copy(stylePivotGap = v.toInt()); "likedWin" -> c = c.copy(likedShareWindow = v.toInt()); "likedDrop" -> l = l.copy(likedSkipShareDrop = v)
         else -> error("unknown $k")
     }
     return c.copy(learn = l, sourceRetryDelayMs = 0)

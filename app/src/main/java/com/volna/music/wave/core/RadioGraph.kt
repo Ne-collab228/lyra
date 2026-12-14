@@ -64,12 +64,71 @@ class RadioGraph(private val cfg: WaveConfig) {
         val mx = artistMaxOther.getOrPut(a) { row.values.maxOrNull() ?: 0f }
         return if (mx <= 0f) 0.0 else (v / mx).toDouble().coerceIn(0.0, 1.0)
     }
+
+    /**
+     * Близость артистов с транзитивным сглаживанием: артисты одного стиля не всегда встречались в одном радио, но у них общие соседи
+     * (a ~ c ~ b). Берётся максимум из прямой близости и 0.6 × лучшая цепочка через одного из ближайших соседей [a].
+     */
+    fun artistSim2(a: String, b: String): Double {
+        val direct = artistSim(a, b)
+        if (direct >= 0.6 || a == b) return direct
+        val row = artistCooc[a] ?: return direct
+        var best = direct
+        for ((c, _) in row.entries.sortedByDescending { it.value }.take(SMOOTH_TOP)) {
+            if (c == b) continue
+            val x = artistSim(a, c)
+            if (x * 0.6 <= best) continue
+            val y = artistSim(c, b)
+            if (x * y * 0.6 > best) best = x * y * 0.6
+        }
+        return best
+    }
+
+    private var invVersion = -1
+    private val inv = HashMap<String, MutableList<Pair<String, Int>>>()
+    private fun ensureInverse() {
+        if (invVersion == version) return
+        inv.clear()
+        for ((seed, e) in lists) for ((rank, id) in e.neighbours.withIndex()) inv.getOrPut(id) { ArrayList(2) } += seed to rank
+        invVersion = version
+    }
+
+    /**
+     * Жанровые теги для трека без тегов — из его соседей по графу радио: в каждом списке, где он есть, берутся теги сида (вес ×2) и ближайших
+     * [INFER_TOP] соседей, взвешенные по рангу. Доля считается от всех взвешенных узлов, включая неразмеченные, поэтому слабо размеченное
+     * окружение даёт низкую уверенность. Возвращает тег → вес (потолок [INFER_MAX]); пусто, если уверенности нет.
+     */
+    fun inferGenreTags(id: String, tagsOf: (String) -> Map<String, Float>?): Map<String, Float> {
+        ensureInverse()
+        val mem = inv[id] ?: return emptyMap()
+        val sum = HashMap<String, Double>()
+        var total = 0.0
+        fun add(tags: Map<String, Float>?, w: Double) {
+            total += w
+            if (tags == null) return
+            for ((t, v) in tags) if (t.startsWith("genre:")) sum.merge(t, w * v, Double::plus)
+        }
+        for ((seed, rank) in mem) {
+            val e = lists[seed] ?: continue
+            val w0 = weight(rank)
+            add(tagsOf(seed), 2.0 * w0)
+            for ((r2, nid) in e.neighbours.withIndex()) {
+                if (r2 >= INFER_TOP) break
+                if (nid != id) add(tagsOf(nid), w0 * weight(r2))
+            }
+        }
+        if (total <= 0.0) return emptyMap()
+        val out = HashMap<String, Float>()
+        for ((t, v) in sum) { val share = v / total; if (share >= INFER_MIN_SHARE) out[t] = (share * 1.2).coerceAtMost(INFER_MAX).toFloat() }
+        return out
+    }
+
     fun has(seedId: String) = lists.containsKey(seedId)
 
     /** Первые [n] соседей сида в порядке выдачи радио (пусто, если радио не запрашивали). */
     fun neighbours(seedId: String, n: Int): List<String> = lists[seedId]?.neighbours?.take(n).orEmpty()
 
-    private companion object { const val ARTIST_PAIR_TOP = 20 }
+    private companion object { const val ARTIST_PAIR_TOP = 20; const val SMOOTH_TOP = 8; const val INFER_TOP = 12; const val INFER_MIN_SHARE = 0.25; const val INFER_MAX = 0.5 }
 
     fun weight(rank: Int): Double = exp(-rank.toDouble() / cfg.graphRankTau)
 
