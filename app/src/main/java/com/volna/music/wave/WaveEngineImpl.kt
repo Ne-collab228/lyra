@@ -39,14 +39,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
 
 /** Элемент внутренней очереди. [locked] — не перестраивается (форсированные первые треки seed-волны). */
-internal data class QItem(val cand: Candidate, val cls: SlotClass?, val isNew: Boolean, val locked: Boolean, val score: Double, val level: Int = 0)
+internal data class QItem(val cand: Candidate, val cls: SlotClass?, val isNew: Boolean, val locked: Boolean, val score: Double, val level: Int = 0, val liked: Boolean = false)
 
 private class RefillTask(val name: String, val group: String, val run: suspend () -> List<Candidate>)
 
@@ -69,12 +71,13 @@ class WaveEngineImpl internal constructor(
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val random: Random,
+    internal val diag: WaveDiagnostics = WaveDiagnostics(),
 ) : WaveEngine {
 
     @Inject constructor(
         music: MusicRepository, downloads: DownloadRepository, network: NetworkMonitor, bus: PlaybackEventBus,
-        store: WaveStore, cfg: WaveConfig, @AppScope scope: CoroutineScope,
-    ) : this(music, downloads, network, bus, store, cfg, scope, { System.currentTimeMillis() }, Random.Default)
+        store: WaveStore, cfg: WaveConfig, @AppScope scope: CoroutineScope, diag: WaveDiagnostics,
+    ) : this(music, downloads, network, bus, store, cfg, scope, { System.currentTimeMillis() }, Random.Default, diag)
 
     private val _state = MutableStateFlow(WaveState())
     override val state: StateFlow<WaveState> = _state.asStateFlow()
@@ -147,7 +150,11 @@ class WaveEngineImpl internal constructor(
     private var historyHead: List<String> = emptyList()
     private var lastHistoryImportAt = 0L
 
+    /** Сессионная модель вкуса прошлой сессии: в новую переносится часть весов (затухание между сессиями). */
+    private val tasteCarry = SessionTaste()
+
     init {
+        graph.artistOf = { id -> metaCache[id]?.artistKey }
         scope.launch { for (op in writer) guarded("запись в хранилище") { op() } }
         scope.launch { loadPersisted() }
         // одно «плохое» событие (ошибка в разметке/профиле/скоринге) не должно убивать подписку волны и обучение
@@ -169,7 +176,9 @@ class WaveEngineImpl internal constructor(
         refillJob?.cancel()
         val s = lock.withLock {
             val now = clock()
-            val ns = WaveSession(UUID.randomUUID().toString(), seed, settings, now)
+            val ns = WaveSession(UUID.randomUUID().toString(), seed, settings, now, cfg.styleCapPos, cfg.styleCapNeg)
+            session?.let { old -> if (!old.taste.isEmpty) { tasteCarry.clear(); tasteCarry.inherit(old.taste, 1.0) } }
+            ns.taste.inherit(tasteCarry, cfg.styleCarry)
             session = ns
             queue.clear(); playedTracks.clear()
             offline = !network.isOnline.value
@@ -190,17 +199,29 @@ class WaveEngineImpl internal constructor(
             applySeedLocked(s, seed, seedResult)
         }
         if (!offline) {
-            val need = lock.withLock { eligibleCountLocked() < cfg.minBuffer }
-            if (need) refillMutex.withLock { doRefill(force = false) }
+            // Сеть — сразу и параллельно (радио по лайкам/любимым артистам, артисты, «Главная», настроения, новинки, чарты), а не «когда
+            // кончится пул»: пул из сотен импортированных лайков иначе отдаёт одни лайки, пока пополнение не стартует.
+            // Если незнакомых кандидатов в пуле мало, ждём пополнение, но не дольше startRefillWaitMs: каждый источник вливается в пул
+            // сам, по готовности (упавший или медленный не задерживает остальных), хвост очереди перестраивается по мере прихода.
+            val job = scope.launch { guarded("подкачка при старте") { refillMutex.withLock { doRefill(force = false) } } }
+            refillJob = job
+            val enough = lock.withLock { unfamiliarCountLocked() >= cfg.startUnfamiliarMin }
+            if (!enough) {
+                val done = withTimeoutOrNull(cfg.startRefillWaitMs) { job.join(); true } ?: false
+                if (!done) {
+                    val why = "start: пополнение не уложилось в ${cfg.startRefillWaitMs} мс — волна стартует с тем, что есть (остальное дольётся в очередь)"
+                    WaveLog.warn(why); diag.recordError(clock(), why)
+                }
+            }
         }
         val out = lock.withLock {
             if (session !== s) return emptyList()
-            fillQueueLocked()
+            fillQueueLocked(likedOverflow = 1)   // сеть не успела: допустим один знакомый, не больше
             if (queue.isEmpty() && !offline) null else handOutLocked(cfg.startReturnCount)
         } ?: run {
-            // пул пуст: одна повторная попытка с принудительной подкачкой
+            // пул пуст: одна повторная попытка с принудительной подкачкой (если сети нет совсем — отдаём и лайкнутые)
             refillMutex.withLock { doRefill(force = true) }
-            lock.withLock { fillQueueLocked(); handOutLocked(cfg.startReturnCount) }
+            lock.withLock { fillQueueLocked(likedOverflow = cfg.queueSize); handOutLocked(cfg.startReturnCount) }
         }
         lock.withLock {
             _state.value = _state.value.copy(
@@ -228,7 +249,7 @@ class WaveEngineImpl internal constructor(
         }
         val out = lock.withLock {
             if (session == null) return emptyList()
-            if (queue.size < n) fillQueueLocked()
+            if (queue.size < n) fillQueueLocked(likedOverflow = if (needFetch) cfg.queueSize else 0)
             val res = handOutLocked(n)
             if (queue.size < 4) fillQueueLocked()
             _state.value = _state.value.copy(loading = false, error = if (res.isEmpty()) _state.value.error ?: "Закончились подходящие треки" else null)
@@ -259,7 +280,7 @@ class WaveEngineImpl internal constructor(
             if (s == null) { _state.value = _state.value.copy(settings = settings); return }
             s.settings = settings
             // смена настроек = новое направление: сессионный вектор и серии пропусков не тянем за собой
-            s.sessionVec.clear(); s.skipped.clear(); s.skipExclude.clear(); s.skipStreak = 0; s.safeModeLeft = 0; s.clearEvidence()
+            s.sessionVec.clear(); s.skipped.clear(); s.skipExclude.clear(); s.skipStreak = 0; s.safeModeLeft = 0; s.clearEvidence(); s.taste.clear(); s.confirmedArtists.clear()
             queue.clear()
             fillQueueLocked()
             _state.value = _state.value.copy(settings = settings)
@@ -280,6 +301,9 @@ class WaveEngineImpl internal constructor(
             guarded("остановка") {
                 lock.withLock {
                     persistSessionLocked()
+                    session?.let { old -> if (!old.taste.isEmpty) { tasteCarry.clear(); tasteCarry.inherit(old.taste, 1.0) } }
+                    val rawTaste = tasteCarry.serialize()
+                    writer.trySend { store.setKv(KV_TASTE, rawTaste) }
                     session = null
                     queue.clear()
                 }
@@ -492,7 +516,12 @@ class WaveEngineImpl internal constructor(
             moodCats = store.loadMoodCategories()
             graph.load(store.loadRadioEdges(now - cfg.radioGraphTtlDays * DAY_MS), now)
             val cands = store.loadCandidates(now - cfg.candidateTtlDays * DAY_MS)
-            lock.withLock { for (c in cands) { langIndex.observe(c.meta); metaCache[c.videoId] = c.meta }; addToPoolLocked(cands, persist = false) }
+            lock.withLock {
+                for (c in cands) { langIndex.observe(c.meta); metaCache[c.videoId] = c.meta }
+                addToPoolLocked(cands, persist = false)
+                graph.rebuildArtists()
+                tasteCarry.load(store.getKv(KV_TASTE))
+            }
             writer.trySend { store.pruneEvents(now - cfg.eventRetentionDays * DAY_MS); store.pruneCandidates(now - cfg.candidateTtlDays * DAY_MS); store.pruneRadioEdges(now - cfg.radioGraphTtlDays * DAY_MS) }
         } catch (e: CancellationException) { throw e } catch (_: Exception) {
         } finally { ready.complete(Unit) }
@@ -540,6 +569,7 @@ class WaveEngineImpl internal constructor(
                     ws.skipStreak = 0; ws.temperatureBump = 0.0; ws.safeModeLeft = 0; ws.skipExclude.clear()
                     ws.updateVec(cfg.sessionLambda, meta.tags, sig.weight)
                     ws.addEvidence(vid, meta.artistKey, sig.weight, cfg.sessionEvidenceLambda)
+                    learnStyleLocked(ws, meta, sig.weight * cfg.styleCompleteGain, liked = isLikedMeta(meta), skipped = false)
                     ws.noteSeedOutcome(item?.seedKey, sig.weight > 0)
                     ws.noteOutcome(sig.weight > 0, cfg.outcomeAlpha)
                     noteExploitLocked(ws, item, sig.weight > 0)
@@ -563,6 +593,9 @@ class WaveEngineImpl internal constructor(
                     record("SKIP", e, e.positionMs, dur, ws, bucket, now)
                     if (ws != null) {
                         ws.addEvidence(vid, meta.artistKey, sig.weight, cfg.sessionEvidenceLambda)
+                        // сессионный «стиль»: пропуск знакомого/лайкнутого трека весит как пропуск незнакомого (лайк не гасит пропуск)
+                        val sw = Signals.skip(cfg, e.positionMs, dur, false, streak, character, false, true).weight
+                        learnStyleLocked(ws, meta, if (sw < 0) sw * cfg.styleSkipBoost else sw, liked = isLikedMeta(meta), skipped = sw < -0.2)
                         if (sig.weight < 0) {
                             ws.noteSeedOutcome(item?.seedKey, false)
                             ws.noteOutcome(false, cfg.outcomeAlpha)
@@ -595,6 +628,7 @@ class WaveEngineImpl internal constructor(
                 record("LIKE", e, 0, 0, ws, bucket, now)
                 if (ws != null) {
                     ws.skipStreak = 0
+                    learnStyleLocked(ws, meta, w * 0.5, liked = false, skipped = false, track = false)
                     ws.updateVec(1.0, meta.tags, w)
                     ws.addEvidence(vid, meta.artistKey, w, cfg.sessionEvidenceLambda)
                     item?.source?.let { bumpSource(ws, it) }
@@ -623,6 +657,7 @@ class WaveEngineImpl internal constructor(
                 if (cnt >= cfg.artistBanAfterDislikes) profile.banArtist(meta.artistKey, meta.artistName, now)
                 record("DISLIKE", e, 0, 0, s, bucket, now)
                 if (s != null) {
+                    learnStyleLocked(s, meta, cfg.wDislike * 0.6, liked = false, skipped = false, track = false)
                     s.blockedArtists[meta.artistKey] = cfg.dislikedArtistSessionBlock
                     s.updateVec(1.0, meta.tags, -cfg.dislikeTagFactor)
                     s.addEvidence(vid, meta.artistKey, cfg.wDislike, cfg.sessionEvidenceLambda)
@@ -636,6 +671,27 @@ class WaveEngineImpl internal constructor(
             }
         }
         flushProfileLocked()
+    }
+
+    /**
+     * Сессионная модель вкуса по стилю: сдвигает веса тегов и «соседних» артистов трека (влияет на скоринг всех кандидатов
+     * сразу). [liked]/[skipped] — учёт исходов лайкнутых треков: ранние пропуски лайкнутых снижают их долю в волне.
+     */
+    private fun learnStyleLocked(s: WaveSession, meta: TrackMeta, w: Double, liked: Boolean, skipped: Boolean, track: Boolean = true) {
+        if (w != 0.0) s.taste.learn(meta.tags, meta.artistKey, w, cfg.styleLambda, cfg.styleLambdaNeg)
+        if (w >= cfg.confirmArtistWeight) s.confirmedArtists += meta.artistKey else if (w <= -0.3) s.confirmedArtists -= meta.artistKey
+        // стиль трека уже заметно «в минусе» (несколько пропусков похожего): подкачка других жанров — иначе пул замкнут на старом вкусе
+        if (w < 0 && !offline && s.handedOut - s.lastPivotAt >= cfg.stylePivotGap) {
+            val x = s.taste.tagScore(meta.tags) + cfg.styleNeighbourGain * s.taste.neighbourScore(meta.artistKey, graph::artistSim2)
+            if (x <= -cfg.stylePivotThreshold) {
+                s.lastPivotAt = s.handedOut; s.exploreGenres = true
+                launchRefill(force = true)
+            }
+        }
+        if (track && liked) {
+            s.likedOutcomes.addLast(skipped)
+            while (s.likedOutcomes.size > cfg.likedSkipWindow) s.likedOutcomes.removeFirst()
+        }
     }
 
     /** Исход знакомого/смежного выбора → детектор смены вкуса (CUSUM); при срабатывании — [onTasteChangeLocked]. */
@@ -754,10 +810,10 @@ class WaveEngineImpl internal constructor(
     private fun activePoolLocked(): Collection<Candidate> = if (offline) offlinePool.values else pool.values
 
     private fun seqItemOf(q: QItem) =
-        SeqItem(q.cand.meta, q.cls, q.isNew, q.cand.seedKey, q.cand.source, level = q.level)
+        SeqItem(q.cand.meta, q.cls, q.isNew, q.cand.seedKey, q.cand.source, level = q.level, liked = q.liked)
 
     /** Достроить очередь до [WaveConfig.queueSize] (первые locked-элементы сохраняются). */
-    internal fun fillQueueLocked() {
+    internal fun fillQueueLocked(likedOverflow: Int = 0) {
         val s = session ?: return
         val now = clock()
         val bucket = ctxBucketOf(now)
@@ -774,14 +830,26 @@ class WaveEngineImpl internal constructor(
             val id = s.seedForced.removeFirst()
             val c = cands.firstOrNull { it.videoId == id } ?: continue
             if (profile.isTrackBanned(c.videoId, c.meta.normKey, now)) continue
-            val q = QItem(c, SlotClass.FAMILIAR, false, true, 0.0)
+            val q = QItem(c, SlotClass.FAMILIAR, false, true, 0.0, 0, selector.isLikedTrack(c))
             queue += q; seq += seqItemOf(q)
         }
+        // Лайкнутые пользователем треки — меньшинство волны: не больше доли likedShare в окне likedShareWindow (селектор, правило likedCap;
+        // иначе сотни импортированных лайков с высоким скором вытесняют незнакомое; «Любимое» и офлайн — без ограничения).
+        // Доля снижается пропусками лайкнутых в этой сессии. [likedOverflow] — сколько лайкнутых сверх лимита допустимо, когда незнакомого
+        // взять негде (сеть не ответила): лучше один-два знакомых, чем пустая очередь.
+        val capLiked = !offline && params.character != WaveCharacter.FAVORITE && cfg.likedMaxShare < 1.0
+        var overflow = likedOverflow
         while (queue.size < cfg.queueSize) {
-            val pick = selector.pick(cands, s, scorer, seq, now, bucket, seedPicks) ?: break
+            var pick = selector.pick(cands, s, scorer, seq, now, bucket, seedPicks, likedCap = capLiked)
+            if (pick == null && capLiked && overflow > 0) {
+                pick = selector.pick(cands, s, scorer, seq, now, bucket, seedPicks, likedCap = false)
+                if (pick != null && selector.isLikedTrack(pick.candidate)) overflow--
+            }
+            if (pick == null) break
             levelCounts[pick.level]++
-            val q = QItem(pick.candidate, pick.cls, pick.isNew, false, pick.score, pick.level)
-            queue += q; seq += SeqItem(pick.candidate.meta, pick.cls, pick.isNew, pick.candidate.seedKey, pick.candidate.source, level = pick.level)
+            val liked = selector.isLikedTrack(pick.candidate)
+            val q = QItem(pick.candidate, pick.cls, pick.isNew, false, pick.score, pick.level, liked)
+            queue += q; seq += seqItemOf(q)
             if (s.forcedFamiliar > 0 && pick.cls == SlotClass.FAMILIAR) s.forcedFamiliar--
             if (s.forcedAdjacent > 0 && pick.cls == SlotClass.ADJACENT) s.forcedAdjacent--
             boostKeysOf(pick.candidate, s).forEach { seedPicks.merge(it, 1, Int::plus) }
@@ -807,7 +875,7 @@ class WaveEngineImpl internal constructor(
         repeat(n) {
             if (queue.isEmpty()) return@repeat
             val q = queue.removeAt(0)
-            s.sequence += SeqItem(q.cand.meta, q.cls, q.isNew, q.cand.seedKey, q.cand.source, level = q.level)
+            s.sequence += seqItemOf(q)
             if (s.sequence.size > 400) s.sequence.subList(0, 100).clear()
             s.handedOut++
             s.tracksSinceRebuild++
@@ -818,8 +886,21 @@ class WaveEngineImpl internal constructor(
             s.boostSeeds.removeAll { it.remaining <= 0 }
             out += q.cand.meta.track
         }
+        publishSlotsLocked(s)
         publishLocked()
         return out
+    }
+
+    private fun publishSlotsLocked(s: WaveSession) {
+        val seq = s.sequence
+        diag.recordSlots(WaveSlotShares(
+            total = seq.size,
+            familiar = seq.count { it.cls == SlotClass.FAMILIAR },
+            adjacent = seq.count { it.cls == SlotClass.ADJACENT },
+            novel = seq.count { it.cls == SlotClass.NOVEL },
+            other = seq.count { it.cls != SlotClass.FAMILIAR && it.cls != SlotClass.ADJACENT && it.cls != SlotClass.NOVEL },
+            liked = seq.count { isLikedMeta(it.meta) },
+        ))
     }
 
     private fun publishLocked() {
@@ -916,8 +997,11 @@ class WaveEngineImpl internal constructor(
                 val merged = mergeMeta(old.meta, m)
                 // членство в нескольких радио накапливаем (collaborative-сигнал «соседство»)
                 val newSeeds = (old.seeds + listOfNotNull(c.seedKey) + c.seeds).filter { it != old.seedKey }.toSet()
-                if (merged !== old.meta || newSeeds != old.seeds) {
-                    pool[m.videoId] = old.copy(meta = merged, seedKey = old.seedKey ?: c.seedKey, seeds = newSeeds)
+                // трек, пришедший из нескольких источников (например, и «Главная», и чарт), относим к наиболее доверенному для характера
+                val better = c.source != old.source && sourcePrior(c.source) > sourcePrior(old.source) + 1e-9
+                if (merged !== old.meta || newSeeds != old.seeds || better) {
+                    pool[m.videoId] = old.copy(meta = merged, seedKey = old.seedKey ?: c.seedKey, seeds = newSeeds,
+                        source = if (better) c.source else old.source, prior = if (better) c.prior else old.prior)
                     metaCache[m.videoId] = merged
                     if (merged !== old.meta) added += pool.getValue(m.videoId)
                 }
@@ -930,15 +1014,20 @@ class WaveEngineImpl internal constructor(
             added += c
         }
         if (artistTags.version != retaggedVersion) { retaggedVersion = artistTags.version; retagPoolLocked(added) }
+        inferGraphTagsLocked()
         if (pool.size > cfg.poolMax) evictLocked()
         if (persist && added.isNotEmpty()) writer.trySend { store.saveCandidates(added) }
     }
+
+    private fun sourcePrior(src: CandSource): Double =
+        cfg.sourcePriors[session?.settings?.character ?: WaveCharacter.DEFAULT]?.get(src) ?: 0.3
 
     /** Радио трека (seedKey trk:/like:/dir:) → рёбра графа соседства в порядке выдачи; пишутся в Room. */
     private fun recordEdgesLocked(cands: Collection<Candidate>, now: Long) {
         val byTrackSeed = cands.filter { c -> EDGE_PREFIXES.any { c.seedKey?.startsWith(it) == true } }
             .groupBy { it.seedKey!!.substringAfter(':') }
         if (byTrackSeed.isEmpty()) return
+        for (c in cands) if (metaCache[c.videoId] == null) metaCache[c.videoId] = c.meta   // артисты соседей нужны графу артистов
         val out = HashMap<String, List<String>>()
         for ((seedId, list) in byTrackSeed) {
             val ids = list.sortedBy { it.seedOrder }.map { it.videoId }.filter { it != seedId }.distinct()
@@ -947,6 +1036,24 @@ class WaveEngineImpl internal constructor(
             out[seedId] = ids
         }
         if (out.isNotEmpty()) writer.trySend { store.saveRadioEdges(out, now) }
+    }
+
+    private var inferredGraphVersion = -1
+
+    /**
+     * Трекам пула без жанровых тегов выводим их из соседей по графу радио (взвешенно, с порогом уверенности): так сессионная модель стиля
+     * видит и кандидатов без разметки (теги из радио/чартов почти пустые), а не только размеченных. Пересчёт — только при изменении графа.
+     */
+    private fun inferGraphTagsLocked() {
+        if (graph.version == inferredGraphVersion || graph.size == 0) return
+        inferredGraphVersion = graph.version
+        for ((id, c) in pool.entries.toList()) {
+            if (c.meta.tags.keys.any { it.startsWith("genre:") }) continue
+            val inferred = graph.inferGenreTags(id) { metaCache[it]?.tags }
+            if (inferred.isEmpty()) continue
+            val m = c.meta.withExtraTags(inferred.map { (t, w) -> TagEntry(t, TagSource.GRAPH_PROP, w) })
+            pool[id] = c.copy(meta = m); metaCache[id] = m
+        }
     }
 
     /** Артист-уровень: после новых разметок переносим теги артистов на уже лежащие в пуле треки. */
@@ -1020,7 +1127,7 @@ class WaveEngineImpl internal constructor(
     private fun scheduleRefillIfLow() {
         scope.launch {
             guarded("проверка буфера") {
-                val low = lock.withLock { session != null && !offline && eligibleCountLocked() < cfg.minBuffer }
+                val low = lock.withLock { session != null && !offline && (eligibleCountLocked() < cfg.minBuffer || unfamiliarCountLocked() < cfg.minBuffer / 2) }
                 if (low) launchRefill(force = false)
             }
         }
@@ -1053,6 +1160,15 @@ class WaveEngineImpl internal constructor(
         try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { WaveLog.warn("$what: ${e.message}", e) }
     }
 
+    private fun isLikedMeta(m: TrackMeta): Boolean = profile.isLiked(m.videoId) || m.track.likeStatus == com.volna.music.domain.model.LikeStatus.LIKE
+
+    /** Кандидаты, не являющиеся лайкнутыми треками пользователя (радио, артисты, новинки…), не сыгранные недавно в сессии. */
+    internal fun unfamiliarCountLocked(): Int {
+        val s = session
+        val recent = s?.sequence?.takeLast(cfg.recentTracksGap)?.map { it.videoId }?.toHashSet() ?: emptySet()
+        return activePoolLocked().count { it.videoId !in recent && !isLikedMeta(it.meta) }
+    }
+
     internal suspend fun bufferSize(): Int = lock.withLock { eligibleCountLocked() }
 
     /** Ждёт завершения фоновой подкачки (для тестов и симуляции). */
@@ -1065,32 +1181,65 @@ class WaveEngineImpl internal constructor(
         }
         val tasks = lock.withLock { loadLocalLibLocked(); buildPlanLocked(force) }
         if (tasks.isEmpty()) return
-        val results = supervisorScope {
-            tasks.map { t -> async { t to runTask(t) } }.awaitAll()
+        // источники идут параллельно, и каждый вливается в пул сразу по готовности (не после самого медленного): упавший или
+        // долгий источник не задерживает остальные; хвост очереди перестраивается после каждого поступления
+        val stats = java.util.Collections.synchronizedList(ArrayList<WaveSourceStat>())
+        supervisorScope {
+            tasks.map { t ->
+                async {
+                    val (stat, cands) = runTask(t)
+                    stats += stat
+                    lock.withLock {
+                        if (cands.isNotEmpty()) addToPoolLocked(cands)
+                        // новые кандидаты (в т.ч. под новые настройки) — сразу учитываем в хвосте очереди
+                        if (session != null) { if (cands.isNotEmpty()) rebuildTailLocked() else fillQueueLocked() }
+                    }
+                }
+            }.awaitAll()
         }
         lock.withLock {
-            val all = ArrayList<Candidate>()
-            for ((_, r) in results) all += r
-            addToPoolLocked(all)
-            // новые кандидаты (в т.ч. под новые настройки) — сразу учитываем в хвосте очереди
-            if (session != null) { if (all.isNotEmpty()) rebuildTailLocked() else fillQueueLocked() }
+            val live = activePoolLocked()
+            diag.recordRefill(clock(), stats.toList(), live.size, live.count { isLikedMeta(it.meta) })
+            if (stats.all { it.count <= 0 }) WaveLog.warn("пополнение: все ${stats.size} источников пусты/упали — волна остаётся на известных треках: " +
+                stats.joinToString { "${it.name}=${it.error ?: "0"}" })
         }
     }
 
-    private suspend fun runTask(t: RefillTask): List<Candidate> {
-        return try {
-            val r = withTimeout(cfg.refillTimeoutMs) { t.run() }
-            lock.withLock { fetchedAt[t.name] = clock() }
-            r
-        } catch (e: TimeoutCancellationException) {
-            lock.withLock { downUntil[t.group] = clock() + cfg.sourceBackoffMinutes * 60_000L }
-            emptyList()
-        } catch (e: CancellationException) { throw e
-        } catch (e: Exception) {
-            // гость (NotLoggedInException), сеть, разбор — источник временно отключаем, остальные работают
-            lock.withLock { downUntil[t.group] = clock() + cfg.sourceBackoffMinutes * 60_000L }
-            emptyList()
+    /** Один источник с ретраями; ошибки логируются с причиной (WaveLog) и попадают в диагностику, источник уходит в бэкофф. */
+    private suspend fun runTask(t: RefillTask): Pair<WaveSourceStat, List<Candidate>> {
+        val t0 = clock()
+        var attempt = 0
+        var lastError: Throwable? = null
+        while (true) {
+            attempt++
+            try {
+                val r = withTimeout(cfg.refillTimeoutMs) { t.run() }
+                lock.withLock { fetchedAt[t.name] = clock() }
+                if (r.isEmpty()) {
+                    WaveLog.warn("источник ${t.name}: пусто (0 кандидатов)")
+                    diag.recordError(clock(), "${t.name}: пустой ответ")
+                }
+                return WaveSourceStat(t.name, t.group, r.size, null, clock() - t0, attempt, clock()) to r
+            } catch (e: TimeoutCancellationException) {
+                lastError = e
+            } catch (e: CancellationException) { throw e
+            } catch (e: com.volna.music.domain.NotLoggedInException) {
+                lastError = e; break      // гость: повтор бессмысленен
+            } catch (e: Exception) {
+                lastError = e
+            }
+            if (attempt > cfg.sourceRetries) break
+            delay(cfg.sourceRetryDelayMs * attempt)
         }
+        val e = lastError
+        val why = when (e) {
+            is TimeoutCancellationException -> "таймаут ${cfg.refillTimeoutMs} мс"
+            else -> "${e?.javaClass?.simpleName}: ${e?.message?.take(120)}"
+        }
+        WaveLog.warn("источник ${t.name} (${t.group}) не отработал после $attempt поп.: $why; отключён на ${cfg.sourceBackoffMinutes} мин", e)
+        diag.recordError(clock(), "${t.name}: $why")
+        lock.withLock { downUntil[t.group] = clock() + cfg.sourceBackoffMinutes * 60_000L }
+        return WaveSourceStat(t.name, t.group, -1, why, clock() - t0, attempt, clock()) to emptyList()
     }
 
     private fun gateOpen(name: String, ttlMs: Long, force: Boolean, now: Long): Boolean =
@@ -1125,7 +1274,9 @@ class WaveEngineImpl internal constructor(
             val fromProfile = profile.topArtists(8, now).map { it.first }
             val fav = if (profile.totalEvents < cfg.matureEvents) favoriteArtists.map { it.id } else emptyList()
             val arts = (fav.shuffled(random) + fromProfile.shuffled(random)).distinct().filter { !it.startsWith("n:") }
-                .filter { gateOpen("art:$it", seedTtl, false, now) }.take(cfg.refillArtistSeeds)
+                .filter { gateOpen("art:$it", seedTtl, false, now) }
+                // холодный старт: выбранные на онбординге любимые артисты — вся опора профиля, берём их шире
+                .take(if (profile.totalEvents < cfg.coldStartEvents && fav.isNotEmpty()) cfg.refillColdArtistSeeds else cfg.refillArtistSeeds)
             for (id in arts) tasks += RefillTask("art:$id", "rart") { provider.artistTracks(id, CandSource.R_ART) }
         }
         // SIM_ART: «Похожее» у трека и похожие артисты
@@ -1187,30 +1338,43 @@ class WaveEngineImpl internal constructor(
                 val ct = TagHeuristics.categoryTags(c.title)
                 c to target.entries.sumOf { (t, w) -> w * (ct[t] ?: 0f) }
             }.filter { it.second > 0.0 }.sortedByDescending { it.second }.take(n * 2)
-            return scored.map { it.first }.shuffled(random).take(n)
+            // лучшая по запросу категория берётся всегда (иначе «Грустное» могло не попасть в подкачку), остальные — случайные из ближайших
+            if (scored.isEmpty()) return emptyList()
+            return listOf(scored.first().first) + scored.drop(1).map { it.first }.shuffled(random).take(n - 1)
         }
         // без настроек: жанры по вкусу (или «чужие» жанры для «Незнакомого»)
         val genres = cats.filter { c -> TagHeuristics.categoryTags(c.title).keys.any { it.startsWith("genre:") } }
         if (genres.isEmpty()) return cats.shuffled(random).take(1)
         val discover = st?.character == WaveCharacter.DISCOVER
-        // после смены вкуса — равномерное исследование жанров (старые предпочтения уже не показательны)
+        // жанры, от которых пользователь в этой сессии уходит (пропуски): их не подмешиваем в исследование
+        val sessionW: (List<String>) -> Double = { gs -> gs.maxOfOrNull { session?.taste?.tagWeight(it) ?: 0.0 } ?: 0.0 }
+        fun genresOf(c: StoredMoodCategory) = TagHeuristics.categoryTags(c.title).keys.filter { it.startsWith("genre:") }
+        fun affOf(c: StoredMoodCategory) = genresOf(c).maxOfOrNull { profile.tagAffinity(it, 0, now) } ?: 0.0
+        val notAwayFrom = genres.filter { sessionW(genresOf(it)) > -cfg.styleExploreMinWeight }
+        // после смены вкуса / негативной реакции на стиль — равномерное исследование жанров (старые предпочтения уже не показательны)
         if ((session?.driftBoostLeft ?: 0) > 0 || session?.exploreGenres == true) {
             session?.exploreGenres = false
-            // разведка: жанры, которые сейчас слушают меньше всего (без положительного аффинити)
-            val byAff = genres.map { c -> c to (TagHeuristics.categoryTags(c.title).keys.filter { it.startsWith("genre:") }.maxOfOrNull { profile.tagAffinity(it, 0, now) } ?: 0.0) }
-            return byAff.sortedBy { it.second }.take(maxOf(n * 2, genres.size / 2)).map { it.first }.shuffled(random).take(n + 1)
+            // разведка: жанры, которые сейчас слушают меньше всего (без положительного аффинити) и от которых не уходим в этой сессии
+            val base = notAwayFrom.ifEmpty { genres }
+            val byAff = base.map { c -> c to affOf(c) }
+            return byAff.sortedBy { it.second }.take(maxOf(n * 2, base.size / 2)).map { it.first }.shuffled(random).take(maxOf(n + 1, cfg.pivotCategories))
         }
-        val withAff = genres.map { c ->
-            val aff = TagHeuristics.categoryTags(c.title).keys.filter { it.startsWith("genre:") }.maxOfOrNull { profile.tagAffinity(it, 0, now) } ?: 0.0
-            c to aff
-        }
+        val withAff = notAwayFrom.ifEmpty { genres }.map { c -> c to affOf(c) }
         val sorted = if (discover) withAff.sortedBy { it.second } else withAff.sortedByDescending { it.second }
-        return sorted.take(n * 2).map { it.first }.shuffled(random).take(n)
+        val main = sorted.take(n * 2).map { it.first }.shuffled(random).take(n)
+        // одна категория — «исследовательская»: жанр с низким аффинити, от которого мы не уходим (расширяем пул, иначе он замыкается на старом вкусе)
+        if (cfg.exploreCategory && !discover && st?.character != WaveCharacter.POPULAR && main.size >= 2) {
+            val explore = (notAwayFrom.ifEmpty { genres }).filter { c -> main.none { it.title == c.title } }
+                .map { c -> c to affOf(c) }.sortedBy { it.second }.take(maxOf(2, genres.size / 2)).map { it.first }.shuffled(random).firstOrNull()
+            if (explore != null) return main.dropLast(1) + explore
+        }
+        return main
     }
 
     companion object {
         const val KV_FAVORITES = "favorite_artists"
         const val KV_HISTORY_HEAD = "import_history_head"
+        const val KV_TASTE = "session_taste"
         private const val HISTORY_HEAD = 20
         private val EDGE_PREFIXES = listOf("trk:", "like:", "dir:")
     }
