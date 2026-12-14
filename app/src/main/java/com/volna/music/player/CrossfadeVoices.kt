@@ -16,6 +16,8 @@ internal const val CF_TAG = "Crossfade"
 internal class GhostVoice(private val create: () -> ExoPlayer) {
     private var player: ExoPlayer? = null
     private var warmedId: String? = null
+    /** Трек, на котором прогрев провалился: до смены трека (или [stop]) заново не пробуем — иначе setMediaItem/prepare каждые 250 мс. */
+    private var failedId: String? = null
 
     /** Последняя ошибка призрака (после неё он не считается прогретым до следующего [warm]). */
     var error: PlaybackException? = null
@@ -25,6 +27,7 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
         override fun onPlayerError(error: PlaybackException) {
             Log.w(CF_TAG, "ghost: ошибка ${error.errorCodeName}: ${error.message}", error)
             this@GhostVoice.error = error
+            failedId = warmedId
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -37,6 +40,7 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
     /** Подготовить призрак на [item] с позиции [positionMs] (громкость 0, на паузе). Повторный вызов для того же трека — no-op. */
     fun warm(item: MediaItem, positionMs: Long) {
         if (warmedId == item.mediaId && error == null) return
+        if (failedId == item.mediaId) return
         warmedId = item.mediaId
         error = null
         Log.d(CF_TAG, "ghost: warm ${item.mediaId} с ${positionMs}мс")
@@ -67,6 +71,7 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
     /** Остановить и освободить буферы (плеер остаётся для следующего перехода). */
     fun stop() {
         warmedId = null
+        failedId = null
         player?.apply { stop(); clearMediaItems() }
     }
 

@@ -18,7 +18,11 @@ import com.volna.music.ui.components.tracksCountText
 import com.volna.music.ui.components.userMessage
 import com.volna.music.ui.navigation.UiCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,16 +80,22 @@ class StorageViewModel @Inject constructor(
     }
 
     /** Пересчёт в фоне: цифры в UI обновляются, когда готовы, экран не блокируется. */
+    private var refreshJob: Job? = null
+
     fun refresh() {
-        viewModelScope.launch {
-            val volumes = runCatching { manager.volumes() }.getOrDefault(emptyList())
+        refreshJob?.cancel() // параллельные пересчёты не копятся: актуален последний
+        refreshJob = viewModelScope.launch {
+            val (volumes, root) = withContext(Dispatchers.IO) {
+                runCatching { manager.volumes() }.getOrDefault(emptyList()) to manager.currentRoot()
+            }
             val snap = runCatching { manager.scan() }.getOrNull()
+            ensureActive()
             val active = downloadRepo.downloads.value.any { it.status != DownloadStatus.DONE && it.status != DownloadStatus.FAILED }
             state.update {
                 it.copy(
                     breakdown = snap?.breakdown ?: it.breakdown, downloads = snap?.downloads ?: it.downloads,
                     byQuality = snap?.byQuality ?: it.byQuality, volumes = volumes,
-                    downloadRoot = manager.currentRoot(), streamLimitBytes = manager.streamLimitBytes, activeDownloads = active,
+                    downloadRoot = root, streamLimitBytes = manager.streamLimitBytes, activeDownloads = active,
                 )
             }
         }
@@ -127,8 +137,8 @@ class StorageViewModel @Inject constructor(
     /** [move] — перенести уже скачанное; иначе новое место только для новых загрузок. */
     fun setLocation(volume: StorageVolume, move: Boolean) {
         if (state.value.move != null) return
-        if (move && state.value.activeDownloads) {
-            coordinator.message("Дождитесь окончания загрузок, чтобы перенести файлы")
+        if (state.value.activeDownloads) {
+            coordinator.message("Дождитесь окончания загрузок, чтобы сменить место хранения")
             return
         }
         viewModelScope.launch {

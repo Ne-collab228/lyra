@@ -65,11 +65,16 @@ class CrossfadeEngine(private val voices: Voices, private val maxWaitMs: Long = 
     private var elapsedMs = 0L
     private var lastAt = 0L
 
+    /** Сколько миллисекунд призрак реально звучал (без пауз) с начала последнего перехода. */
+    var ghostPlayedMs = 0L
+        private set
+
     /** Уходящий уже играет с volume 1; затухание начнётся, когда входящий реально зазвучит ([onIncomingPlaying]). */
     fun begin(fadeMs: Long, ghostPositionMs: Long, now: Long, paused: Boolean = false) {
         if (isActive) cancel()
         this.fadeMs = fadeMs
         elapsedMs = 0
+        ghostPlayedMs = 0
         lastAt = now
         this.paused = paused
         phase = Phase.WAITING
@@ -120,7 +125,7 @@ class CrossfadeEngine(private val voices: Voices, private val maxWaitMs: Long = 
     }
 
     private fun advance(now: Long) {
-        if (!paused) elapsedMs += (now - lastAt).coerceAtLeast(0)
+        if (!paused) { val d = (now - lastAt).coerceAtLeast(0); elapsedMs += d; ghostPlayedMs += d }
         lastAt = now
     }
 

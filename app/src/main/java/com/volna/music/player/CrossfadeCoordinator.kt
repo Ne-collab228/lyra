@@ -33,11 +33,14 @@ internal class CrossfadeCoordinator(
     private val warmAheadMs: Long = WARM_AHEAD_MS,
     /** Допуск на опоздание призрака: позже этого после расчётной точки старта — обычный переход в конце трека. */
     private val lateStartToleranceMs: Long = LATE_START_TOLERANCE_MS,
+    /** Переход закончен/отменён: сколько мс хвоста уходящего трека реально прозвучало на призраке (для статистики). */
+    private val onGhostTail: (Long) -> Unit = {},
 ) {
     private val engine = CrossfadeEngine(ExoVoices(ghost, main))
     private val handler = clock.createHandler(looper, null)
     private var starting = false
     private var warmedFor: String? = null
+    private var tailMs = 0L
 
     /** Переход идёт (ожидание входящего или затухание). */
     val isActive get() = engine.isActive
@@ -45,10 +48,16 @@ internal class CrossfadeCoordinator(
     /** Идёт собственный переход к следующему — слушатели плеера не должны считать его ручным. */
     val isStarting get() = starting
 
+    /** Сколько раз сработал тик перехода (для тестов: на паузе тики не планируются). */
+    internal var tickCount = 0
+        private set
+
     private val fadeTick = object : Runnable {
         override fun run() {
-            if (engine.tick(clock.elapsedRealtime())) handler.postDelayed(this, FADE_TICK_MS)
-            else Log.d(CF_TAG, "переход завершён (фаза=${engine.phase})")
+            tickCount++
+            // На паузе время перехода не идёт: тик не планируем, возобновит onPlayWhenReadyChanged(true).
+            if (engine.tick(clock.elapsedRealtime())) { if (!engine.paused) handler.postDelayed(this, FADE_TICK_MS) }
+            else { Log.d(CF_TAG, "переход завершён (фаза=${engine.phase})"); reportTail() }
         }
     }
 
@@ -87,7 +96,14 @@ internal class CrossfadeCoordinator(
         start(fade = minOf(fade, dur - pos), pos = pos)
     }
 
+    private fun reportTail() {
+        val played = minOf(engine.ghostPlayedMs, tailMs)
+        tailMs = 0
+        if (played > 0) onGhostTail(played)
+    }
+
     private fun start(fade: Long, pos: Long) {
+        tailMs = (main.duration - pos).coerceAtLeast(0)
         Log.d(CF_TAG, "старт: fade=${fade}мс pos=${pos}мс; призрак играет с pos, входящий заходит с громкостью 0")
         main.volume = 0f
         starting = true
@@ -101,8 +117,10 @@ internal class CrossfadeCoordinator(
     }
 
     fun cancel(reason: String) {
-        if (engine.isActive) Log.d(CF_TAG, "отмена перехода: $reason")
+        val wasActive = engine.isActive
+        if (wasActive) Log.d(CF_TAG, "отмена перехода: $reason")
         engine.cancel()
+        if (wasActive) reportTail()
         handler.removeCallbacks(fadeTick)
         ghost.stop()
         warmedFor = null
@@ -117,7 +135,13 @@ internal class CrossfadeCoordinator(
 
     fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
         val now = clock.elapsedRealtime()
-        if (playWhenReady) engine.resume(now) else engine.pause(now)
+        if (playWhenReady) {
+            engine.resume(now)
+            if (engine.isActive) { handler.removeCallbacks(fadeTick); handler.postDelayed(fadeTick, FADE_TICK_MS) }
+        } else {
+            engine.pause(now)
+            handler.removeCallbacks(fadeTick)
+        }
     }
 
     /** Смена трека, начатая не нами (ручной переход, замена очереди, gapless): сбросить прогрев/громкость. */

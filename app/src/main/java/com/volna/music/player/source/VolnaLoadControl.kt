@@ -40,10 +40,13 @@ class VolnaLoadControl(
     override fun getBackBufferDurationUs(playerId: PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
     override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean = delegate.retainBackBufferFromKeyframe(playerId)
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = delegate.shouldStartPlayback(parameters)
+    /** Предзагрузка следующего трека (PreloadConfiguration) ограничена нашей политикой, а не 60 с делегата. */
     override fun shouldContinuePreloading(playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long): Boolean =
-        delegate.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+        bufferedDurationUs < BufferPolicy.toUs(BufferPolicy.nextPreloadMs(mode()))
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        // Делегат намеренно НЕ вызывается: его isLoading/гистерезис нужен только его собственному shouldContinueLoading,
+        // а shouldStartPlayback/аллокатор от него не зависят.
         val m = mode()
         val posUs = parameters.playbackPositionUs
         val bufferedUs = parameters.bufferedDurationUs

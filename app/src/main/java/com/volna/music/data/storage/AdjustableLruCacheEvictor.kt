@@ -54,10 +54,26 @@ class AdjustableLruCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
     }
 
     /** Меняет лимит и тут же вытесняет лишнее. */
-    @Synchronized
     fun setMaxBytes(bytes: Long) {
         max.set(bytes)
-        cache?.let { evict(it, 0) }
+        val c = cache ?: return
+        // Под замком эвиктора только выбираем жертв; removeSpan берёт замок кэша, а колбэки кэша идут
+        // в обратном порядке (кэш -> эвиктор), поэтому удаляем вне synchronized (иначе дедлок).
+        val victims = synchronized(this) {
+            val limit = max.get()
+            if (limit == NO_LIMIT) return
+            var size = currentSize
+            val list = ArrayList<CacheSpan>()
+            for (span in leastRecentlyUsed) {
+                if (size <= limit) break
+                list.add(span)
+                size -= span.length
+            }
+            list
+        }
+        for (span in victims) runCatching { c.removeSpan(span) }.onFailure {
+            synchronized(this) { if (leastRecentlyUsed.remove(span)) currentSize -= span.length }
+        }
     }
 
     private fun evict(cache: Cache, requiredSpace: Long) {

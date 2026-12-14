@@ -131,9 +131,10 @@ class PlayerControllerImpl @Inject constructor(
         seconds = { settings.settings.value.crossfadeSeconds },
         nextTrack = ::nextTrackInfo,
         advanceMain = { leaving(LeaveKind.ENDED) { player.seekToNextMediaItem() } }, // дослушано, а не пропуск
+        onGhostTail = { ms -> tracker.addTail(ms) },
     )
     @Volatile private var nextReadyId: String? = null
-    private var headPrefetchedId: String? = null
+    private val headPrefetchedId = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
     /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
     val sessionPlayer: Player = SessionPlayer(player)
@@ -145,7 +146,7 @@ class PlayerControllerImpl @Inject constructor(
 
     // ───── состояние очереди (только главный поток) ─────
     private val tracks = ArrayList<Track>()
-    private var source: QueueSource? = null
+    @Volatile private var source: QueueSource? = null
     private var waveSettings: WaveSettings? = null
     private val waveMode get() = source is QueueSource.Wave
     private var waveLoading = false
@@ -359,6 +360,8 @@ class PlayerControllerImpl @Inject constructor(
 
     internal fun onServiceDestroyed() = onMain {
         cancelCrossfade()
+        // Прослушивание не должно потеряться: финал без ложного «пропуска» (INTERRUPTED).
+        tracker.interrupted(player.currentPosition, effectiveDuration())
         crossfade.release()
         persist()
         releaseController()
@@ -431,13 +434,12 @@ class PlayerControllerImpl @Inject constructor(
                     .onSuccess { nextReadyId = next.videoId }
             }
             // Заранее — только начало трека (заголовок + несколько секунд) в кэш: мгновенный старт/кроссфейд без лишнего трафика.
-            if (headPrefetchedId != next.videoId) {
-                headPrefetchedId = next.videoId
+            if (headPrefetchedId.getAndSet(next.videoId) != next.videoId) {
                 val bytes = com.volna.music.util.runCatchingCancellable {
                     withContext(Dispatchers.IO) { dataSourceFactory.prefetchHead(next.videoId) }
                 }
                 bytes.onSuccess { android.util.Log.d(TAG, "предзагрузка начала ${next.videoId}: $it байт") }
-                    .onFailure { headPrefetchedId = null }
+                    .onFailure { headPrefetchedId.compareAndSet(next.videoId, null) }
             }
         }
     }

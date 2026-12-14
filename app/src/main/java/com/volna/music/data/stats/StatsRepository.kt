@@ -22,6 +22,8 @@ class StatsRepository @Inject constructor(
     private val recorder: StatsRecorder,
     @ApplicationContext private val context: Context,
 ) {
+    init { cleanExports() }
+
     /** Отчёт за период; пересчитывается при каждой новой записи. */
     fun report(period: StatsPeriod, zone: ZoneId = ZoneId.systemDefault(), today: () -> LocalDate = { LocalDate.now(zone) }): Flow<StatsReport> =
         combine(
@@ -46,6 +48,12 @@ class StatsRepository @Inject constructor(
             StatsExportFormat.JSON -> StatsExport.json(listens, dao.allWaveEvents().map { it.toRecord() })
         }
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        cleanExports()
         File(dir, "lyra-stats.${format.extension}").apply { writeText(text, Charsets.UTF_8) }
+    }
+
+    /** Старые выгрузки (в них вся история прослушиваний) не должны копиться в cache/exports. */
+    fun cleanExports() {
+        runCatching { File(context.cacheDir, "exports").listFiles()?.forEach { it.delete() } }
     }
 }

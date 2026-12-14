@@ -100,20 +100,32 @@ internal fun splitRuns(runs: List<JsonElement>): List<List<JsonElement>> {
 }
 
 private val separatorTexts = setOf(",", "&", "и", "×", "x", "/", "feat.", "feat", "ft.", "ft", "&amp;", "with", "при участии", ";")
+private val symbolOnlyRe = Regex("""^[^\p{L}\p{N}]+$""")
+
+/**
+ * Run-разделитель между исполнителями («, », « & », « × », « feat. »): символьные — всегда, словесные («x», «with», «ft», «и») —
+ * только когда run обрамлён пробелами. Голый run «X»/«With»/«Ft» без пробелов — настоящее имя артиста.
+ */
+internal fun isRunSeparator(raw: String): Boolean {
+    val t = raw.trim()
+    if (t.isEmpty()) return true
+    if (t.lowercase() !in separatorTexts) return false
+    return symbolOnlyRe.matches(t) || t != raw
+}
 private val leadingFeatRe = Regex("""^(feat\.?|ft\.?|при участии|with)\s+""", RegexOption.IGNORE_CASE)
 private val nameSplitRe = Regex("""\s*,\s*|\s+&\s+|\s+и\s+|\s+×\s+|\s*;\s*|\s+(?:feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)
 
-/** Имена из текста run'а без ссылки: отбрасывает разделители/«feat.» и режет «А, Б & В». */
+/** Имена из текста с несколькими исполнителями: режет «А, Б & В», «feat.»; реальные имена («X», «With») не выбрасывает. */
 internal fun splitArtistNames(text: String): List<String> =
     text.trim().replace(leadingFeatRe, "").split(nameSplitRe)
         .map { it.trim().replace(leadingFeatRe, "").trim() }
-        .filter { it.isNotEmpty() && it.lowercase() !in separatorTexts }
+        .filter { it.isNotEmpty() && !symbolOnlyRe.matches(it) && it.lowercase() != "feat." && it.lowercase() != "ft." }
 
 /** Режет по запятым/«feat.» всегда, а по « & » и « и » — только если уже была запятая или feat (иначе «Simon & Garfunkel» — одно имя). */
 internal fun splitPlainArtistNames(text: String): List<String> {
     val t = text.trim()
     val strong = Regex("""\s*,\s*|\s*;\s*|\s+(?:feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)
-    return if (strong.containsMatchIn(t)) splitArtistNames(t) else listOf(t).filter { it.isNotEmpty() }
+    return if (strong.containsMatchIn(t) || leadingFeatRe.containsMatchIn(t)) splitArtistNames(t) else listOf(t).filter { it.isNotEmpty() }
 }
 private val statsRe = Regex("""(просмотр|прослуш|подписчик|views|plays|subscribers|listeners|слушател)""", RegexOption.IGNORE_CASE)
 private val typeLabels = setOf(
@@ -158,7 +170,7 @@ internal fun parseSubtitle(runs: List<JsonElement>, typeFirst: Boolean = false):
                     val txt = r["text"].str.orEmpty()
                     val link = r.runBrowseLink()
                     if (link != null && link.isArtist()) artists += ArtistRef(link.browseId, txt)
-                    else if (link == null && txt.trim().isNotEmpty() && !isStats(txt)) splitArtistNames(txt).forEach { artists += ArtistRef(null, it) }
+                    else if (link == null && !isRunSeparator(txt) && !isStats(txt)) splitPlainArtistNames(txt).forEach { artists += ArtistRef(null, it) }
                 }
             }
             links.any { it.second.isAlbum() } -> {

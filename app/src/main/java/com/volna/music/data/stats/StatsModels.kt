@@ -21,7 +21,8 @@ enum class StatsSource {
     }
 }
 
-enum class ListenOutcome { COMPLETED, SKIPPED }
+/** INTERRUPTED — прослушивание оборвано системой (остановка сервиса, чекпоинт без финала): не пропуск и не дослушивание. */
+enum class ListenOutcome { COMPLETED, SKIPPED, INTERRUPTED }
 
 /** Исполнитель трека (с id, если он известен). */
 @Serializable

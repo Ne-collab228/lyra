@@ -62,7 +62,7 @@ class StatsRecorder @Inject constructor(
         done.await()
     }
 
-    override fun checkpoint(s: ListenSnapshot) { enqueue { write(s, finished = false, outcome = ListenOutcome.SKIPPED) } }
+    override fun checkpoint(s: ListenSnapshot) { enqueue { write(s, finished = false, outcome = ListenOutcome.INTERRUPTED) } }
 
     override fun finish(s: ListenSnapshot, outcome: ListenOutcome) { enqueue { write(s, finished = true, outcome = outcome) } }
 
