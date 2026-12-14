@@ -97,6 +97,68 @@ class ViewModelsTest {
         assertEquals("toggle", e.player.calls.last())
     }
 
+    // ───────── карточка «Моя волна»: состояние ─────────
+
+    private val trackA = Track("a", "Song A", artists = listOf(ArtistRef(null, "Artist A")))
+    private val trackB = Track("b", "Song B", artists = listOf(ArtistRef(null, "Artist B")))
+
+    @Test fun waveCardFollowsPlaybackOfWaveSource() = runTest {
+        val e = WaveEnv(this)
+        e.vm.ui.onEach { }.launchIn(backgroundScope)
+        val wave = QueueSource.Wave(WaveSeed.MyWave)
+        e.player.set(PlayerState(current = trackA, isPlaying = true, source = wave))
+        advanceUntilIdle()
+        e.vm.ui.value.let {
+            assertTrue(it.active); assertTrue(it.playing)
+            assertEquals("Song A", it.trackTitle); assertEquals("Artist A", it.trackArtist); assertEquals("a", it.trackId)
+        }
+        // пауза: карточка остаётся «в эфире» с треком, но не играет
+        e.player.set(PlayerState(current = trackA, isPlaying = false, source = wave))
+        advanceUntilIdle()
+        e.vm.ui.value.let { assertTrue(it.active); assertFalse(it.playing); assertEquals("Song A", it.trackTitle) }
+        // следующий трек: название/артист/id меняются
+        e.player.set(PlayerState(current = trackB, isPlaying = true, source = wave))
+        advanceUntilIdle()
+        e.vm.ui.value.let { assertEquals("Song B", it.trackTitle); assertEquals("b", it.trackId) }
+    }
+
+    @Test fun waveCardIgnoresOtherSourcesAndDifferentSeeds() = runTest {
+        val e = WaveEnv(this)
+        e.vm.ui.onEach { }.launchIn(backgroundScope)
+        e.player.set(PlayerState(current = trackA, isPlaying = true, source = QueueSource.Playlist("PL1")))
+        advanceUntilIdle()
+        e.vm.ui.value.let { assertFalse(it.active); assertFalse(it.playing); assertEquals(null, it.trackTitle); assertEquals(null, it.trackId) }
+        e.player.set(PlayerState(current = null, isPlaying = false, source = QueueSource.Wave(WaveSeed.MyWave)))
+        advanceUntilIdle()
+        assertFalse("волна без трека — не в эфире", e.vm.ui.value.active)
+        // любая волна (не только seed MyWave) — волна: карточка показывает её, а не сравнивает seed
+        e.player.set(PlayerState(current = trackA, isPlaying = true, source = QueueSource.Wave(WaveSeed.ByTrack(trackA))))
+        advanceUntilIdle()
+        assertTrue(e.vm.ui.value.active)
+    }
+
+    @Test fun waveCardLikeFollowsLikeStore() = runTest {
+        val player = FakePlayer(); val settings = FakeSettings()
+        val store = com.volna.music.data.likes.LikeStateStore.forTest()
+        val coordinator = UiCoordinator(DemoMusicRepository(), FakeDownloads(), settings, player, RecordingBus(), this, store)
+        val vm = WaveViewModel(player, FakeWave(), settings, coordinator)
+        vm.ui.onEach { }.launchIn(backgroundScope)
+        player.set(PlayerState(current = trackA, isPlaying = true, source = QueueSource.Wave(WaveSeed.MyWave)))
+        advanceUntilIdle()
+        assertEquals(LikeStatus.NONE, vm.ui.value.like)
+        store.recordRated("a", LikeStatus.LIKE)          // лайк из плеера/шторки/мини-плеера — всё через одно хранилище
+        advanceUntilIdle()
+        assertEquals(LikeStatus.LIKE, vm.ui.value.like)
+        assertEquals("a", vm.ui.value.trackId)
+        store.recordRated("a", LikeStatus.DISLIKE)
+        advanceUntilIdle()
+        assertEquals(LikeStatus.DISLIKE, vm.ui.value.like)
+        // оценка другого трека карточку не трогает
+        store.recordRated("b", LikeStatus.LIKE)
+        advanceUntilIdle()
+        assertEquals(LikeStatus.DISLIKE, vm.ui.value.like)
+    }
+
     @Test fun settingsChangeIsSavedAtOnceAndAppliedWithDebounce() = runTest {
         val e = WaveEnv(this)
         e.vm.ui.onEach { }.launchIn(backgroundScope)

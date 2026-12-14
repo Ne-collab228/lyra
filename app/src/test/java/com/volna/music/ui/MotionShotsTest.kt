@@ -95,11 +95,11 @@ class MotionShotsTest {
     // ───────── «Моя волна»: фаза дыхания и подкраска цветом обложки ─────────
 
     @Composable
-    private fun HeroFrame(ui: WaveUi, accent: CoverAccent?) {
+    private fun HeroFrame(ui: WaveUi, accent: CoverAccent?, rx: Pair<com.volna.music.ui.screens.home.WaveReaction, Float>? = null) {
         CompositionLocalProvider(LocalCoverAccent provides accent) {
             Box(Modifier.fillMaxSize()) {
                 AuraBackground(BrandAura, Modifier.fillMaxSize())
-                Column(Modifier.padding(top = 120.dp)) { WaveHero(ui, {}, {}, Modifier.padding(horizontal = 16.dp)) }
+                Column(Modifier.padding(top = 120.dp)) { WaveHero(ui, {}, {}, Modifier.padding(horizontal = 16.dp), reactionFrame = rx) }
             }
         }
     }
@@ -110,8 +110,8 @@ class MotionShotsTest {
         trackTitle = "Midnight Current", trackArtist = "Lumen Drift",
     )
 
-    private fun waveFrame(name: String, t: Float, ui: WaveUi, accent: CoverAccent? = null) {
-        setContent(frozen = t) { HeroFrame(ui, accent) }
+    private fun waveFrame(name: String, t: Float, ui: WaveUi, accent: CoverAccent? = null, rx: Pair<com.volna.music.ui.screens.home.WaveReaction, Float>? = null) {
+        setContent(frozen = t) { HeroFrame(ui, accent, rx) }
         rule.waitForIdle()
         shot(name)
     }
@@ -124,6 +124,16 @@ class MotionShotsTest {
         waveFrame("wave_5_playing_cover_warm", 1.8f, playing, CoverAccent(Color(0xFFFF7A3D), Color(0xFFFFC045)))
     @Test fun wavePlayingCoverCold() =
         waveFrame("wave_6_playing_cover_cold", 1.8f, playing, CoverAccent(Color(0xFF3D6BFF), Color(0xFFB04DFF)))
+
+    private val warm = CoverAccent(Color(0xFFFF7A3D), Color(0xFFFFC045))
+    private val paused = playing.copy(playing = false)
+    private val liked = playing.copy(trackId = "x", like = LikeStatus.LIKE)
+    private val disliked = playing.copy(trackId = "x", like = LikeStatus.DISLIKE)
+
+    @Test fun wavePausedCoverTinted() = waveFrame("wave_7_paused_cover_tint", 1.8f, paused, warm)
+    @Test fun waveLikePop() = waveFrame("wave_8_like_pop", 1.8f, liked, warm, com.volna.music.ui.screens.home.WaveReaction.Like to 0.75f)
+    @Test fun waveLikeFade() = waveFrame("wave_9_like_fade", 1.8f, liked, warm, com.volna.music.ui.screens.home.WaveReaction.Like to 0.3f)
+    @Test fun waveDislike() = waveFrame("wave_10_dislike", 1.8f, disliked, warm, com.volna.music.ui.screens.home.WaveReaction.Dislike to 0.8f)
 
     // ───────── раскрытие плеера ─────────
 

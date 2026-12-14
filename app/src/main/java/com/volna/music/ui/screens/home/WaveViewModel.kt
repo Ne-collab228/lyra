@@ -9,6 +9,8 @@ import com.volna.music.domain.SettingsRepository
 import com.volna.music.domain.WaveEngine
 import com.volna.music.domain.WaveSeed
 import com.volna.music.domain.WaveSettings
+import com.volna.music.domain.model.LikeStatus
+import com.volna.music.domain.PlayerState
 import com.volna.music.ui.components.userMessage
 import com.volna.music.ui.navigation.UiCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -31,6 +33,10 @@ data class WaveUi(
     val loading: Boolean = false,
     val trackTitle: String? = null,
     val trackArtist: String? = null,
+    /** videoId текущего трека волны (для реакции на смену лайка именно этого трека). */
+    val trackId: String? = null,
+    /** Оценка текущего трека волны из единого хранилища лайков. */
+    val like: LikeStatus = LikeStatus.NONE,
     val offline: Boolean = false,
     val error: String? = null,
 )
@@ -47,18 +53,8 @@ class WaveViewModel @Inject constructor(
     private val coordinator: UiCoordinator,
 ) : ViewModel() {
 
-    val ui: StateFlow<WaveUi> = combine(settings.settings, wave.state, player.state) { s, w, p ->
-        val active = p.source is QueueSource.Wave && p.current != null
-        WaveUi(
-            settings = s.wave,
-            active = active,
-            playing = active && p.isPlaying,
-            loading = w.loading || (active && p.isBuffering),
-            trackTitle = if (active) p.current?.title else null,
-            trackArtist = if (active) p.current?.artistsText else null,
-            offline = w.offline,
-            error = w.error,
-        )
+    val ui: StateFlow<WaveUi> = combine(settings.settings, wave.state, player.state, coordinator.likes) { s, w, p, likes ->
+        waveUiOf(s.wave, w.loading, w.offline, w.error, p, p.current?.let { coordinator.effectiveLike(it, likes) } ?: LikeStatus.NONE)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WaveUi(settings = settings.settings.value.wave))
 
     private var applyJob: Job? = null
@@ -113,5 +109,29 @@ class WaveViewModel @Inject constructor(
         }
     }
 
-    companion object { const val APPLY_DEBOUNCE_MS = 400L }
+    companion object {
+        const val APPLY_DEBOUNCE_MS = 400L
+
+        /**
+         * Состояние карточки. «Играет волна» — только по источнику очереди плеера (любой запуск волны:
+         * с главной, из шторки, после восстановления), а не по seed/настройкам. Другой источник — карточка спокойна.
+         */
+        internal fun waveUiOf(
+            settings: WaveSettings, loading: Boolean, offline: Boolean, error: String?, p: PlayerState, like: LikeStatus,
+        ): WaveUi {
+            val active = p.source is QueueSource.Wave && p.current != null
+            return WaveUi(
+                settings = settings,
+                active = active,
+                playing = active && p.isPlaying,
+                loading = loading || (active && p.isBuffering),
+                trackTitle = if (active) p.current?.title else null,
+                trackArtist = if (active) p.current?.artistsText else null,
+                trackId = if (active) p.current?.videoId else null,
+                like = if (active) like else LikeStatus.NONE,
+                offline = offline,
+                error = error,
+            )
+        }
+    }
 }

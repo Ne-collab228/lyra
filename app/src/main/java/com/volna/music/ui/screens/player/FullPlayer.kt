@@ -341,20 +341,38 @@ internal fun CoverPager(
     val index = ui.currentIndex.coerceIn(0, pageCount - 1)
     val pager = rememberPagerState(initialPage = index) { pageCount }
     androidx.compose.runtime.SideEffect { onPagerState(pager) }
+    // ключи страниц — по videoId (с номером вхождения на случай дублей), а не по индексу
+    val pageKeys = remember(queue) {
+        val seen = HashMap<String, Int>()
+        queue.map { t -> "${t.videoId}#${seen.merge(t.videoId, 1, Int::plus)}" }
+    }
+    // Идентичность текущей страницы: волна обрезает историю спереди, поэтому при смене трека индекс и размер очереди
+    // могут не измениться (а LazyLayout сам «приклеивает» pager к ключу старой страницы). Синхронизируем по ключу.
+    val currentKey by rememberUpdatedState(pageKeys.getOrNull(index) ?: "extra#$index")
     val currentIndex by rememberUpdatedState(index)
     val currentPageCount by rememberUpdatedState(pageCount)
     val currentQueueSize by rememberUpdatedState(queue.size)
+    val currentKeys by rememberUpdatedState(pageKeys)
     // true, пока прокрутку начал палец пользователя (а не программная синхронизация с очередью)
     val userDrag = remember { booleanArrayOf(false) }
 
     LaunchedEffect(pager) {
         pager.interactionSource.interactions.collect { if (it is androidx.compose.foundation.interaction.DragInteraction.Start) userDrag[0] = true }
     }
-    // Программная синхронизация: страница всегда доводится до целой. Любое изменение индекса или размера очереди
-    // (волна дописывает/обрезает очередь прямо во время анимации) перезапускает довод от текущего дробного положения.
+    // Программная синхронизация: страница всегда доводится до целой и соответствует текущему треку. Любое изменение
+    // ключа трека, индекса или размера очереди (волна дописывает/обрезает очередь прямо во время анимации)
+    // перезапускает довод от текущего дробного положения.
     LaunchedEffect(pager) {
-        snapshotFlow { currentIndex to currentPageCount }.collectLatest { (target, _) ->
+        var shownKey: String? = null
+        snapshotFlow { Triple(currentKey, currentIndex, currentPageCount) }.collectLatest { (key, target, _) ->
             if (userDrag[0] && pager.isScrollInProgress) return@collectLatest // палец ведёт — не мешаем
+            // страница, которую показывали, исчезла из очереди (очередь заменена целиком) — без «пролистывания» чужих обложек
+            val replaced = shownKey != null && shownKey !in currentKeys
+            shownKey = key
+            if (replaced) {
+                withContext(NonCancellable) { pager.scrollToPage(target) }
+                return@collectLatest
+            }
             if (pager.currentPage != target || pager.currentPageOffsetFraction != 0f) pager.animateScrollToPage(target)
             if (pager.currentPage != target || pager.currentPageOffsetFraction != 0f) {
                 withContext(NonCancellable) { pager.scrollToPage(target) }
@@ -372,11 +390,6 @@ internal fun CoverPager(
                 }
             }
         }
-    }
-    // ключи страниц — по videoId (с номером вхождения на случай дублей), а не по индексу
-    val pageKeys = remember(queue) {
-        val seen = HashMap<String, Int>()
-        queue.map { t -> "${t.videoId}#${seen.merge(t.videoId, 1, Int::plus)}" }
     }
     HorizontalPager(
         state = pager,

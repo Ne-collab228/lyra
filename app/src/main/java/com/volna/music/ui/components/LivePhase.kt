@@ -76,6 +76,8 @@ fun rememberLivePhase(playing: Boolean): State<Float> {
     return remember(clock, speed) { IntegratedPhase(clock, speed) }
 }
 
+internal val ZeroBoost: () -> Float = { 0f }
+
 private val Pink = Color(0xFFFF5FA2)
 private val Orange = Color(0xFFFF9F43)
 private val Teal = Color(0xFF2EE6C5)
@@ -92,8 +94,12 @@ fun WaveBlobs(
     phase: State<Float>,
     modifier: Modifier = Modifier,
     accent: CoverAccent? = LocalCoverAccent.current,
+    /** Играет ли именно волна: цвет обложки показываем и на паузе (карточка «помнит» трек), без волны — фирменные цвета. */
+    tinted: Boolean = playing,
+    /** Короткий всплеск активности (реакция на лайк), 0..1; читается в draw. */
+    boost: () -> Float = ZeroBoost,
 ) {
-    val tintTarget = if (playing && accent != null) 0.8f else 0f
+    val tintTarget = if (tinted && accent != null) 0.8f else 0f
     val tint by animateFloatAsState(tintTarget, tween(Motion.Ambient), label = "blobTint")
     val a1 by animateColorAsState(accent?.primary ?: Pink, tween(Motion.Ambient), label = "blobA1")
     val a2 by animateColorAsState(accent?.secondary ?: Orange, tween(Motion.Ambient), label = "blobA2")
@@ -109,13 +115,14 @@ fun WaveBlobs(
             val c1 = lerp(Orange, a2, t)
             val c2 = lerp(Teal, a2, t * 0.5f)
             val c3 = lerp(Violet, a1, t * 0.7f)
-            val breathe = 1f + (0.04f + 0.05f * energy) * sin(p * 3f)
+            val bst = boost()
+            val breathe = (1f + (0.04f + 0.05f * energy) * sin(p * 3f)) * (1f + 0.18f * bst)
             fun blob(color: Color, fx: Int, fy: Int, px: Float, py: Float, rx: Float, ry: Float, r: Float, a: Float) {
                 val c = Offset(w * (0.5f + rx * sin(p * fx + px)), h * (0.5f + ry * cos(p * fy + py)))
                 val radius = w * r * breathe
                 drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a), Color.Transparent), c, radius), radius, c)
             }
-            val a = 0.62f
+            val a = (0.62f + 0.3f * bst).coerceAtMost(0.95f)
             blob(c0, 1, 2, 0.0f, 0.4f, 0.34f, 0.30f, 0.50f, a)
             blob(c1, 2, 1, 1.7f, 2.2f, 0.36f, 0.32f, 0.46f, a * 0.9f)
             blob(c2, 1, 3, 3.1f, 0.9f, 0.30f, 0.28f, 0.40f, a * 0.7f)
