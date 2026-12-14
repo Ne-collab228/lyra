@@ -61,7 +61,7 @@
 
 ## Для разработчиков
 
-Kotlin, Jetpack Compose, Hilt, Media3 (ExoPlayer), Room, DataStore, OkHttp, Coil. Каталог и аккаунт — через InnerTube API YouTube Music, потоки — собственная цепочка клиентов с запасным [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL‑3.0).
+Kotlin, Jetpack Compose, Hilt, Media3 (ExoPlayer), Room, DataStore, OkHttp, Coil. Каталог и аккаунт — через InnerTube API YouTube Music, потоки — собственная цепочка клиентов с запасным [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor). Лицензия: [GPL‑3.0](LICENSE).
 
 - `./gradlew assembleDebug` — отладочная сборка.
 - `./gradlew testDebugUnitTest` — тесты, включая симуляцию «Моей волны» и скриншот‑тесты экранов.
