@@ -315,9 +315,11 @@ fun TrackRow(
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(
-                track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            // в списке прокручивается только текущий трек: бегущие строки во всех строках отвлекали бы
+            ScrollingText(
+                track.title, style = MaterialTheme.typography.titleMedium,
                 color = if (isCurrent) MaterialTheme.volna.accentText else MaterialTheme.colorScheme.onSurface,
+                active = isCurrent,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (downloadStatus != null) {

@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.player
 
+import com.volna.music.ui.components.ScrollingText
 import androidx.compose.animation.AnimatedContent
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collectLatest
@@ -444,20 +445,19 @@ private fun TrackInfo(ui: PlayerUi, cb: PlayerCallbacks, direction: Int = 1) {
                 targetState = t?.title ?: "Ничего не играет",
                 transitionSpec = { trackTextTransition(direction) }, label = "title",
             ) { title ->
-                Text(
+                ScrollingText(
                     title, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold),
-                    color = c.onMedia, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = c.onMedia,
                 )
             }
             AnimatedContent(
                 targetState = t?.artistsDisplay?.ifBlank { null } ?: if (t?.isVideo == true) "Видео YouTube" else " ",
                 transitionSpec = { trackTextTransition(direction) }, label = "artist",
             ) { artist ->
-                Text(
+                ScrollingText(
                     artist,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                     color = c.onMediaVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable(enabled = t?.artists?.any { it.id != null } == true, onClick = cb.openArtist),
                 )
             }

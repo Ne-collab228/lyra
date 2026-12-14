@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.player
 
+import com.volna.music.ui.components.ScrollingText
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -283,7 +284,7 @@ fun LyricsSheetContent(
     run {
         Column(modifier.fillMaxHeight(0.92f).navigationBarsPadding()) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-                Text(ui.track?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.volna.onMedia, maxLines = 1)
+                ScrollingText(ui.track?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.volna.onMedia)
                 Text(ui.track?.artistsText ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.volna.onMediaVariant, maxLines = 1)
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {

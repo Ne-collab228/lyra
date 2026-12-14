@@ -7,7 +7,7 @@
 - `main` — последняя выпущенная версия + README-витрина. Работа — в `claude/youtube-music-app-wbslzi`. После каждого выпуска APK обновлять `main` (пользователь согласен).
 - Старый репозиторий `Ne-collab228/volna-music` — удаляет сам пользователь (удаление и смену видимости отсюда делать нельзя: прокси запрещает settings writes). Локально он остался remote `volna-old`.
 - Ветки с незавершённой работой по волне: `wip/wave-liked-only`, `wip/wave-session-taste` (не проверены; агент менял `SimulationTest.kt`/`WaveTestKit.kt` — проверить, что пороги не смягчены).
-- Приложение: Lyra, applicationId `com.volna.music`, выпущена **0.2.1 (versionCode 3)**. Следующая — 0.2.2 (versionCode 4).
+- Приложение: Lyra, applicationId `com.volna.music`, выпущена **0.2.3 (versionCode 5)**. Следующая — 0.2.4 (versionCode 6).
 - Ключ подписи — **только локально** в `keystore/` (в git его нет и быть не должно). Если окружение пересоздано и ключа нет — сказать пользователю ДО сборки релиза (новый ключ = переустановка с потерей скачанного). Ключ (volna-release.jks + keystore.properties) отправлен пользователю 13.12 — если локально пропал, попросить пользователя прислать оба файла и положить в keystore/
 - Сборка: `export ANDROID_HOME=/opt/android-sdk; ./gradlew assembleDebug testDebugUnitTest --max-workers=2`; релиз: `assembleRelease` + `scripts/check-release-apk.sh`. Никогда `./gradlew --stop` и не убивать java-процессы. Roborazzi в режиме записи перезаписывает `docs/screenshots`.
 
@@ -95,3 +95,9 @@
 - Тесты: 622, красные 2 новых теста волны (`phonkSessionNeverGetsChristmasOrAlienChartHits` — чуждый хит 3/360 при ≤1; `threeEarlySkipsOfAStyleMakeTheWaveLeaveIt` — 22% при ≤20%). `tasteDriftRecovers` и `hitRateBeatsRandom…` теперь зелёные.
 - **Релиз на GitHub создать отсюда нельзя** (403: releases запрещены для этой сессии). Текст релиза: `docs/releases/0.2.2.md`; README ссылается на /releases/latest — пользователь создаёт релиз v0.2.2 сам и прикладывает APK.
 - Не сделано: ducking призрака кроссфейда (нужно своё управление аудиофокусом); треки 18+/Premium.
+
+## Итог 14.12 (вечер, локальная сессия на Windows)
+- Выпущена **Lyra 0.2.3 (versionCode 5)**: бегущая строка для длинных названий — компонент `ui/components/Marquee.kt` (`ScrollingText`, `basicMarquee`), используется в полном плеере (название + артист), мини-плеере (выключается, пока раскрыт плеер), шапке текста песни, меню трека и в `TrackRow` только для текущего трека. Уважает `LocalMotionEnabled`. Ревью Sonnet ×2 — блокеров нет.
+- Мелочи из ревью, оставлены как есть: в `TrackRow` бегут все строки с `isCurrent` (дубли одного videoId в списке, текущий трек дважды в очереди); при паузе строка текущего трека тоже бежит.
+- Локальная сборка на Windows: SDK `C:/Users/user/Tools/apkbuild/sdk` (поставлены `platforms;android-37.1`, `build-tools;37.0.0`), JDK 17 `C:/Users/user/Tools/apkbuild/jdk/jdk-17.0.21+9`, `local.properties` с `sdk.dir`. Ключ подписи лежит локально в `keystore/` (отпечаток SHA-256 A8:42:37:…:DF:05:B1 совпадает с 0.2.2).
+
