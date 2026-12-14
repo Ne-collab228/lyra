@@ -9,6 +9,7 @@
 - Ветки с незавершённой работой по волне: `wip/wave-liked-only`, `wip/wave-session-taste` (не проверены; агент менял `SimulationTest.kt`/`WaveTestKit.kt` — проверить, что пороги не смягчены).
 - Приложение: Lyra, applicationId `com.volna.music`, выпущена **0.2.1 (versionCode 3)**. Следующая — 0.2.2 (versionCode 4).
 - Ключ подписи — **только локально** в `keystore/` (в git его нет и быть не должно). Если окружение пересоздано и ключа нет — сказать пользователю ДО сборки релиза (новый ключ = переустановка с потерей скачанного). Ключ (volna-release.jks + keystore.properties) отправлен пользователю 13.12 — если локально пропал, попросить пользователя прислать оба файла и положить в keystore/
+- Память сборки (решение пользователя 14.12): Gradle `-Xmx4g`, Metaspace 1g, тесты по 2g. **Одновременно не больше двух агентов со сборкой** (иначе не влезает в 15 ГБ контейнера; ядер 4).
 - Сборка: `export ANDROID_HOME=/opt/android-sdk; ./gradlew assembleDebug testDebugUnitTest --max-workers=2`; релиз: `assembleRelease` + `scripts/check-release-apk.sh`. Никогда `./gradlew --stop` и не убивать java-процессы. Roborazzi в режиме записи перезаписывает `docs/screenshots`.
 
 ## Правила пользователя
