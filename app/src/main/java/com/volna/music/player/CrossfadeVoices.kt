@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 
 internal const val CF_TAG = "Crossfade"
+internal const val SYNC_TOLERANCE_MS = 100L
 
 /**
  * Уходящий голос кроссфейда: второй ExoPlayer («призрак»). Заранее прогревается на тот же трек и позицию,
@@ -59,10 +60,23 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
     val positionMs: Long get() = player?.currentPosition ?: 0L
     val isPlaying: Boolean get() = player?.isPlaying == true
 
+    /**
+     * Запуск уходящего голоса. Если он уже играет (запущен заранее, пока основной ещё звучал) — не трогаем:
+     * повторный seek дал бы паузу. Перемотка только при расхождении > [SYNC_TOLERANCE_MS].
+     */
     fun start(positionMs: Long) {
-        Log.d(CF_TAG, "ghost: start с ${positionMs}мс")
-        p().apply { seekTo(positionMs.coerceAtLeast(0)); volume = 1f; play() }
+        val pl = p()
+        val target = positionMs.coerceAtLeast(0)
+        Log.d(CF_TAG, "ghost: start с ${target}мс (сейчас ${pl.currentPosition}мс, играет=${pl.isPlaying})")
+        if (!pl.isPlaying || kotlin.math.abs(pl.currentPosition - target) > SYNC_TOLERANCE_MS) pl.seekTo(target)
+        pl.volume = 1f
+        pl.play()
     }
+
+    /** Реально звучит и позиция сдвинулась с [fromMs] (не застрял на буферизации после seek). */
+    fun isAudible(fromMs: Long): Boolean = isPlaying && positionMs > fromMs
+
+    fun seekTo(positionMs: Long) { player?.seekTo(positionMs.coerceAtLeast(0)) }
 
     fun setVolume(v: Float) { player?.volume = v }
     fun pause() { player?.pause() }

@@ -41,6 +41,11 @@ internal class CrossfadeCoordinator(
     private var starting = false
     private var warmedFor: String? = null
     private var tailMs = 0L
+    // Фаза 1 перехода: призрак запущен, основной ещё звучит с громкостью 1; ждём, пока призрак реально зазвучит.
+    private var pending = false
+    private var pendingFade = 0L
+    private var pendingFrom = 0L
+    private var pendingSince = 0L
 
     /** Переход идёт (ожидание входящего или затухание). */
     val isActive get() = engine.isActive
@@ -63,7 +68,7 @@ internal class CrossfadeCoordinator(
 
     /** Вызывается тикером (~250 мс) во время воспроизведения. */
     fun maybeStart() {
-        if (engine.isActive) return
+        if (engine.isActive || pending) return
         val sec = seconds()
         if (sec <= 0 || !main.isPlaying) return
         if (main.repeatMode == Player.REPEAT_MODE_ONE || main.pauseAtEndOfMediaItems) return
@@ -102,9 +107,44 @@ internal class CrossfadeCoordinator(
         if (played > 0) onGhostTail(played)
     }
 
+    /** Фаза 1: запускаем призрак с упреждением; основной НЕ трогаем — уходящий трек звучит без разрыва. */
     private fun start(fade: Long, pos: Long) {
+        pendingFade = fade
+        pendingSince = clock.elapsedRealtime()
+        val target = pos + GHOST_LEAD_MS
+        pendingFrom = if (ghost.positionMs in (target - SYNC_TOLERANCE_MS)..target) ghost.positionMs - 1 else target - 1
+        Log.d(CF_TAG, "старт фазы 1: призрак с ${target}мс, основной пока звучит (pos=${pos}мс, fade=${fade}мс)")
+        pending = true
+        ghost.start(target)
+        handler.removeCallbacks(pendingTick)
+        handler.postDelayed(pendingTick, PENDING_TICK_MS)
+    }
+
+    private val pendingTick = object : Runnable {
+        override fun run() {
+            if (!pending) return
+            val left = main.duration - main.currentPosition
+            when {
+                ghost.error != null || clock.elapsedRealtime() - pendingSince > PENDING_TIMEOUT_MS || left < 300 -> {
+                    Log.w(CF_TAG, "призрак не зазвучал вовремя — обычный переход в конце трека")
+                    pending = false
+                    ghost.stop()
+                    warmedFor = null
+                }
+                ghost.isAudible(pendingFrom) && main.isPlaying -> commit()
+                else -> handler.postDelayed(this, PENDING_TICK_MS)
+            }
+        }
+    }
+
+    /** Фаза 2: призрак звучит — теперь основной уходит на следующий трек с громкостью 0. */
+    private fun commit() {
+        pending = false
+        val pos = main.currentPosition
+        val fade = minOf(pendingFade, main.duration - pos).coerceAtLeast(CrossfadePlanner.MIN_FADE_MS)
+        if (kotlin.math.abs(ghost.positionMs - pos) > SYNC_TOLERANCE_MS) ghost.seekTo(pos)
         tailMs = (main.duration - pos).coerceAtLeast(0)
-        Log.d(CF_TAG, "старт: fade=${fade}мс pos=${pos}мс; призрак играет с pos, входящий заходит с громкостью 0")
+        Log.d(CF_TAG, "старт: призрак звучит (${ghost.positionMs}мс), основной pos=${pos}мс → следующий, громкость 0")
         main.volume = 0f
         starting = true
         try {
@@ -118,6 +158,8 @@ internal class CrossfadeCoordinator(
 
     fun cancel(reason: String) {
         val wasActive = engine.isActive
+        pending = false
+        handler.removeCallbacks(pendingTick)
         if (wasActive) Log.d(CF_TAG, "отмена перехода: $reason")
         engine.cancel()
         if (wasActive) reportTail()
@@ -135,6 +177,7 @@ internal class CrossfadeCoordinator(
 
     fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
         val now = clock.elapsedRealtime()
+        if (!playWhenReady && pending) cancel("пауза до старта перехода")
         if (playWhenReady) {
             engine.resume(now)
             if (engine.isActive) { handler.removeCallbacks(fadeTick); handler.postDelayed(fadeTick, FADE_TICK_MS) }
@@ -156,7 +199,7 @@ internal class CrossfadeCoordinator(
      * «вырубался за 6 с до конца», следующий начинался сразу. Поэтому реагируем только на реальные причины.
      */
     fun onDiscontinuity(reason: Int) {
-        if (starting || !engine.isActive) return
+        if (starting || !(engine.isActive || pending)) return
         when (reason) {
             Player.DISCONTINUITY_REASON_SEEK, Player.DISCONTINUITY_REASON_SKIP, Player.DISCONTINUITY_REASON_REMOVE ->
                 cancel("перемотка/разрыв позиции (reason=$reason)")
@@ -169,6 +212,7 @@ internal class CrossfadeCoordinator(
 
     fun release() {
         handler.removeCallbacks(fadeTick)
+        handler.removeCallbacks(pendingTick)
         ghost.release()
     }
 
@@ -176,5 +220,9 @@ internal class CrossfadeCoordinator(
         const val WARM_AHEAD_MS = 5_000L
         const val LATE_START_TOLERANCE_MS = 1_000L
         const val FADE_TICK_MS = 40L
+        const val PENDING_TICK_MS = 20L
+        const val PENDING_TIMEOUT_MS = 800L
+        /** Упреждение позиции призрака на запуск и задержку вывода. */
+        const val GHOST_LEAD_MS = 60L
     }
 }
