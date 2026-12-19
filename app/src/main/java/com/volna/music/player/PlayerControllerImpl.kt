@@ -139,7 +139,10 @@ class PlayerControllerImpl @Inject constructor(
     /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
     val sessionPlayer: Player = SessionPlayer(player)
 
-    private val audioRoute = AudioRouteMonitor(context) { publish() }
+    private val audioRoute: AudioRouteMonitor = AudioRouteMonitor(context) {
+        DiagLog.d("Route", "маршрут звука изменился: ${audioRoute.current()}")
+        publish()
+    }
 
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -193,7 +196,25 @@ class PlayerControllerImpl @Inject constructor(
         },
     )
 
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            safely(TAG) {
+                val busy = player.playWhenReady || player.isPlaying
+                if (player.mediaItemCount > 0 && busy) {
+                    DiagLog.d("Beat", "main: ${DiagLog.stateName(player.playbackState)} play=${player.isPlaying} pwr=${player.playWhenReady} " +
+                        "pos=${player.currentPosition} buf=${player.bufferedPosition} vol=${player.volume} " +
+                        "i=${player.currentMediaItemIndex}/${player.mediaItemCount} ghost=${ghost.isPlaying}@${ghost.positionMs} " +
+                        "online=${network.isOnline.value}")
+                }
+            }
+            mainHandler.postDelayed(this, if (player.playWhenReady) 2000L else 10_000L)
+        }
+    }
+
     init {
+        DiagLog.init(context)
+        DiagLog.attach(player, "main")
+        mainHandler.postDelayed(heartbeat, 2000L)
         player.addListener(PlayerListener())
         audioRoute.start()
         scope.launch { downloads.downloads.collect { list -> safely(TAG) {
@@ -203,7 +224,7 @@ class PlayerControllerImpl @Inject constructor(
         scope.launch { bus.events.collect { e -> safely(TAG) { onBusEvent(e) } } }
         // синк с аккаунтом/ответ next/оценки из других мест меняют хранилище → обновляем состояние и кнопки уведомления
         scope.launch { likeStore.statuses.drop(1).collect { safely(TAG) { publish() } } }
-        scope.launch { network.isOnline.collect { online -> safely(TAG) { if (online) feeder.refill() } } }
+        scope.launch { network.isOnline.collect { online -> safely(TAG) { DiagLog.d("Net", "онлайн=$online"); if (online) feeder.refill() } } }
         scope.launch { sleepTimer.fired.collect { safely(TAG) { player.pause() } } }
         scope.launch { sleepTimer.state.map { it is SleepTimerState.EndOfTrack }.distinctUntilChanged()
             .collect { eot -> safely(TAG) { player.pauseAtEndOfMediaItems = eot } } }

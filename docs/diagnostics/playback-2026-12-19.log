@@ -1,0 +1,1462 @@
+12-19 17:14:41.345 D/Diag: === запуск процесса, журнал включён ===
+12-19 17:14:41.372 D/Net: онлайн=true
+12-19 17:14:41.953 D/Player: [main - pos=0мс] audioSessionId=3929
+12-19 17:14:41.974 D/Route: маршрут звука изменился: AudioOutput(name=Динамик телефона, kind=SPEAKER)
+12-19 17:14:41.997 D/Player: [main 94c8J3OQJco pos=28504мс] смена трека → 94c8J3OQJco причина=очередь изменилась
+12-19 17:14:42.269 D/Player: [main 94c8J3OQJco pos=28504мс] оценка канала=3200 кбит/с
+12-19 17:14:42.779 D/Route: маршрут звука изменился: AudioOutput(name=Динамик телефона, kind=SPEAKER)
+12-19 17:14:43.310 D/Route: маршрут звука изменился: AudioOutput(name=Динамик телефона, kind=SPEAKER)
+12-19 17:14:45.402 D/Player: [main 94c8J3OQJco pos=28504мс] состояние=BUFFERING
+12-19 17:14:45.403 D/Player: [main 94c8J3OQJco pos=28504мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:14:45.490 D/Player: [main 94c8J3OQJco pos=28504мс] загрузка=true
+12-19 17:14:46.107 D/Player: [main 94c8J3OQJco pos=28524мс] состояние=READY
+12-19 17:14:46.109 D/Player: [main 94c8J3OQJco pos=28524мс] isPlaying=true
+12-19 17:14:46.271 D/Player: [main 94c8J3OQJco pos=28524мс] загрузка=false
+12-19 17:14:46.885 D/Player: [main 94c8J3OQJco pos=28855мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:14:46.887 D/Player: [main 94c8J3OQJco pos=28855мс] isPlaying=false
+12-19 17:14:47.421 D/Player: [main 94c8J3OQJco pos=28864мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:14:47.424 D/Player: [main 94c8J3OQJco pos=28864мс] isPlaying=true
+12-19 17:14:48.503 D/Player: [main 94c8J3OQJco pos=29936мс] загрузка=true
+12-19 17:14:48.505 D/Player: [main 94c8J3OQJco pos=29936мс] загрузка=false
+12-19 17:14:50.502 D/Player: [main 94c8J3OQJco pos=32088мс] загрузка=true
+12-19 17:14:50.503 D/Player: [main 94c8J3OQJco pos=32099мс] загрузка=false
+12-19 17:14:52.468 D/Player: [main 94c8J3OQJco pos=34132мс] загрузка=true
+12-19 17:14:52.470 D/Player: [main 94c8J3OQJco pos=34152мс] загрузка=false
+12-19 17:14:53.381 D/Beat: main: READY play=true pwr=true pos=35014 buf=80978 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:14:54.471 D/Player: [main 94c8J3OQJco pos=36131мс] загрузка=true
+12-19 17:14:54.473 D/Player: [main 94c8J3OQJco pos=36153мс] загрузка=false
+12-19 17:14:55.401 D/Beat: main: READY play=true pwr=true pos=37007 buf=83021 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:14:56.440 D/Player: [main 94c8J3OQJco pos=38126мс] загрузка=true
+12-19 17:14:56.449 D/Player: [main 94c8J3OQJco pos=38126мс] загрузка=false
+12-19 17:14:57.405 D/Beat: main: READY play=true pwr=true pos=38976 buf=85088 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:14:58.639 D/Player: [main 94c8J3OQJco pos=40324мс] загрузка=true
+12-19 17:14:58.653 D/Player: [main 94c8J3OQJco pos=40337мс] загрузка=false
+12-19 17:14:59.405 D/Beat: main: READY play=true pwr=true pos=40880 buf=87154 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:00.569 D/Player: [main 94c8J3OQJco pos=42249мс] загрузка=true
+12-19 17:15:00.584 D/Player: [main 94c8J3OQJco pos=42264мс] загрузка=false
+12-19 17:15:01.416 D/Beat: main: READY play=true pwr=true pos=43093 buf=89198 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:02.564 D/Player: [main 94c8J3OQJco pos=44241мс] загрузка=true
+12-19 17:15:02.573 D/Player: [main 94c8J3OQJco pos=44253мс] загрузка=false
+12-19 17:15:03.427 D/Beat: main: READY play=true pwr=true pos=45108 buf=91171 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:04.575 D/Player: [main 94c8J3OQJco pos=46244мс] загрузка=true
+12-19 17:15:04.577 D/Player: [main 94c8J3OQJco pos=46256мс] загрузка=false
+12-19 17:15:05.439 D/Beat: main: READY play=true pwr=true pos=47109 buf=93238 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:06.572 D/Player: [main 94c8J3OQJco pos=48243мс] загрузка=true
+12-19 17:15:06.574 D/Player: [main 94c8J3OQJco pos=48243мс] загрузка=false
+12-19 17:15:07.441 D/Beat: main: READY play=true pwr=true pos=49092 buf=95304 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:08.784 D/Player: [main 94c8J3OQJco pos=50465мс] загрузка=true
+12-19 17:15:08.793 D/Player: [main 94c8J3OQJco pos=50472мс] загрузка=false
+12-19 17:15:09.450 D/Beat: main: READY play=true pwr=true pos=51035 buf=97324 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:10.764 D/Player: [main 94c8J3OQJco pos=52448мс] загрузка=true
+12-19 17:15:10.773 D/Player: [main 94c8J3OQJco pos=52456мс] загрузка=false
+12-19 17:15:11.463 D/Beat: main: READY play=true pwr=true pos=53030 buf=99414 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:12.744 D/Player: [main 94c8J3OQJco pos=54426мс] загрузка=true
+12-19 17:15:12.746 D/Player: [main 94c8J3OQJco pos=54430мс] загрузка=false
+12-19 17:15:13.476 D/Beat: main: READY play=true pwr=true pos=54989 buf=101342 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:14.691 D/Player: [main 94c8J3OQJco pos=56376мс] загрузка=true
+12-19 17:15:14.707 D/Player: [main 94c8J3OQJco pos=56390мс] загрузка=false
+12-19 17:15:15.488 D/Beat: main: READY play=true pwr=true pos=56949 buf=103408 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:16.952 D/Player: [main 94c8J3OQJco pos=58628мс] загрузка=true
+12-19 17:15:16.953 D/Player: [main 94c8J3OQJco pos=58639мс] загрузка=false
+12-19 17:15:17.501 D/Beat: main: READY play=true pwr=true pos=59186 buf=105451 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:18.915 D/Player: [main 94c8J3OQJco pos=60592мс] загрузка=true
+12-19 17:15:18.917 D/Player: [main 94c8J3OQJco pos=60602мс] загрузка=false
+12-19 17:15:19.513 D/Beat: main: READY play=true pwr=true pos=61182 buf=107541 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:20.865 D/Player: [main 94c8J3OQJco pos=62558мс] загрузка=true
+12-19 17:15:20.879 D/Player: [main 94c8J3OQJco pos=62574мс] загрузка=false
+12-19 17:15:21.527 D/Beat: main: READY play=true pwr=true pos=63154 buf=109585 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:23.144 D/Player: [main 94c8J3OQJco pos=64834мс] загрузка=true
+12-19 17:15:23.159 D/Player: [main 94c8J3OQJco pos=64855мс] загрузка=false
+12-19 17:15:23.540 D/Beat: main: READY play=true pwr=true pos=65152 buf=111558 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:24.887 D/Player: [main 94c8J3OQJco pos=66572мс] загрузка=true
+12-19 17:15:24.889 D/Player: [main 94c8J3OQJco pos=66584мс] загрузка=false
+12-19 17:15:25.553 D/Beat: main: READY play=true pwr=true pos=67147 buf=113625 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:27.134 D/Player: [main 94c8J3OQJco pos=68827мс] загрузка=true
+12-19 17:15:27.152 D/Player: [main 94c8J3OQJco pos=68846мс] загрузка=false
+12-19 17:15:27.566 D/Beat: main: READY play=true pwr=true pos=69157 buf=115691 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:29.162 D/Player: [main 94c8J3OQJco pos=70849мс] загрузка=true
+12-19 17:15:29.164 D/Player: [main 94c8J3OQJco pos=70859мс] загрузка=false
+12-19 17:15:29.578 D/Beat: main: READY play=true pwr=true pos=71160 buf=117735 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:31.158 D/Player: [main 94c8J3OQJco pos=72850мс] загрузка=true
+12-19 17:15:31.160 D/Player: [main 94c8J3OQJco pos=72853мс] загрузка=false
+12-19 17:15:31.591 D/Beat: main: READY play=true pwr=true pos=73148 buf=119778 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:33.139 D/Player: [main 94c8J3OQJco pos=74828мс] загрузка=true
+12-19 17:15:33.142 D/Player: [main 94c8J3OQJco pos=74828мс] загрузка=false
+12-19 17:15:33.155 D/Player: [main 94c8J3OQJco pos=74838мс] загрузка=true
+12-19 17:15:33.227 D/Player: [main 94c8J3OQJco pos=74884мс] загрузка=false
+12-19 17:15:33.603 D/Beat: main: READY play=true pwr=true pos=75170 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:35.619 D/Beat: main: READY play=true pwr=true pos=77170 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:37.630 D/Beat: main: READY play=true pwr=true pos=79145 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:39.643 D/Beat: main: READY play=true pwr=true pos=81090 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:41.647 D/Beat: main: READY play=true pwr=true pos=83072 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:43.659 D/Beat: main: READY play=true pwr=true pos=85323 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:45.672 D/Beat: main: READY play=true pwr=true pos=87344 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:47.685 D/Beat: main: READY play=true pwr=true pos=89358 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:49.697 D/Beat: main: READY play=true pwr=true pos=91351 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:51.699 D/Beat: main: READY play=true pwr=true pos=93338 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:53.707 D/Beat: main: READY play=true pwr=true pos=95345 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:55.714 D/Beat: main: READY play=true pwr=true pos=97338 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:57.722 D/Beat: main: READY play=true pwr=true pos=99341 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:15:59.729 D/Beat: main: READY play=true pwr=true pos=101343 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:16:01.742 D/Beat: main: READY play=true pwr=true pos=103314 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:16:03.755 D/Beat: main: READY play=true pwr=true pos=105311 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:16:05.768 D/Beat: main: READY play=true pwr=true pos=107286 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:16:07.781 D/Beat: main: READY play=true pwr=true pos=109256 buf=120294 vol=1.0 i=14/105 ghost=false@0 online=true
+12-19 17:16:07.832 D/Crossfade: прогрев призрака: 94c8J3OQJco, старт перехода на 114294мс из 120294мс, fade=6000мс
+12-19 17:16:07.832 D/Crossfade: ghost: warm 94c8J3OQJco с 114294мс
+12-19 17:16:07.837 D/Player: [ghost 94c8J3OQJco pos=114294мс] смена трека → 94c8J3OQJco причина=очередь изменилась
+12-19 17:16:07.838 D/Player: [ghost 94c8J3OQJco pos=114294мс] состояние=BUFFERING
+12-19 17:16:07.838 D/Crossfade: ghost: состояние=BUFFERING pos=114294
+12-19 17:16:07.853 D/Player: [ghost 94c8J3OQJco pos=114294мс] audioSessionId=3937
+12-19 17:16:07.855 D/Player: [ghost 94c8J3OQJco pos=114294мс] загрузка=true
+12-19 17:16:08.023 D/Player: [ghost 94c8J3OQJco pos=114294мс] загрузка=false
+12-19 17:16:08.073 D/Player: [ghost 94c8J3OQJco pos=114294мс] состояние=READY
+12-19 17:16:08.074 D/Crossfade: ghost: состояние=READY pos=114294
+12-19 17:16:09.787 D/Beat: main: READY play=true pwr=true pos=111251 buf=120294 vol=1.0 i=14/105 ghost=false@114294 online=true
+12-19 17:16:11.799 D/Beat: main: READY play=true pwr=true pos=113239 buf=120294 vol=1.0 i=14/105 ghost=false@114294 online=true
+12-19 17:16:12.861 D/Crossfade: старт фазы 1: призрак с 114430мс, основной пока звучит (pos=114370мс, fade=5924мс)
+12-19 17:16:12.862 D/Crossfade: ghost: start с 114430мс (сейчас 114294мс, играет=false)
+12-19 17:16:12.863 D/Player: [ghost 94c8J3OQJco pos=114430мс] разрыв позиции 0:114294 → 0:114430 причина=seek
+12-19 17:16:12.863 D/Player: [ghost 94c8J3OQJco pos=114430мс] состояние=BUFFERING
+12-19 17:16:12.863 D/Crossfade: ghost: состояние=BUFFERING pos=114430
+12-19 17:16:12.864 D/Player: [ghost 94c8J3OQJco pos=114430мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:16:12.964 D/Player: [ghost 94c8J3OQJco pos=114438мс] состояние=READY
+12-19 17:16:12.964 D/Crossfade: ghost: состояние=READY pos=114438
+12-19 17:16:12.965 D/Player: [ghost 94c8J3OQJco pos=114438мс] isPlaying=true
+12-19 17:16:12.997 D/Player: [ghost 94c8J3OQJco pos=114654мс] разрыв позиции 0:114438 → 0:114654 причина=seek
+12-19 17:16:12.997 D/Player: [ghost 94c8J3OQJco pos=114654мс] состояние=BUFFERING
+12-19 17:16:12.997 D/Crossfade: ghost: состояние=BUFFERING pos=114654
+12-19 17:16:12.998 D/Player: [ghost 94c8J3OQJco pos=114654мс] isPlaying=false
+12-19 17:16:12.998 D/Crossfade: старт: призрак звучит (114654мс), основной pos=114654мс → следующий, громкость 0
+12-19 17:16:12.999 D/Player: [main oW-xd55BrAA pos=0мс] разрыв позиции 14:114654 → 15:0 причина=seek
+12-19 17:16:13.002 D/Player: [main oW-xd55BrAA pos=0мс] смена трека → oW-xd55BrAA причина=перемотка/пропуск
+12-19 17:16:13.007 D/Player: [main oW-xd55BrAA pos=0мс] состояние=BUFFERING
+12-19 17:16:13.010 D/Player: [main oW-xd55BrAA pos=0мс] isPlaying=false
+12-19 17:16:13.016 D/Crossfade: ghost: start с 114654мс (сейчас 114654мс, играет=false)
+12-19 17:16:13.017 D/Player: [ghost 94c8J3OQJco pos=114654мс] разрыв позиции 0:114654 → 0:114654 причина=seek
+12-19 17:16:13.088 D/Player: [main oW-xd55BrAA pos=0мс] разрыв позиции 15:0 → 15:0 причина=seek-поправка
+12-19 17:16:13.088 D/Crossfade: разрыв позиции reason=2 игнорируем (поправка после нашей перемотки)
+12-19 17:16:13.090 D/Player: [main oW-xd55BrAA pos=0мс] загрузка=true
+12-19 17:16:13.252 D/Player: [main oW-xd55BrAA pos=10мс] состояние=READY
+12-19 17:16:13.255 D/Player: [main oW-xd55BrAA pos=10мс] isPlaying=true
+12-19 17:16:13.256 D/Crossfade: входящий зазвучал — затухание
+12-19 17:16:13.306 D/Player: [ghost 94c8J3OQJco pos=114670мс] состояние=READY
+12-19 17:16:13.306 D/Crossfade: ghost: состояние=READY pos=114670
+12-19 17:16:13.307 D/Player: [ghost 94c8J3OQJco pos=114670мс] isPlaying=true
+12-19 17:16:13.390 D/Player: [main oW-xd55BrAA pos=10мс] загрузка=false
+12-19 17:16:13.803 D/Beat: main: READY play=true pwr=true pos=23 buf=46635 vol=0.14211434 i=15/105 ghost=true@114952 online=true
+12-19 17:16:15.233 D/Player: [main oW-xd55BrAA pos=1817мс] загрузка=true
+12-19 17:16:15.240 D/Player: [main oW-xd55BrAA pos=1833мс] загрузка=false
+12-19 17:16:15.815 D/Beat: main: READY play=true pwr=true pos=2399 buf=48679 vol=0.64349854 i=15/105 ghost=true@117019 online=true
+12-19 17:16:17.197 D/Player: [main oW-xd55BrAA pos=3787мс] загрузка=true
+12-19 17:16:17.199 D/Player: [main oW-xd55BrAA pos=3787мс] загрузка=false
+12-19 17:16:17.828 D/Beat: main: READY play=true pwr=true pos=4370 buf=50629 vol=0.95468897 i=15/105 ghost=true@119001 online=true
+12-19 17:16:18.910 D/Player: [ghost 94c8J3OQJco pos=120058мс] состояние=IDLE
+12-19 17:16:18.910 D/Crossfade: ghost: состояние=IDLE pos=120058
+12-19 17:16:18.910 D/Player: [ghost 94c8J3OQJco pos=120058мс] isPlaying=false
+12-19 17:16:18.911 D/Player: [ghost - pos=0мс] разрыв позиции 0:120058 → 0:0 причина=remove
+12-19 17:16:18.911 D/Player: [ghost - pos=0мс] смена трека → null причина=очередь изменилась
+12-19 17:16:18.911 D/Crossfade: переход завершён (фаза=IDLE)
+12-19 17:16:19.176 D/Player: [main oW-xd55BrAA pos=5757мс] загрузка=true
+12-19 17:16:19.178 D/Player: [main oW-xd55BrAA pos=5771мс] загрузка=false
+12-19 17:16:19.841 D/Beat: main: READY play=true pwr=true pos=6342 buf=52696 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:21.139 D/Player: [main oW-xd55BrAA pos=7725мс] загрузка=true
+12-19 17:16:21.145 D/Player: [main oW-xd55BrAA pos=7736мс] загрузка=false
+12-19 17:16:21.854 D/Beat: main: READY play=true pwr=true pos=8312 buf=54739 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:23.385 D/Player: [main oW-xd55BrAA pos=9967мс] загрузка=true
+12-19 17:16:23.387 D/Player: [main oW-xd55BrAA pos=9980мс] загрузка=false
+12-19 17:16:23.867 D/Beat: main: READY play=true pwr=true pos=10281 buf=56806 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:25.381 D/Player: [main oW-xd55BrAA pos=11962мс] загрузка=true
+12-19 17:16:25.383 D/Player: [main oW-xd55BrAA pos=11975мс] загрузка=false
+12-19 17:16:25.880 D/Beat: main: READY play=true pwr=true pos=12269 buf=58872 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:27.329 D/Player: [main oW-xd55BrAA pos=13918мс] загрузка=true
+12-19 17:16:27.330 D/Player: [main oW-xd55BrAA pos=13918мс] загрузка=false
+12-19 17:16:27.893 D/Beat: main: READY play=true pwr=true pos=14257 buf=60823 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:29.440 D/Player: [main oW-xd55BrAA pos=16028мс] загрузка=true
+12-19 17:16:29.442 D/Player: [main oW-xd55BrAA pos=16033мс] загрузка=false
+12-19 17:16:29.906 D/Beat: main: READY play=true pwr=true pos=16323 buf=62889 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:31.370 D/Player: [main oW-xd55BrAA pos=17958мс] загрузка=true
+12-19 17:16:31.371 D/Player: [main oW-xd55BrAA pos=17963мс] загрузка=false
+12-19 17:16:31.918 D/Beat: main: READY play=true pwr=true pos=18508 buf=64933 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:33.583 D/Player: [main oW-xd55BrAA pos=20175мс] загрузка=true
+12-19 17:16:33.584 D/Player: [main oW-xd55BrAA pos=20175мс] загрузка=false
+12-19 17:16:33.931 D/Beat: main: READY play=true pwr=true pos=20498 buf=66999 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:35.545 D/Player: [main oW-xd55BrAA pos=22154мс] загрузка=true
+12-19 17:16:35.551 D/Player: [main oW-xd55BrAA pos=22165мс] загрузка=false
+12-19 17:16:35.944 D/Beat: main: READY play=true pwr=true pos=22457 buf=69066 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:37.508 D/Player: [main oW-xd55BrAA pos=24106мс] загрузка=true
+12-19 17:16:37.510 D/Player: [main oW-xd55BrAA pos=24123мс] загрузка=false
+12-19 17:16:37.957 D/Beat: main: READY play=true pwr=true pos=24394 buf=70993 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:39.438 D/Player: [main oW-xd55BrAA pos=26043мс] загрузка=true
+12-19 17:16:39.439 D/Player: [main oW-xd55BrAA pos=26053мс] загрузка=false
+12-19 17:16:39.970 D/Beat: main: READY play=true pwr=true pos=26581 buf=73060 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:41.717 D/Player: [main oW-xd55BrAA pos=28324мс] загрузка=true
+12-19 17:16:41.719 D/Player: [main oW-xd55BrAA pos=28331мс] загрузка=false
+12-19 17:16:41.983 D/Beat: main: READY play=true pwr=true pos=28592 buf=75126 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:43.682 D/Player: [main oW-xd55BrAA pos=30293мс] загрузка=true
+12-19 17:16:43.697 D/Player: [main oW-xd55BrAA pos=30311мс] загрузка=false
+12-19 17:16:43.996 D/Beat: main: READY play=true pwr=true pos=30597 buf=77193 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:45.693 D/Player: [main oW-xd55BrAA pos=32285мс] загрузка=true
+12-19 17:16:45.694 D/Player: [main oW-xd55BrAA pos=32295мс] загрузка=false
+12-19 17:16:46.009 D/Beat: main: READY play=true pwr=true pos=32588 buf=79236 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:47.674 D/Player: [main oW-xd55BrAA pos=34275мс] загрузка=true
+12-19 17:16:47.689 D/Player: [main oW-xd55BrAA pos=34291мс] загрузка=false
+12-19 17:16:48.022 D/Beat: main: READY play=true pwr=true pos=34569 buf=81163 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:49.636 D/Player: [main oW-xd55BrAA pos=36226мс] загрузка=true
+12-19 17:16:49.639 D/Player: [main oW-xd55BrAA pos=36237мс] загрузка=false
+12-19 17:16:50.034 D/Beat: main: READY play=true pwr=true pos=36535 buf=83230 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:51.649 D/Player: [main oW-xd55BrAA pos=38236мс] загрузка=true
+12-19 17:16:51.650 D/Player: [main oW-xd55BrAA pos=38241мс] загрузка=false
+12-19 17:16:52.042 D/Beat: main: READY play=true pwr=true pos=38524 buf=85273 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:53.911 D/Player: [main oW-xd55BrAA pos=40503мс] загрузка=true
+12-19 17:16:53.913 D/Player: [main oW-xd55BrAA pos=40515мс] загрузка=false
+12-19 17:16:54.045 D/Beat: main: READY play=true pwr=true pos=40539 buf=87340 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:55.924 D/Player: [main oW-xd55BrAA pos=42527мс] загрузка=true
+12-19 17:16:55.925 D/Player: [main oW-xd55BrAA pos=42543мс] загрузка=false
+12-19 17:16:56.057 D/Beat: main: READY play=true pwr=true pos=42554 buf=89406 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:57.903 D/Player: [main oW-xd55BrAA pos=44510мс] загрузка=true
+12-19 17:16:57.905 D/Player: [main oW-xd55BrAA pos=44521мс] загрузка=false
+12-19 17:16:58.070 D/Beat: main: READY play=true pwr=true pos=44538 buf=91334 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:16:59.866 D/Player: [main oW-xd55BrAA pos=46476мс] загрузка=true
+12-19 17:16:59.872 D/Player: [main oW-xd55BrAA pos=46490мс] загрузка=false
+12-19 17:17:00.080 D/Beat: main: READY play=true pwr=true pos=46497 buf=93400 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:01.864 D/Player: [main oW-xd55BrAA pos=48467мс] загрузка=true
+12-19 17:17:01.865 D/Player: [main oW-xd55BrAA pos=48481мс] загрузка=false
+12-19 17:17:02.096 D/Beat: main: READY play=true pwr=true pos=48497 buf=95467 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:03.859 D/Player: [main oW-xd55BrAA pos=50472мс] загрузка=true
+12-19 17:17:03.864 D/Player: [main oW-xd55BrAA pos=50472мс] загрузка=false
+12-19 17:17:04.108 D/Beat: main: READY play=true pwr=true pos=50722 buf=97533 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:06.105 D/Player: [main oW-xd55BrAA pos=52702мс] загрузка=true
+12-19 17:17:06.107 D/Player: [main oW-xd55BrAA pos=52713мс] загрузка=false
+12-19 17:17:06.113 D/Beat: main: READY play=true pwr=true pos=52719 buf=99600 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:08.086 D/Player: [main oW-xd55BrAA pos=54691мс] загрузка=true
+12-19 17:17:08.102 D/Player: [main oW-xd55BrAA pos=54707мс] загрузка=false
+12-19 17:17:08.118 D/Beat: main: READY play=true pwr=true pos=54718 buf=101551 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:10.080 D/Player: [main oW-xd55BrAA pos=56674мс] загрузка=true
+12-19 17:17:10.081 D/Player: [main oW-xd55BrAA pos=56687мс] загрузка=false
+12-19 17:17:10.130 D/Beat: main: READY play=true pwr=true pos=56701 buf=103617 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:12.043 D/Player: [main oW-xd55BrAA pos=58634мс] загрузка=true
+12-19 17:17:12.045 D/Player: [main oW-xd55BrAA pos=58651мс] загрузка=false
+12-19 17:17:12.144 D/Beat: main: READY play=true pwr=true pos=58651 buf=105684 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:14.157 D/Beat: main: READY play=true pwr=true pos=60633 buf=105684 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:14.291 D/Player: [main oW-xd55BrAA pos=60892мс] загрузка=true
+12-19 17:17:14.306 D/Player: [main oW-xd55BrAA pos=60912мс] загрузка=false
+12-19 17:17:16.169 D/Beat: main: READY play=true pwr=true pos=62635 buf=107750 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:16.303 D/Player: [main oW-xd55BrAA pos=62900мс] загрузка=true
+12-19 17:17:16.319 D/Player: [main oW-xd55BrAA pos=62914мс] загрузка=false
+12-19 17:17:18.183 D/Beat: main: READY play=true pwr=true pos=64617 buf=109794 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:18.283 D/Player: [main oW-xd55BrAA pos=64877мс] загрузка=true
+12-19 17:17:18.298 D/Player: [main oW-xd55BrAA pos=64895мс] загрузка=false
+12-19 17:17:20.195 D/Beat: main: READY play=true pwr=true pos=66636 buf=111860 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:20.311 D/Player: [main oW-xd55BrAA pos=66895мс] загрузка=true
+12-19 17:17:20.313 D/Player: [main oW-xd55BrAA pos=66909мс] загрузка=false
+12-19 17:17:22.208 D/Beat: main: READY play=true pwr=true pos=68637 buf=113927 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:22.592 D/Player: [main oW-xd55BrAA pos=69188мс] загрузка=true
+12-19 17:17:22.607 D/Player: [main oW-xd55BrAA pos=69201мс] загрузка=false
+12-19 17:17:24.221 D/Beat: main: READY play=true pwr=true pos=70628 buf=115993 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:24.587 D/Player: [main oW-xd55BrAA pos=71189мс] загрузка=true
+12-19 17:17:24.588 D/Player: [main oW-xd55BrAA pos=71198мс] загрузка=false
+12-19 17:17:26.234 D/Beat: main: READY play=true pwr=true pos=72668 buf=118060 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:26.600 D/Player: [main oW-xd55BrAA pos=73205мс] загрузка=true
+12-19 17:17:26.605 D/Player: [main oW-xd55BrAA pos=73215мс] загрузка=false
+12-19 17:17:28.248 D/Beat: main: READY play=true pwr=true pos=74704 buf=120057 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:28.681 D/Player: [main oW-xd55BrAA pos=75278мс] загрузка=true
+12-19 17:17:28.682 D/Player: [main oW-xd55BrAA pos=75278мс] загрузка=false
+12-19 17:17:28.751 D/Player: [main oW-xd55BrAA pos=75332мс] загрузка=true
+12-19 17:17:28.892 D/Player: [main oW-xd55BrAA pos=75465мс] загрузка=false
+12-19 17:17:30.258 D/Beat: main: READY play=true pwr=true pos=76693 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:32.274 D/Beat: main: READY play=true pwr=true pos=78882 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:34.286 D/Beat: main: READY play=true pwr=true pos=80781 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:36.300 D/Beat: main: READY play=true pwr=true pos=82761 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:38.313 D/Beat: main: READY play=true pwr=true pos=84759 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:40.326 D/Beat: main: READY play=true pwr=true pos=86766 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:42.339 D/Beat: main: READY play=true pwr=true pos=88736 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:44.352 D/Beat: main: READY play=true pwr=true pos=90714 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:46.364 D/Beat: main: READY play=true pwr=true pos=92964 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:48.369 D/Beat: main: READY play=true pwr=true pos=94958 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:50.374 D/Beat: main: READY play=true pwr=true pos=96919 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:52.387 D/Beat: main: READY play=true pwr=true pos=98920 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:54.399 D/Beat: main: READY play=true pwr=true pos=100899 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:56.412 D/Beat: main: READY play=true pwr=true pos=102863 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:17:58.425 D/Beat: main: READY play=true pwr=true pos=104845 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:18:00.438 D/Beat: main: READY play=true pwr=true pos=106796 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:18:02.450 D/Beat: main: READY play=true pwr=true pos=109043 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:18:04.464 D/Beat: main: READY play=true pwr=true pos=111038 buf=121846 vol=1.0 i=15/105 ghost=false@0 online=true
+12-19 17:18:04.603 D/Crossfade: прогрев призрака: oW-xd55BrAA, старт перехода на 115846мс из 121846мс, fade=6000мс
+12-19 17:18:04.604 D/Crossfade: ghost: warm oW-xd55BrAA с 115846мс
+12-19 17:18:04.604 D/Player: [ghost - pos=0мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:18:04.605 D/Player: [ghost oW-xd55BrAA pos=115846мс] смена трека → oW-xd55BrAA причина=очередь изменилась
+12-19 17:18:04.606 D/Player: [ghost oW-xd55BrAA pos=115846мс] состояние=BUFFERING
+12-19 17:18:04.606 D/Crossfade: ghost: состояние=BUFFERING pos=115846
+12-19 17:18:04.625 D/Player: [ghost oW-xd55BrAA pos=115846мс] загрузка=true
+12-19 17:18:04.831 D/Player: [ghost oW-xd55BrAA pos=115846мс] загрузка=false
+12-19 17:18:04.913 D/Player: [ghost oW-xd55BrAA pos=115846мс] состояние=READY
+12-19 17:18:04.913 D/Crossfade: ghost: состояние=READY pos=115846
+12-19 17:18:06.477 D/Beat: main: READY play=true pwr=true pos=112928 buf=121846 vol=1.0 i=15/105 ghost=false@115846 online=true
+12-19 17:18:08.490 D/Beat: main: READY play=true pwr=true pos=114892 buf=121846 vol=1.0 i=15/105 ghost=false@115846 online=true
+12-19 17:18:09.405 D/Crossfade: старт фазы 1: призрак с 116052мс, основной пока звучит (pos=115992мс, fade=5854мс)
+12-19 17:18:09.406 D/Crossfade: ghost: start с 116052мс (сейчас 115846мс, играет=false)
+12-19 17:18:09.407 D/Player: [ghost oW-xd55BrAA pos=116052мс] разрыв позиции 0:115846 → 0:116052 причина=seek
+12-19 17:18:09.407 D/Player: [ghost oW-xd55BrAA pos=116052мс] состояние=BUFFERING
+12-19 17:18:09.407 D/Crossfade: ghost: состояние=BUFFERING pos=116052
+12-19 17:18:09.408 D/Player: [ghost oW-xd55BrAA pos=116052мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:18:09.504 D/Player: [ghost oW-xd55BrAA pos=116063мс] состояние=READY
+12-19 17:18:09.505 D/Crossfade: ghost: состояние=READY pos=116063
+12-19 17:18:09.505 D/Player: [ghost oW-xd55BrAA pos=116063мс] isPlaying=true
+12-19 17:18:09.537 D/Crossfade: старт: призрак звучит (116063мс), основной pos=116022мс → следующий, громкость 0
+12-19 17:18:09.538 D/Player: [main Q_U3Q182Cuw pos=0мс] разрыв позиции 15:116022 → 16:0 причина=seek
+12-19 17:18:09.540 D/Player: [main Q_U3Q182Cuw pos=0мс] смена трека → Q_U3Q182Cuw причина=перемотка/пропуск
+12-19 17:18:09.544 D/Player: [main Q_U3Q182Cuw pos=0мс] состояние=BUFFERING
+12-19 17:18:09.546 D/Player: [main Q_U3Q182Cuw pos=0мс] isPlaying=false
+12-19 17:18:09.550 D/Crossfade: ghost: start с 116022мс (сейчас 116063мс, играет=true)
+12-19 17:18:09.610 D/Player: [main Q_U3Q182Cuw pos=0мс] разрыв позиции 16:0 → 16:0 причина=seek-поправка
+12-19 17:18:09.610 D/Crossfade: разрыв позиции reason=2 игнорируем (поправка после нашей перемотки)
+12-19 17:18:09.612 D/Player: [main Q_U3Q182Cuw pos=0мс] загрузка=true
+12-19 17:18:09.708 D/Player: [main Q_U3Q182Cuw pos=10мс] состояние=READY
+12-19 17:18:09.711 D/Player: [main Q_U3Q182Cuw pos=10мс] isPlaying=true
+12-19 17:18:09.712 D/Crossfade: входящий зазвучал — затухание
+12-19 17:18:09.834 D/Player: [main Q_U3Q182Cuw pos=10мс] загрузка=false
+12-19 17:18:10.502 D/Beat: main: READY play=true pwr=true pos=195 buf=46705 vol=0.20724331 i=16/105 ghost=true@116661 online=true
+12-19 17:18:11.783 D/Player: [main Q_U3Q182Cuw pos=1723мс] загрузка=true
+12-19 17:18:11.786 D/Player: [main Q_U3Q182Cuw pos=1733мс] загрузка=false
+12-19 17:18:12.515 D/Beat: main: READY play=true pwr=true pos=2378 buf=48772 vol=0.67971134 i=16/105 ghost=true@118843 online=true
+12-19 17:18:13.780 D/Player: [main Q_U3Q182Cuw pos=3825мс] загрузка=true
+12-19 17:18:13.781 D/Player: [main Q_U3Q182Cuw pos=3837мс] загрузка=false
+12-19 17:18:14.528 D/Beat: main: READY play=true pwr=true pos=4425 buf=50722 vol=0.95956206 i=16/105 ghost=true@120887 online=true
+12-19 17:18:15.577 D/Player: [ghost oW-xd55BrAA pos=121882мс] состояние=IDLE
+12-19 17:18:15.577 D/Crossfade: ghost: состояние=IDLE pos=121882
+12-19 17:18:15.577 D/Player: [ghost oW-xd55BrAA pos=121882мс] isPlaying=false
+12-19 17:18:15.578 D/Player: [ghost - pos=0мс] разрыв позиции 0:121882 → 0:0 причина=remove
+12-19 17:18:15.578 D/Player: [ghost - pos=0мс] смена трека → null причина=очередь изменилась
+12-19 17:18:15.579 D/Crossfade: переход завершён (фаза=IDLE)
+12-19 17:18:15.776 D/Player: [main Q_U3Q182Cuw pos=5827мс] загрузка=true
+12-19 17:18:15.778 D/Player: [main Q_U3Q182Cuw pos=5834мс] загрузка=false
+12-19 17:18:16.541 D/Beat: main: READY play=true pwr=true pos=6411 buf=52789 vol=1.0 i=16/105 ghost=false@0 online=true
+12-19 17:18:17.709 D/Player: [main 3y0_dIY4u_A pos=0мс] разрыв позиции 16:7553 → 17:0 причина=seek
+12-19 17:18:17.711 D/Player: [main 3y0_dIY4u_A pos=0мс] смена трека → 3y0_dIY4u_A причина=перемотка/пропуск
+12-19 17:18:17.716 D/Player: [main 3y0_dIY4u_A pos=0мс] состояние=BUFFERING
+12-19 17:18:17.718 D/Player: [main 3y0_dIY4u_A pos=0мс] isPlaying=false
+12-19 17:18:17.793 D/Player: [main 3y0_dIY4u_A pos=0мс] разрыв позиции 17:0 → 17:0 причина=seek-поправка
+12-19 17:18:17.812 D/Player: [main 3y0_dIY4u_A pos=0мс] загрузка=true
+12-19 17:18:17.925 D/Player: [main 3y0_dIY4u_A pos=0мс] состояние=READY
+12-19 17:18:17.927 D/Player: [main 3y0_dIY4u_A pos=0мс] isPlaying=true
+12-19 17:18:18.052 D/Player: [main 3y0_dIY4u_A pos=0мс] загрузка=false
+12-19 17:18:18.554 D/Beat: main: READY play=true pwr=true pos=227 buf=46811 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:20.101 D/Player: [main 3y0_dIY4u_A pos=1813мс] загрузка=true
+12-19 17:18:20.102 D/Player: [main 3y0_dIY4u_A pos=1813мс] загрузка=false
+12-19 17:18:20.567 D/Beat: main: READY play=true pwr=true pos=2126 buf=48878 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:22.047 D/Player: [main 3y0_dIY4u_A pos=3955мс] загрузка=true
+12-19 17:18:22.052 D/Player: [main 3y0_dIY4u_A pos=3960мс] загрузка=false
+12-19 17:18:22.580 D/Beat: main: READY play=true pwr=true pos=4256 buf=50828 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:24.027 D/Player: [main 3y0_dIY4u_A pos=5929мс] загрузка=true
+12-19 17:18:24.028 D/Player: [main 3y0_dIY4u_A pos=5939мс] загрузка=false
+12-19 17:18:24.592 D/Beat: main: READY play=true pwr=true pos=6505 buf=52895 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:26.007 D/Player: [main 3y0_dIY4u_A pos=7909мс] загрузка=true
+12-19 17:18:26.008 D/Player: [main 3y0_dIY4u_A pos=7920мс] загрузка=false
+12-19 17:18:26.606 D/Beat: main: READY play=true pwr=true pos=8497 buf=54961 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:28.269 D/Player: [main 3y0_dIY4u_A pos=10175мс] загрузка=true
+12-19 17:18:28.271 D/Player: [main 3y0_dIY4u_A pos=10183мс] загрузка=false
+12-19 17:18:28.618 D/Beat: main: READY play=true pwr=true pos=10473 buf=57028 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:30.200 D/Player: [main 3y0_dIY4u_A pos=12118мс] загрузка=true
+12-19 17:18:30.216 D/Player: [main 3y0_dIY4u_A pos=12133мс] загрузка=false
+12-19 17:18:30.631 D/Beat: main: READY play=true pwr=true pos=12410 buf=59094 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:32.411 D/Player: [main 3y0_dIY4u_A pos=14325мс] загрузка=true
+12-19 17:18:32.416 D/Player: [main 3y0_dIY4u_A pos=14336мс] загрузка=false
+12-19 17:18:32.644 D/Beat: main: READY play=true pwr=true pos=14354 buf=61045 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:34.392 D/Player: [main 3y0_dIY4u_A pos=16310мс] загрузка=true
+12-19 17:18:34.397 D/Player: [main 3y0_dIY4u_A pos=16318мс] загрузка=false
+12-19 17:18:34.657 D/Beat: main: READY play=true pwr=true pos=16571 buf=63111 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:36.371 D/Player: [main 3y0_dIY4u_A pos=18282мс] загрузка=true
+12-19 17:18:36.372 D/Player: [main 3y0_dIY4u_A pos=18292мс] загрузка=false
+12-19 17:18:36.671 D/Beat: main: READY play=true pwr=true pos=18591 buf=65178 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:38.400 D/Player: [main 3y0_dIY4u_A pos=20309мс] загрузка=true
+12-19 17:18:38.401 D/Player: [main 3y0_dIY4u_A pos=20321мс] загрузка=false
+12-19 17:18:38.683 D/Beat: main: READY play=true pwr=true pos=20601 buf=67244 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:40.380 D/Player: [main 3y0_dIY4u_A pos=22309мс] загрузка=true
+12-19 17:18:40.385 D/Player: [main 3y0_dIY4u_A pos=22318мс] загрузка=false
+12-19 17:18:40.696 D/Beat: main: READY play=true pwr=true pos=22614 buf=69311 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:42.393 D/Player: [main 3y0_dIY4u_A pos=24318мс] загрузка=true
+12-19 17:18:42.394 D/Player: [main 3y0_dIY4u_A pos=24328мс] загрузка=false
+12-19 17:18:42.708 D/Beat: main: READY play=true pwr=true pos=24618 buf=71262 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:44.374 D/Player: [main 3y0_dIY4u_A pos=26298мс] загрузка=true
+12-19 17:18:44.376 D/Player: [main 3y0_dIY4u_A pos=26310мс] загрузка=false
+12-19 17:18:44.712 D/Beat: main: READY play=true pwr=true pos=26607 buf=73328 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:46.653 D/Player: [main 3y0_dIY4u_A pos=28583мс] загрузка=true
+12-19 17:18:46.655 D/Player: [main 3y0_dIY4u_A pos=28583мс] загрузка=false
+12-19 17:18:46.718 D/Beat: main: READY play=true pwr=true pos=28616 buf=75395 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:48.647 D/Player: [main 3y0_dIY4u_A pos=30577мс] загрузка=true
+12-19 17:18:48.653 D/Player: [main 3y0_dIY4u_A pos=30586мс] загрузка=false
+12-19 17:18:48.731 D/Beat: main: READY play=true pwr=true pos=30607 buf=77461 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:50.629 D/Player: [main 3y0_dIY4u_A pos=32554мс] загрузка=true
+12-19 17:18:50.645 D/Player: [main 3y0_dIY4u_A pos=32572мс] загрузка=false
+12-19 17:18:50.744 D/Beat: main: READY play=true pwr=true pos=32572 buf=79528 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:52.625 D/Player: [main 3y0_dIY4u_A pos=34551мс] загрузка=true
+12-19 17:18:52.641 D/Player: [main 3y0_dIY4u_A pos=34566мс] загрузка=false
+12-19 17:18:52.757 D/Beat: main: READY play=true pwr=true pos=34575 buf=81478 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:54.618 D/Player: [main 3y0_dIY4u_A pos=36532мс] загрузка=true
+12-19 17:18:54.619 D/Player: [main 3y0_dIY4u_A pos=36545мс] загрузка=false
+12-19 17:18:54.761 D/Beat: main: READY play=true pwr=true pos=36557 buf=83545 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:56.782 D/Beat: main: READY play=true pwr=true pos=38528 buf=83545 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:56.884 D/Player: [main 3y0_dIY4u_A pos=38786мс] загрузка=true
+12-19 17:18:56.885 D/Player: [main 3y0_dIY4u_A pos=38805мс] загрузка=false
+12-19 17:18:58.787 D/Beat: main: READY play=true pwr=true pos=40485 buf=85611 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:18:58.820 D/Player: [main 3y0_dIY4u_A pos=40744мс] загрузка=true
+12-19 17:18:58.836 D/Player: [main 3y0_dIY4u_A pos=40763мс] загрузка=false
+12-19 17:19:00.799 D/Beat: main: READY play=true pwr=true pos=42683 buf=87678 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:00.800 D/Player: [main 3y0_dIY4u_A pos=42693мс] загрузка=true
+12-19 17:19:00.805 D/Player: [main 3y0_dIY4u_A pos=42705мс] загрузка=false
+12-19 17:19:02.812 D/Beat: main: READY play=true pwr=true pos=44712 buf=89745 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:03.079 D/Player: [main 3y0_dIY4u_A pos=44973мс] загрузка=true
+12-19 17:19:03.086 D/Player: [main 3y0_dIY4u_A pos=44988мс] загрузка=false
+12-19 17:19:04.808 D/Player: [main 3y0_dIY4u_A pos=46702мс] загрузка=true
+12-19 17:19:04.810 D/Player: [main 3y0_dIY4u_A pos=46704мс] загрузка=false
+12-19 17:19:04.825 D/Beat: main: READY play=true pwr=true pos=46704 buf=93762 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:06.838 D/Beat: main: READY play=true pwr=true pos=48650 buf=93762 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:07.005 D/Player: [main 3y0_dIY4u_A pos=48907мс] загрузка=true
+12-19 17:19:07.022 D/Player: [main 3y0_dIY4u_A pos=48923мс] загрузка=false
+12-19 17:19:08.851 D/Beat: main: READY play=true pwr=true pos=50603 buf=95828 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:08.967 D/Player: [main 3y0_dIY4u_A pos=50862мс] загрузка=true
+12-19 17:19:08.972 D/Player: [main 3y0_dIY4u_A pos=50870мс] загрузка=false
+12-19 17:19:10.864 D/Beat: main: READY play=true pwr=true pos=52605 buf=97895 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:11.247 D/Player: [main 3y0_dIY4u_A pos=53149мс] загрузка=true
+12-19 17:19:11.254 D/Player: [main 3y0_dIY4u_A pos=53161мс] загрузка=false
+12-19 17:19:12.877 D/Beat: main: READY play=true pwr=true pos=54612 buf=99845 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:12.977 D/Player: [main 3y0_dIY4u_A pos=54874мс] загрузка=true
+12-19 17:19:12.978 D/Player: [main 3y0_dIY4u_A pos=54885мс] загрузка=false
+12-19 17:19:14.890 D/Beat: main: READY play=true pwr=true pos=56602 buf=101912 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:15.240 D/Player: [main 3y0_dIY4u_A pos=57144мс] загрузка=true
+12-19 17:19:15.256 D/Player: [main 3y0_dIY4u_A pos=57162мс] загрузка=false
+12-19 17:19:16.903 D/Beat: main: READY play=true pwr=true pos=58581 buf=103978 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:17.220 D/Player: [main 3y0_dIY4u_A pos=59122мс] загрузка=true
+12-19 17:19:17.222 D/Player: [main 3y0_dIY4u_A pos=59129мс] загрузка=false
+12-19 17:19:18.916 D/Beat: main: READY play=true pwr=true pos=60583 buf=106045 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:19.232 D/Player: [main 3y0_dIY4u_A pos=61132мс] загрузка=true
+12-19 17:19:19.239 D/Player: [main 3y0_dIY4u_A pos=61143мс] загрузка=false
+12-19 17:19:20.928 D/Beat: main: READY play=true pwr=true pos=62838 buf=108112 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:21.213 D/Player: [main 3y0_dIY4u_A pos=63121мс] загрузка=true
+12-19 17:19:21.214 D/Player: [main 3y0_dIY4u_A pos=63122мс] загрузка=false
+12-19 17:19:22.941 D/Beat: main: READY play=true pwr=true pos=64815 buf=110062 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:23.174 D/Player: [main 3y0_dIY4u_A pos=65075мс] загрузка=true
+12-19 17:19:23.175 D/Player: [main 3y0_dIY4u_A pos=65083мс] загрузка=false
+12-19 17:19:24.954 D/Beat: main: READY play=true pwr=true pos=66779 buf=112129 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:25.405 D/Player: [main 3y0_dIY4u_A pos=67314мс] загрузка=true
+12-19 17:19:25.422 D/Player: [main 3y0_dIY4u_A pos=67332мс] загрузка=false
+12-19 17:19:26.967 D/Beat: main: READY play=true pwr=true pos=68762 buf=114195 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:27.399 D/Player: [main 3y0_dIY4u_A pos=69299мс] загрузка=true
+12-19 17:19:27.404 D/Player: [main 3y0_dIY4u_A pos=69309мс] загрузка=false
+12-19 17:19:28.980 D/Beat: main: READY play=true pwr=true pos=70752 buf=116262 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:29.396 D/Player: [main 3y0_dIY4u_A pos=71301мс] загрузка=true
+12-19 17:19:29.401 D/Player: [main 3y0_dIY4u_A pos=71311мс] загрузка=false
+12-19 17:19:30.993 D/Beat: main: READY play=true pwr=true pos=72738 buf=118328 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:31.662 D/Player: [main 3y0_dIY4u_A pos=73579мс] загрузка=true
+12-19 17:19:31.663 D/Player: [main 3y0_dIY4u_A pos=73589мс] загрузка=false
+12-19 17:19:33.006 D/Beat: main: READY play=true pwr=true pos=74744 buf=120302 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:33.390 D/Player: [main 3y0_dIY4u_A pos=75306мс] загрузка=true
+12-19 17:19:33.392 D/Player: [main 3y0_dIY4u_A pos=75314мс] загрузка=false
+12-19 17:19:35.019 D/Beat: main: READY play=true pwr=true pos=76722 buf=122369 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:35.622 D/Player: [main 3y0_dIY4u_A pos=77539мс] загрузка=true
+12-19 17:19:35.634 D/Player: [main 3y0_dIY4u_A pos=77559мс] загрузка=false
+12-19 17:19:37.032 D/Beat: main: READY play=true pwr=true pos=78957 buf=124435 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:37.614 D/Player: [main 3y0_dIY4u_A pos=79532мс] загрузка=true
+12-19 17:19:37.619 D/Player: [main 3y0_dIY4u_A pos=79541мс] загрузка=false
+12-19 17:19:39.044 D/Beat: main: READY play=true pwr=true pos=80967 buf=126525 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:39.611 D/Player: [main 3y0_dIY4u_A pos=81531мс] загрузка=true
+12-19 17:19:39.612 D/Player: [main 3y0_dIY4u_A pos=81531мс] загрузка=false
+12-19 17:19:39.627 D/Player: [main 3y0_dIY4u_A pos=81539мс] загрузка=true
+12-19 17:19:39.686 D/Player: [main 3y0_dIY4u_A pos=81572мс] загрузка=false
+12-19 17:19:41.052 D/Beat: main: READY play=true pwr=true pos=82987 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:43.055 D/Beat: main: READY play=true pwr=true pos=84993 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:45.066 D/Beat: main: READY play=true pwr=true pos=86985 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:47.079 D/Beat: main: READY play=true pwr=true pos=88981 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:49.093 D/Beat: main: READY play=true pwr=true pos=90977 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:51.105 D/Beat: main: READY play=true pwr=true pos=92904 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:53.118 D/Beat: main: READY play=true pwr=true pos=94873 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:55.131 D/Beat: main: READY play=true pwr=true pos=96868 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:57.144 D/Beat: main: READY play=true pwr=true pos=98857 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:19:59.157 D/Beat: main: READY play=true pwr=true pos=100839 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:01.170 D/Beat: main: READY play=true pwr=true pos=103076 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:03.182 D/Beat: main: READY play=true pwr=true pos=105060 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:05.196 D/Beat: main: READY play=true pwr=true pos=107045 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:07.208 D/Beat: main: READY play=true pwr=true pos=109013 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:09.222 D/Beat: main: READY play=true pwr=true pos=110988 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:11.231 D/Beat: main: READY play=true pwr=true pos=112957 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:13.235 D/Beat: main: READY play=true pwr=true pos=114958 buf=127291 vol=1.0 i=17/105 ghost=false@0 online=true
+12-19 17:20:14.482 D/Crossfade: прогрев призрака: 3y0_dIY4u_A, старт перехода на 121291мс из 127291мс, fade=6000мс
+12-19 17:20:14.483 D/Crossfade: ghost: warm 3y0_dIY4u_A с 121291мс
+12-19 17:20:14.483 D/Player: [ghost - pos=0мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:20:14.484 D/Player: [ghost 3y0_dIY4u_A pos=121291мс] смена трека → 3y0_dIY4u_A причина=очередь изменилась
+12-19 17:20:14.485 D/Player: [ghost 3y0_dIY4u_A pos=121291мс] состояние=BUFFERING
+12-19 17:20:14.485 D/Crossfade: ghost: состояние=BUFFERING pos=121291
+12-19 17:20:14.500 D/Player: [ghost 3y0_dIY4u_A pos=121291мс] загрузка=true
+12-19 17:20:14.653 D/Player: [ghost 3y0_dIY4u_A pos=121291мс] загрузка=false
+12-19 17:20:14.703 D/Player: [ghost 3y0_dIY4u_A pos=121291мс] состояние=READY
+12-19 17:20:14.704 D/Crossfade: ghost: состояние=READY pos=121291
+12-19 17:20:15.235 D/Beat: main: READY play=true pwr=true pos=117030 buf=127291 vol=1.0 i=17/105 ghost=false@121291 online=true
+12-19 17:20:17.236 D/Beat: main: READY play=true pwr=true pos=119026 buf=127291 vol=1.0 i=17/105 ghost=false@121291 online=true
+12-19 17:20:19.245 D/Beat: main: READY play=true pwr=true pos=120995 buf=127291 vol=1.0 i=17/105 ghost=false@121291 online=true
+12-19 17:20:19.753 D/Crossfade: старт фазы 1: призрак с 121615мс, основной пока звучит (pos=121555мс, fade=5736мс)
+12-19 17:20:19.754 D/Crossfade: ghost: start с 121615мс (сейчас 121291мс, играет=false)
+12-19 17:20:19.755 D/Player: [ghost 3y0_dIY4u_A pos=121615мс] разрыв позиции 0:121291 → 0:121615 причина=seek
+12-19 17:20:19.755 D/Player: [ghost 3y0_dIY4u_A pos=121615мс] состояние=BUFFERING
+12-19 17:20:19.755 D/Crossfade: ghost: состояние=BUFFERING pos=121615
+12-19 17:20:19.756 D/Player: [ghost 3y0_dIY4u_A pos=121615мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:20:19.843 D/Player: [ghost 3y0_dIY4u_A pos=121626мс] состояние=READY
+12-19 17:20:19.843 D/Crossfade: ghost: состояние=READY pos=121626
+12-19 17:20:19.844 D/Player: [ghost 3y0_dIY4u_A pos=121626мс] isPlaying=true
+12-19 17:20:19.860 D/Crossfade: старт: призрак звучит (121626мс), основной pos=121555мс → следующий, громкость 0
+12-19 17:20:19.861 D/Player: [main GaMkHRW15lc pos=0мс] разрыв позиции 17:121555 → 18:0 причина=seek
+12-19 17:20:19.863 D/Player: [main GaMkHRW15lc pos=0мс] смена трека → GaMkHRW15lc причина=перемотка/пропуск
+12-19 17:20:19.867 D/Player: [main GaMkHRW15lc pos=0мс] состояние=BUFFERING
+12-19 17:20:19.869 D/Player: [main GaMkHRW15lc pos=0мс] isPlaying=false
+12-19 17:20:19.874 D/Crossfade: ghost: start с 121555мс (сейчас 121626мс, играет=true)
+12-19 17:20:19.945 D/Player: [main GaMkHRW15lc pos=0мс] разрыв позиции 18:0 → 18:0 причина=seek-поправка
+12-19 17:20:19.946 D/Crossfade: разрыв позиции reason=2 игнорируем (поправка после нашей перемотки)
+12-19 17:20:19.949 D/Player: [main GaMkHRW15lc pos=0мс] загрузка=true
+12-19 17:20:20.113 D/Player: [main GaMkHRW15lc pos=10мс] состояние=READY
+12-19 17:20:20.116 D/Player: [main GaMkHRW15lc pos=10мс] isPlaying=true
+12-19 17:20:20.116 D/Crossfade: входящий зазвучал — затухание
+12-19 17:20:20.169 D/Player: [main GaMkHRW15lc pos=10мс] загрузка=false
+12-19 17:20:21.258 D/Beat: main: READY play=true pwr=true pos=751 buf=46751 vol=0.29434392 i=18/105 ghost=true@122808 online=true
+12-19 17:20:22.190 D/Player: [main GaMkHRW15lc pos=1951мс] загрузка=true
+12-19 17:20:22.191 D/Player: [main GaMkHRW15lc pos=1957мс] загрузка=false
+12-19 17:20:23.271 D/Beat: main: READY play=true pwr=true pos=2901 buf=48818 vol=0.7574101 i=18/105 ghost=true@124773 online=true
+12-19 17:20:24.153 D/Player: [main GaMkHRW15lc pos=4031мс] загрузка=true
+12-19 17:20:24.154 D/Player: [main GaMkHRW15lc pos=4036мс] загрузка=false
+12-19 17:20:25.284 D/Beat: main: READY play=true pwr=true pos=5165 buf=50768 vol=0.98644185 i=18/105 ghost=true@126732 online=true
+12-19 17:20:25.899 D/Player: [ghost 3y0_dIY4u_A pos=127311мс] состояние=IDLE
+12-19 17:20:25.899 D/Crossfade: ghost: состояние=IDLE pos=127311
+12-19 17:20:25.900 D/Player: [ghost 3y0_dIY4u_A pos=127311мс] isPlaying=false
+12-19 17:20:25.900 D/Player: [ghost - pos=0мс] разрыв позиции 0:127311 → 0:0 причина=remove
+12-19 17:20:25.900 D/Player: [ghost - pos=0мс] смена трека → null причина=очередь изменилась
+12-19 17:20:25.901 D/Crossfade: переход завершён (фаза=IDLE)
+12-19 17:20:26.133 D/Player: [main GaMkHRW15lc pos=6015мс] загрузка=true
+12-19 17:20:26.149 D/Player: [main GaMkHRW15lc pos=6030мс] загрузка=false
+12-19 17:20:27.296 D/Beat: main: READY play=true pwr=true pos=7167 buf=52835 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:28.112 D/Player: [main GaMkHRW15lc pos=7991мс] загрузка=true
+12-19 17:20:28.128 D/Player: [main GaMkHRW15lc pos=8009мс] загрузка=false
+12-19 17:20:29.309 D/Beat: main: READY play=true pwr=true pos=9151 buf=54902 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:30.109 D/Player: [main GaMkHRW15lc pos=9989мс] загрузка=true
+12-19 17:20:30.111 D/Player: [main GaMkHRW15lc pos=9989мс] загрузка=false
+12-19 17:20:31.323 D/Beat: main: READY play=true pwr=true pos=11137 buf=56968 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:32.088 D/Player: [main GaMkHRW15lc pos=11976мс] загрузка=true
+12-19 17:20:32.089 D/Player: [main GaMkHRW15lc pos=11976мс] загрузка=false
+12-19 17:20:33.335 D/Beat: main: READY play=true pwr=true pos=13117 buf=59035 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:34.350 D/Player: [main GaMkHRW15lc pos=14230мс] загрузка=true
+12-19 17:20:34.351 D/Player: [main GaMkHRW15lc pos=14239мс] загрузка=false
+12-19 17:20:35.348 D/Beat: main: READY play=true pwr=true pos=15094 buf=60985 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:36.314 D/Player: [main GaMkHRW15lc pos=16202мс] загрузка=true
+12-19 17:20:36.331 D/Player: [main GaMkHRW15lc pos=16221мс] загрузка=false
+12-19 17:20:37.362 D/Beat: main: READY play=true pwr=true pos=17095 buf=63052 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:38.310 D/Player: [main GaMkHRW15lc pos=18197мс] загрузка=true
+12-19 17:20:38.316 D/Player: [main GaMkHRW15lc pos=18205мс] загрузка=false
+12-19 17:20:39.375 D/Beat: main: READY play=true pwr=true pos=19066 buf=65095 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:40.279 D/Player: [main GaMkHRW15lc pos=20164мс] загрузка=true
+12-19 17:20:40.292 D/Player: [main GaMkHRW15lc pos=20177мс] загрузка=false
+12-19 17:20:41.387 D/Beat: main: READY play=true pwr=true pos=21034 buf=67162 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:42.535 D/Player: [main GaMkHRW15lc pos=22422мс] загрузка=true
+12-19 17:20:42.541 D/Player: [main GaMkHRW15lc pos=22430мс] загрузка=false
+12-19 17:20:43.400 D/Beat: main: READY play=true pwr=true pos=23289 buf=69228 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:44.515 D/Player: [main GaMkHRW15lc pos=24393мс] загрузка=true
+12-19 17:20:44.516 D/Player: [main GaMkHRW15lc pos=24403мс] загрузка=false
+12-19 17:20:45.412 D/Beat: main: READY play=true pwr=true pos=25263 buf=71179 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:46.478 D/Player: [main GaMkHRW15lc pos=26360мс] загрузка=true
+12-19 17:20:46.480 D/Player: [main GaMkHRW15lc pos=26369мс] загрузка=false
+12-19 17:20:47.425 D/Beat: main: READY play=true pwr=true pos=27256 buf=73245 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:48.483 D/Player: [main GaMkHRW15lc pos=28365мс] загрузка=true
+12-19 17:20:48.484 D/Player: [main GaMkHRW15lc pos=28365мс] загрузка=false
+12-19 17:20:49.430 D/Beat: main: READY play=true pwr=true pos=29225 buf=75312 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:50.445 D/Player: [main GaMkHRW15lc pos=30330мс] загрузка=true
+12-19 17:20:50.446 D/Player: [main GaMkHRW15lc pos=30335мс] загрузка=false
+12-19 17:20:51.442 D/Beat: main: READY play=true pwr=true pos=31180 buf=77379 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:52.701 D/Player: [main GaMkHRW15lc pos=32567мс] загрузка=true
+12-19 17:20:52.720 D/Player: [main GaMkHRW15lc pos=32595мс] загрузка=false
+12-19 17:20:53.455 D/Beat: main: READY play=true pwr=true pos=33178 buf=79445 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:54.720 D/Player: [main GaMkHRW15lc pos=34586мс] загрузка=true
+12-19 17:20:54.725 D/Player: [main GaMkHRW15lc pos=34600мс] загрузка=false
+12-19 17:20:55.468 D/Beat: main: READY play=true pwr=true pos=35192 buf=81372 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:56.717 D/Player: [main GaMkHRW15lc pos=36587мс] загрузка=true
+12-19 17:20:56.719 D/Player: [main GaMkHRW15lc pos=36587мс] загрузка=false
+12-19 17:20:57.481 D/Beat: main: READY play=true pwr=true pos=37180 buf=83439 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:20:58.713 D/Player: [main GaMkHRW15lc pos=38571мс] загрузка=true
+12-19 17:20:58.714 D/Player: [main GaMkHRW15lc pos=38585мс] загрузка=false
+12-19 17:20:59.494 D/Beat: main: READY play=true pwr=true pos=39162 buf=85506 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:00.676 D/Player: [main GaMkHRW15lc pos=40549мс] загрузка=true
+12-19 17:21:00.694 D/Player: [main GaMkHRW15lc pos=40568мс] загрузка=false
+12-19 17:21:01.510 D/Beat: main: READY play=true pwr=true pos=41386 buf=87572 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:02.930 D/Player: [main GaMkHRW15lc pos=42801мс] загрузка=true
+12-19 17:21:02.932 D/Player: [main GaMkHRW15lc pos=42811мс] загрузка=false
+12-19 17:21:03.519 D/Beat: main: READY play=true pwr=true pos=43398 buf=89639 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:04.935 D/Player: [main GaMkHRW15lc pos=44810мс] загрузка=true
+12-19 17:21:04.937 D/Player: [main GaMkHRW15lc pos=44817мс] загрузка=false
+12-19 17:21:05.532 D/Beat: main: READY play=true pwr=true pos=45390 buf=91589 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:06.897 D/Player: [main GaMkHRW15lc pos=46771мс] загрузка=true
+12-19 17:21:06.904 D/Player: [main GaMkHRW15lc pos=46778мс] загрузка=false
+12-19 17:21:07.545 D/Beat: main: READY play=true pwr=true pos=47371 buf=93656 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:08.877 D/Player: [main GaMkHRW15lc pos=48753мс] загрузка=true
+12-19 17:21:08.893 D/Player: [main GaMkHRW15lc pos=48773мс] загрузка=false
+12-19 17:21:09.558 D/Beat: main: READY play=true pwr=true pos=49347 buf=95722 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:10.873 D/Player: [main GaMkHRW15lc pos=50740мс] загрузка=true
+12-19 17:21:10.874 D/Player: [main GaMkHRW15lc pos=50753мс] загрузка=false
+12-19 17:21:11.571 D/Beat: main: READY play=true pwr=true pos=51327 buf=97766 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:13.146 D/Player: [main GaMkHRW15lc pos=53007мс] загрузка=true
+12-19 17:21:13.147 D/Player: [main GaMkHRW15lc pos=53023мс] загрузка=false
+12-19 17:21:13.585 D/Beat: main: READY play=true pwr=true pos=53316 buf=99809 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:15.133 D/Player: [main GaMkHRW15lc pos=55007мс] загрузка=true
+12-19 17:21:15.151 D/Player: [main GaMkHRW15lc pos=55028мс] загрузка=false
+12-19 17:21:15.597 D/Beat: main: READY play=true pwr=true pos=55324 buf=101852 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:17.145 D/Player: [main GaMkHRW15lc pos=57018мс] загрузка=true
+12-19 17:21:17.150 D/Player: [main GaMkHRW15lc pos=57024мс] загрузка=false
+12-19 17:21:17.610 D/Beat: main: READY play=true pwr=true pos=57316 buf=103919 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:19.125 D/Player: [main GaMkHRW15lc pos=59002мс] загрузка=true
+12-19 17:21:19.141 D/Player: [main GaMkHRW15lc pos=59018мс] загрузка=false
+12-19 17:21:19.623 D/Beat: main: READY play=true pwr=true pos=59296 buf=105962 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:21.103 D/Player: [main GaMkHRW15lc pos=60972мс] загрузка=true
+12-19 17:21:21.105 D/Player: [main GaMkHRW15lc pos=60981мс] загрузка=false
+12-19 17:21:21.636 D/Beat: main: READY play=true pwr=true pos=61265 buf=108029 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:23.334 D/Player: [main GaMkHRW15lc pos=63209мс] загрузка=true
+12-19 17:21:23.350 D/Player: [main GaMkHRW15lc pos=63223мс] загрузка=false
+12-19 17:21:23.648 D/Beat: main: READY play=true pwr=true pos=63505 buf=109979 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:25.313 D/Player: [main GaMkHRW15lc pos=65184мс] загрузка=true
+12-19 17:21:25.314 D/Player: [main GaMkHRW15lc pos=65184мс] загрузка=false
+12-19 17:21:25.662 D/Beat: main: READY play=true pwr=true pos=65496 buf=112046 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:27.292 D/Player: [main GaMkHRW15lc pos=67160мс] загрузка=true
+12-19 17:21:27.293 D/Player: [main GaMkHRW15lc pos=67166мс] загрузка=false
+12-19 17:21:27.677 D/Beat: main: READY play=true pwr=true pos=67468 buf=114113 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:29.256 D/Player: [main GaMkHRW15lc pos=69130мс] загрузка=true
+12-19 17:21:29.273 D/Player: [main GaMkHRW15lc pos=69149мс] загрузка=false
+12-19 17:21:29.687 D/Beat: main: READY play=true pwr=true pos=69439 buf=116179 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:31.534 D/Player: [main GaMkHRW15lc pos=71402мс] загрузка=true
+12-19 17:21:31.540 D/Player: [main GaMkHRW15lc pos=71412мс] загрузка=false
+12-19 17:21:31.700 D/Beat: main: READY play=true pwr=true pos=71432 buf=118246 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:33.513 D/Player: [main GaMkHRW15lc pos=73363мс] загрузка=true
+12-19 17:21:33.518 D/Player: [main GaMkHRW15lc pos=73375мс] загрузка=false
+12-19 17:21:33.704 D/Beat: main: READY play=true pwr=true pos=73384 buf=120196 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:35.478 D/Player: [main GaMkHRW15lc pos=75333мс] загрузка=true
+12-19 17:21:35.494 D/Player: [main GaMkHRW15lc pos=75349мс] загрузка=false
+12-19 17:21:35.710 D/Beat: main: READY play=true pwr=true pos=75349 buf=122263 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:37.440 D/Player: [main GaMkHRW15lc pos=77281мс] загрузка=true
+12-19 17:21:37.442 D/Player: [main GaMkHRW15lc pos=77297мс] загрузка=false
+12-19 17:21:37.723 D/Beat: main: READY play=true pwr=true pos=77579 buf=124329 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:39.719 D/Player: [main GaMkHRW15lc pos=79566мс] загрузка=true
+12-19 17:21:39.721 D/Player: [main GaMkHRW15lc pos=79566мс] загрузка=false
+12-19 17:21:39.726 D/Player: [main GaMkHRW15lc pos=79578мс] загрузка=true
+12-19 17:21:39.735 D/Beat: main: READY play=true pwr=true pos=79590 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:39.769 D/Player: [main GaMkHRW15lc pos=79590мс] загрузка=false
+12-19 17:21:41.748 D/Beat: main: READY play=true pwr=true pos=81571 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:43.761 D/Beat: main: READY play=true pwr=true pos=83536 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:45.773 D/Beat: main: READY play=true pwr=true pos=85429 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:47.786 D/Beat: main: READY play=true pwr=true pos=87598 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:49.800 D/Beat: main: READY play=true pwr=true pos=89567 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:51.812 D/Beat: main: READY play=true pwr=true pos=91556 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:53.826 D/Beat: main: READY play=true pwr=true pos=93544 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:55.838 D/Beat: main: READY play=true pwr=true pos=95502 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:57.840 D/Beat: main: READY play=true pwr=true pos=97475 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:21:59.847 D/Beat: main: READY play=true pwr=true pos=99720 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:01.860 D/Beat: main: READY play=true pwr=true pos=101715 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:03.873 D/Beat: main: READY play=true pwr=true pos=103696 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:05.886 D/Beat: main: READY play=true pwr=true pos=105668 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:07.899 D/Beat: main: READY play=true pwr=true pos=107639 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:09.912 D/Beat: main: READY play=true pwr=true pos=109599 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:11.925 D/Beat: main: READY play=true pwr=true pos=111596 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:13.938 D/Beat: main: READY play=true pwr=true pos=113589 buf=124716 vol=1.0 i=18/105 ghost=false@0 online=true
+12-19 17:22:14.075 D/Crossfade: прогрев призрака: GaMkHRW15lc, старт перехода на 118716мс из 124716мс, fade=6000мс
+12-19 17:22:14.075 D/Crossfade: ghost: warm GaMkHRW15lc с 118716мс
+12-19 17:22:14.076 D/Player: [ghost - pos=0мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:22:14.077 D/Player: [ghost GaMkHRW15lc pos=118716мс] смена трека → GaMkHRW15lc причина=очередь изменилась
+12-19 17:22:14.077 D/Player: [ghost GaMkHRW15lc pos=118716мс] состояние=BUFFERING
+12-19 17:22:14.078 D/Crossfade: ghost: состояние=BUFFERING pos=118716
+12-19 17:22:14.088 D/Player: [ghost GaMkHRW15lc pos=118716мс] загрузка=true
+12-19 17:22:14.230 D/Player: [ghost GaMkHRW15lc pos=118716мс] загрузка=false
+12-19 17:22:14.279 D/Player: [ghost GaMkHRW15lc pos=118716мс] состояние=READY
+12-19 17:22:14.279 D/Crossfade: ghost: состояние=READY pos=118716
+12-19 17:22:15.943 D/Beat: main: READY play=true pwr=true pos=115701 buf=124716 vol=1.0 i=18/105 ghost=false@118716 online=true
+12-19 17:22:17.956 D/Beat: main: READY play=true pwr=true pos=117685 buf=124716 vol=1.0 i=18/105 ghost=false@118716 online=true
+12-19 17:22:19.097 D/Crossfade: старт фазы 1: призрак с 118887мс, основной пока звучит (pos=118827мс, fade=5889мс)
+12-19 17:22:19.097 D/Crossfade: ghost: start с 118887мс (сейчас 118716мс, играет=false)
+12-19 17:22:19.098 D/Player: [ghost GaMkHRW15lc pos=118887мс] разрыв позиции 0:118716 → 0:118887 причина=seek
+12-19 17:22:19.098 D/Player: [ghost GaMkHRW15lc pos=118887мс] состояние=BUFFERING
+12-19 17:22:19.099 D/Crossfade: ghost: состояние=BUFFERING pos=118887
+12-19 17:22:19.099 D/Player: [ghost GaMkHRW15lc pos=118887мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:22:19.187 D/Player: [ghost GaMkHRW15lc pos=118896мс] состояние=READY
+12-19 17:22:19.187 D/Crossfade: ghost: состояние=READY pos=118896
+12-19 17:22:19.187 D/Player: [ghost GaMkHRW15lc pos=118896мс] isPlaying=true
+12-19 17:22:19.190 D/Crossfade: старт: призрак звучит (118896мс), основной pos=118827мс → следующий, громкость 0
+12-19 17:22:19.190 D/Player: [main jYmF8XzuUck pos=0мс] разрыв позиции 18:118827 → 19:0 причина=seek
+12-19 17:22:19.192 D/Player: [main jYmF8XzuUck pos=0мс] смена трека → jYmF8XzuUck причина=перемотка/пропуск
+12-19 17:22:19.196 D/Player: [main jYmF8XzuUck pos=0мс] состояние=BUFFERING
+12-19 17:22:19.197 D/Player: [main jYmF8XzuUck pos=0мс] isPlaying=false
+12-19 17:22:19.201 D/Crossfade: ghost: start с 118827мс (сейчас 118896мс, играет=true)
+12-19 17:22:19.259 D/Player: [main jYmF8XzuUck pos=0мс] разрыв позиции 19:0 → 19:0 причина=seek-поправка
+12-19 17:22:19.259 D/Crossfade: разрыв позиции reason=2 игнорируем (поправка после нашей перемотки)
+12-19 17:22:19.261 D/Player: [main jYmF8XzuUck pos=0мс] загрузка=true
+12-19 17:22:19.393 D/Player: [main jYmF8XzuUck pos=10мс] состояние=READY
+12-19 17:22:19.395 D/Player: [main jYmF8XzuUck pos=10мс] isPlaying=true
+12-19 17:22:19.396 D/Crossfade: входящий зазвучал — затухание
+12-19 17:22:19.598 D/Player: [main jYmF8XzuUck pos=10мс] загрузка=false
+12-19 17:22:19.968 D/Beat: main: READY play=true pwr=true pos=324 buf=46635 vol=0.14802484 i=19/105 ghost=true@119258 online=true
+12-19 17:22:21.333 D/Player: [main jYmF8XzuUck pos=1731мс] загрузка=true
+12-19 17:22:21.349 D/Player: [main jYmF8XzuUck pos=1743мс] загрузка=false
+12-19 17:22:21.981 D/Beat: main: READY play=true pwr=true pos=2319 buf=48702 vol=0.6293412 i=19/105 ghost=true@121557 online=true
+12-19 17:22:23.329 D/Player: [main jYmF8XzuUck pos=3719мс] загрузка=true
+12-19 17:22:23.330 D/Player: [main jYmF8XzuUck pos=3726мс] загрузка=false
+12-19 17:22:23.982 D/Beat: main: READY play=true pwr=true pos=4302 buf=50629 vol=0.93670803 i=19/105 ghost=true@123497 online=true
+12-19 17:22:25.292 D/Player: [ghost GaMkHRW15lc pos=124739мс] состояние=IDLE
+12-19 17:22:25.293 D/Crossfade: ghost: состояние=IDLE pos=124739
+12-19 17:22:25.293 D/Player: [ghost GaMkHRW15lc pos=124739мс] isPlaying=false
+12-19 17:22:25.293 D/Player: [ghost - pos=0мс] разрыв позиции 0:124739 → 0:0 причина=remove
+12-19 17:22:25.293 D/Player: [ghost - pos=0мс] смена трека → null причина=очередь изменилась
+12-19 17:22:25.294 D/Crossfade: переход завершён (фаза=IDLE)
+12-19 17:22:25.295 D/Player: [main jYmF8XzuUck pos=5685мс] загрузка=true
+12-19 17:22:25.296 D/Player: [main jYmF8XzuUck pos=5690мс] загрузка=false
+12-19 17:22:25.991 D/Beat: main: READY play=true pwr=true pos=6264 buf=52696 vol=1.0 i=19/105 ghost=false@0 online=true
+12-19 17:22:26.674 D/Player: [main rIQjR3Abh3s pos=0мс] разрыв позиции 19:6846 → 20:0 причина=seek
+12-19 17:22:26.677 D/Player: [main rIQjR3Abh3s pos=0мс] смена трека → rIQjR3Abh3s причина=перемотка/пропуск
+12-19 17:22:26.684 D/Player: [main rIQjR3Abh3s pos=0мс] состояние=BUFFERING
+12-19 17:22:26.686 D/Player: [main rIQjR3Abh3s pos=0мс] isPlaying=false
+12-19 17:22:26.809 D/Player: [main rIQjR3Abh3s pos=0мс] разрыв позиции 20:0 → 20:0 причина=seek-поправка
+12-19 17:22:26.813 D/Player: [main rIQjR3Abh3s pos=0мс] загрузка=true
+12-19 17:22:27.000 D/Player: [main rIQjR3Abh3s pos=10мс] состояние=READY
+12-19 17:22:27.002 D/Player: [main rIQjR3Abh3s pos=10мс] isPlaying=true
+12-19 17:22:27.120 D/Player: [main rIQjR3Abh3s pos=10мс] загрузка=false
+12-19 17:22:28.004 D/Beat: main: READY play=true pwr=true pos=435 buf=46751 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:29.186 D/Player: [main rIQjR3Abh3s pos=1954мс] загрузка=true
+12-19 17:22:29.187 D/Player: [main rIQjR3Abh3s pos=1961мс] загрузка=false
+12-19 17:22:30.017 D/Beat: main: READY play=true pwr=true pos=2874 buf=48818 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:31.151 D/Player: [main rIQjR3Abh3s pos=4012мс] загрузка=true
+12-19 17:22:31.165 D/Player: [main rIQjR3Abh3s pos=4026мс] загрузка=false
+12-19 17:22:32.032 D/Beat: main: READY play=true pwr=true pos=4894 buf=50745 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:32.895 D/Player: [main rIQjR3Abh3s pos=5751мс] загрузка=true
+12-19 17:22:32.896 D/Player: [main rIQjR3Abh3s pos=5756мс] загрузка=false
+12-19 17:22:34.042 D/Beat: main: READY play=true pwr=true pos=6888 buf=52812 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:35.128 D/Player: [main rIQjR3Abh3s pos=7989мс] загрузка=true
+12-19 17:22:35.141 D/Player: [main rIQjR3Abh3s pos=8000мс] загрузка=false
+12-19 17:22:36.043 D/Beat: main: READY play=true pwr=true pos=8850 buf=54878 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:37.106 D/Player: [main rIQjR3Abh3s pos=9968мс] загрузка=true
+12-19 17:22:37.120 D/Player: [main rIQjR3Abh3s pos=9980мс] загрузка=false
+12-19 17:22:38.052 D/Beat: main: READY play=true pwr=true pos=10815 buf=56945 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:39.133 D/Player: [main rIQjR3Abh3s pos=11959мс] загрузка=true
+12-19 17:22:39.134 D/Player: [main rIQjR3Abh3s pos=11969мс] загрузка=false
+12-19 17:22:40.065 D/Beat: main: READY play=true pwr=true pos=12828 buf=59012 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:41.396 D/Player: [main rIQjR3Abh3s pos=14226мс] загрузка=true
+12-19 17:22:41.398 D/Player: [main rIQjR3Abh3s pos=14226мс] загрузка=false
+12-19 17:22:42.078 D/Beat: main: READY play=true pwr=true pos=14819 buf=60962 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:43.376 D/Player: [main rIQjR3Abh3s pos=16211мс] загрузка=true
+12-19 17:22:43.393 D/Player: [main rIQjR3Abh3s pos=16228мс] загрузка=false
+12-19 17:22:44.091 D/Beat: main: READY play=true pwr=true pos=16808 buf=63029 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:45.389 D/Player: [main rIQjR3Abh3s pos=18215мс] загрузка=true
+12-19 17:22:45.391 D/Player: [main rIQjR3Abh3s pos=18225мс] загрузка=false
+12-19 17:22:46.104 D/Beat: main: READY play=true pwr=true pos=18807 buf=65095 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:47.369 D/Player: [main rIQjR3Abh3s pos=20203мс] загрузка=true
+12-19 17:22:47.385 D/Player: [main rIQjR3Abh3s pos=20219мс] загрузка=false
+12-19 17:22:48.116 D/Beat: main: READY play=true pwr=true pos=20800 buf=67162 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:49.364 D/Player: [main rIQjR3Abh3s pos=22211мс] загрузка=true
+12-19 17:22:49.382 D/Player: [main rIQjR3Abh3s pos=22226мс] загрузка=false
+12-19 17:22:50.130 D/Beat: main: READY play=true pwr=true pos=22811 buf=69205 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:51.376 D/Player: [main rIQjR3Abh3s pos=24219мс] загрузка=true
+12-19 17:22:51.377 D/Player: [main rIQjR3Abh3s pos=24225мс] загрузка=false
+12-19 17:22:52.142 D/Beat: main: READY play=true pwr=true pos=24804 buf=71156 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:53.356 D/Player: [main rIQjR3Abh3s pos=26193мс] загрузка=true
+12-19 17:22:53.357 D/Player: [main rIQjR3Abh3s pos=26204мс] загрузка=false
+12-19 17:22:54.156 D/Beat: main: READY play=true pwr=true pos=26802 buf=73222 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:55.387 D/Player: [main rIQjR3Abh3s pos=28231мс] загрузка=true
+12-19 17:22:55.388 D/Player: [main rIQjR3Abh3s pos=28231мс] загрузка=false
+12-19 17:22:56.168 D/Beat: main: READY play=true pwr=true pos=28803 buf=75289 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:57.632 D/Player: [main rIQjR3Abh3s pos=30470мс] загрузка=true
+12-19 17:22:57.633 D/Player: [main rIQjR3Abh3s pos=30479мс] загрузка=false
+12-19 17:22:58.181 D/Beat: main: READY play=true pwr=true pos=30791 buf=77355 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:22:59.612 D/Player: [main rIQjR3Abh3s pos=32456мс] загрузка=true
+12-19 17:22:59.614 D/Player: [main rIQjR3Abh3s pos=32463мс] загрузка=false
+12-19 17:23:00.193 D/Beat: main: READY play=true pwr=true pos=33039 buf=79422 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:01.592 D/Player: [main rIQjR3Abh3s pos=34437мс] загрузка=true
+12-19 17:23:01.594 D/Player: [main rIQjR3Abh3s pos=34443мс] загрузка=false
+12-19 17:23:02.194 D/Beat: main: READY play=true pwr=true pos=35016 buf=81372 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:02.375 D/Player: [main rIQjR3Abh3s pos=35016мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:23:02.378 D/Player: [main rIQjR3Abh3s pos=35016мс] isPlaying=false
+12-19 17:23:09.564 D/Player: [main rIQjR3Abh3s pos=35225мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:23:09.567 D/Player: [main rIQjR3Abh3s pos=35225мс] isPlaying=true
+12-19 17:23:11.207 D/Player: [main rIQjR3Abh3s pos=36650мс] загрузка=true
+12-19 17:23:11.209 D/Player: [main rIQjR3Abh3s pos=36665мс] загрузка=false
+12-19 17:23:13.188 D/Player: [main rIQjR3Abh3s pos=38694мс] загрузка=true
+12-19 17:23:13.203 D/Player: [main rIQjR3Abh3s pos=38708мс] загрузка=false
+12-19 17:23:14.218 D/Beat: main: READY play=true pwr=true pos=39567 buf=85506 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:15.191 D/Player: [main rIQjR3Abh3s pos=40689мс] загрузка=true
+12-19 17:23:15.205 D/Player: [main rIQjR3Abh3s pos=40711мс] загрузка=false
+12-19 17:23:16.244 D/Beat: main: READY play=true pwr=true pos=41557 buf=87572 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:17.160 D/Player: [main rIQjR3Abh3s pos=42656мс] загрузка=true
+12-19 17:23:17.174 D/Player: [main rIQjR3Abh3s pos=42677мс] загрузка=false
+12-19 17:23:18.253 D/Beat: main: READY play=true pwr=true pos=43515 buf=89639 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:19.151 D/Player: [main rIQjR3Abh3s pos=44648мс] загрузка=true
+12-19 17:23:19.152 D/Player: [main rIQjR3Abh3s pos=44652мс] загрузка=false
+12-19 17:23:20.266 D/Beat: main: READY play=true pwr=true pos=45773 buf=91589 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:21.114 D/Player: [main rIQjR3Abh3s pos=46617мс] загрузка=true
+12-19 17:23:21.115 D/Player: [main rIQjR3Abh3s pos=46625мс] загрузка=false
+12-19 17:23:22.279 D/Beat: main: READY play=true pwr=true pos=47791 buf=93656 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:23.411 D/Player: [main rIQjR3Abh3s pos=48907мс] загрузка=true
+12-19 17:23:23.413 D/Player: [main rIQjR3Abh3s pos=48921мс] загрузка=false
+12-19 17:23:24.291 D/Beat: main: READY play=true pwr=true pos=49786 buf=95722 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:25.389 D/Player: [main rIQjR3Abh3s pos=50887мс] загрузка=true
+12-19 17:23:25.390 D/Player: [main rIQjR3Abh3s pos=50901мс] загрузка=false
+12-19 17:23:26.297 D/Beat: main: READY play=true pwr=true pos=51750 buf=97789 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:27.353 D/Player: [main rIQjR3Abh3s pos=52857мс] загрузка=true
+12-19 17:23:27.358 D/Player: [main rIQjR3Abh3s pos=52867мс] загрузка=false
+12-19 17:23:28.301 D/Beat: main: READY play=true pwr=true pos=53730 buf=99809 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:29.349 D/Player: [main rIQjR3Abh3s pos=54848мс] загрузка=true
+12-19 17:23:29.350 D/Player: [main rIQjR3Abh3s pos=54860мс] загрузка=false
+12-19 17:23:30.313 D/Beat: main: READY play=true pwr=true pos=55703 buf=101876 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:31.578 D/Player: [main rIQjR3Abh3s pos=57099мс] загрузка=true
+12-19 17:23:31.595 D/Player: [main rIQjR3Abh3s pos=57116мс] загрузка=false
+12-19 17:23:32.326 D/Beat: main: READY play=true pwr=true pos=57694 buf=103942 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:33.558 D/Player: [main rIQjR3Abh3s pos=59076мс] загрузка=true
+12-19 17:23:33.559 D/Player: [main rIQjR3Abh3s pos=59081мс] загрузка=false
+12-19 17:23:34.339 D/Beat: main: READY play=true pwr=true pos=59663 buf=106009 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:35.537 D/Player: [main rIQjR3Abh3s pos=61049мс] загрузка=true
+12-19 17:23:35.538 D/Player: [main rIQjR3Abh3s pos=61060мс] загрузка=false
+12-19 17:23:36.352 D/Beat: main: READY play=true pwr=true pos=61649 buf=108075 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:37.785 D/Player: [main rIQjR3Abh3s pos=63304мс] загрузка=true
+12-19 17:23:37.800 D/Player: [main rIQjR3Abh3s pos=63322мс] загрузка=false
+12-19 17:23:38.365 D/Beat: main: READY play=true pwr=true pos=63886 buf=109979 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:39.480 D/Player: [main rIQjR3Abh3s pos=64998мс] загрузка=true
+12-19 17:23:39.481 D/Player: [main rIQjR3Abh3s pos=65003мс] загрузка=false
+12-19 17:23:40.377 D/Beat: main: READY play=true pwr=true pos=65870 buf=112046 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:41.749 D/Player: [main rIQjR3Abh3s pos=67253мс] загрузка=true
+12-19 17:23:41.750 D/Player: [main rIQjR3Abh3s pos=67262мс] загрузка=false
+12-19 17:23:42.391 D/Beat: main: READY play=true pwr=true pos=67851 buf=114113 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:43.739 D/Player: [main rIQjR3Abh3s pos=69248мс] загрузка=true
+12-19 17:23:43.744 D/Player: [main rIQjR3Abh3s pos=69261мс] загрузка=false
+12-19 17:23:44.404 D/Beat: main: READY play=true pwr=true pos=69835 buf=116179 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:45.718 D/Player: [main rIQjR3Abh3s pos=71220мс] загрузка=true
+12-19 17:23:45.719 D/Player: [main rIQjR3Abh3s pos=71220мс] загрузка=false
+12-19 17:23:45.724 D/Player: [main rIQjR3Abh3s pos=71234мс] загрузка=true
+12-19 17:23:45.787 D/Player: [main rIQjR3Abh3s pos=71270мс] загрузка=false
+12-19 17:23:46.409 D/Beat: main: READY play=true pwr=true pos=71831 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:48.421 D/Beat: main: READY play=true pwr=true pos=73832 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:50.422 D/Beat: main: READY play=true pwr=true pos=75801 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:52.431 D/Beat: main: READY play=true pwr=true pos=77746 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:54.445 D/Beat: main: READY play=true pwr=true pos=79746 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:56.457 D/Beat: main: READY play=true pwr=true pos=81740 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:23:58.470 D/Beat: main: READY play=true pwr=true pos=83973 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:00.482 D/Beat: main: READY play=true pwr=true pos=85984 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:02.496 D/Beat: main: READY play=true pwr=true pos=87935 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:04.509 D/Beat: main: READY play=true pwr=true pos=89933 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:06.522 D/Beat: main: READY play=true pwr=true pos=91920 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:08.534 D/Beat: main: READY play=true pwr=true pos=93898 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:10.547 D/Beat: main: READY play=true pwr=true pos=95872 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:12.560 D/Beat: main: READY play=true pwr=true pos=97853 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:14.573 D/Beat: main: READY play=true pwr=true pos=99852 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:16.580 D/Beat: main: READY play=true pwr=true pos=102094 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:18.583 D/Beat: main: READY play=true pwr=true pos=104071 buf=116923 vol=1.0 i=20/105 ghost=false@0 online=true
+12-19 17:24:20.576 D/Crossfade: прогрев призрака: rIQjR3Abh3s, старт перехода на 110923мс из 116923мс, fade=6000мс
+12-19 17:24:20.576 D/Crossfade: ghost: warm rIQjR3Abh3s с 110923мс
+12-19 17:24:20.577 D/Player: [ghost - pos=0мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:24:20.577 D/Player: [ghost rIQjR3Abh3s pos=110923мс] смена трека → rIQjR3Abh3s причина=очередь изменилась
+12-19 17:24:20.578 D/Player: [ghost rIQjR3Abh3s pos=110923мс] состояние=BUFFERING
+12-19 17:24:20.578 D/Crossfade: ghost: состояние=BUFFERING pos=110923
+12-19 17:24:20.588 D/Player: [ghost rIQjR3Abh3s pos=110923мс] загрузка=true
+12-19 17:24:20.593 D/Beat: main: READY play=true pwr=true pos=106101 buf=116923 vol=1.0 i=20/105 ghost=false@110923 online=true
+12-19 17:24:20.732 D/Player: [ghost rIQjR3Abh3s pos=110923мс] загрузка=false
+12-19 17:24:20.794 D/Player: [ghost rIQjR3Abh3s pos=110923мс] состояние=READY
+12-19 17:24:20.795 D/Crossfade: ghost: состояние=READY pos=110923
+12-19 17:24:22.594 D/Beat: main: READY play=true pwr=true pos=108111 buf=116923 vol=1.0 i=20/105 ghost=false@110923 online=true
+12-19 17:24:24.605 D/Beat: main: READY play=true pwr=true pos=110076 buf=116923 vol=1.0 i=20/105 ghost=false@110923 online=true
+12-19 17:24:25.844 D/Crossfade: старт фазы 1: призрак с 111263мс, основной пока звучит (pos=111203мс, fade=5720мс)
+12-19 17:24:25.845 D/Crossfade: ghost: start с 111263мс (сейчас 110923мс, играет=false)
+12-19 17:24:25.846 D/Player: [ghost rIQjR3Abh3s pos=111263мс] разрыв позиции 0:110923 → 0:111263 причина=seek
+12-19 17:24:25.846 D/Player: [ghost rIQjR3Abh3s pos=111263мс] состояние=BUFFERING
+12-19 17:24:25.846 D/Crossfade: ghost: состояние=BUFFERING pos=111263
+12-19 17:24:25.846 D/Player: [ghost rIQjR3Abh3s pos=111263мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:24:25.934 D/Player: [ghost rIQjR3Abh3s pos=111280мс] состояние=READY
+12-19 17:24:25.935 D/Crossfade: ghost: состояние=READY pos=111280
+12-19 17:24:25.935 D/Player: [ghost rIQjR3Abh3s pos=111280мс] isPlaying=true
+12-19 17:24:25.938 D/Player: [ghost rIQjR3Abh3s pos=111453мс] разрыв позиции 0:111280 → 0:111453 причина=seek
+12-19 17:24:25.939 D/Player: [ghost rIQjR3Abh3s pos=111453мс] состояние=BUFFERING
+12-19 17:24:25.939 D/Crossfade: ghost: состояние=BUFFERING pos=111453
+12-19 17:24:25.939 D/Player: [ghost rIQjR3Abh3s pos=111453мс] isPlaying=false
+12-19 17:24:25.939 D/Crossfade: старт: призрак звучит (111453мс), основной pos=111453мс → следующий, громкость 0
+12-19 17:24:25.940 D/Player: [main DoEyBODWzuI pos=0мс] разрыв позиции 20:111453 → 21:0 причина=seek
+12-19 17:24:25.942 D/Player: [main DoEyBODWzuI pos=0мс] смена трека → DoEyBODWzuI причина=перемотка/пропуск
+12-19 17:24:25.946 D/Player: [main DoEyBODWzuI pos=0мс] состояние=BUFFERING
+12-19 17:24:25.947 D/Player: [main DoEyBODWzuI pos=0мс] isPlaying=false
+12-19 17:24:25.956 D/Crossfade: ghost: start с 111453мс (сейчас 111453мс, играет=false)
+12-19 17:24:25.957 D/Player: [ghost rIQjR3Abh3s pos=111453мс] разрыв позиции 0:111453 → 0:111453 причина=seek
+12-19 17:24:26.022 D/Player: [main DoEyBODWzuI pos=0мс] разрыв позиции 21:0 → 21:0 причина=seek-поправка
+12-19 17:24:26.022 D/Crossfade: разрыв позиции reason=2 игнорируем (поправка после нашей перемотки)
+12-19 17:24:26.024 D/Player: [main DoEyBODWzuI pos=0мс] загрузка=true
+12-19 17:24:26.188 D/Player: [main DoEyBODWzuI pos=0мс] состояние=READY
+12-19 17:24:26.191 D/Player: [main DoEyBODWzuI pos=0мс] isPlaying=true
+12-19 17:24:26.191 D/Crossfade: входящий зазвучал — затухание
+12-19 17:24:26.217 D/Player: [ghost rIQjR3Abh3s pos=111465мс] состояние=READY
+12-19 17:24:26.217 D/Crossfade: ghost: состояние=READY pos=111465
+12-19 17:24:26.218 D/Player: [ghost rIQjR3Abh3s pos=111465мс] isPlaying=true
+12-19 17:24:26.268 D/Player: [main DoEyBODWzuI pos=0мс] загрузка=false
+12-19 17:24:26.618 D/Beat: main: READY play=true pwr=true pos=12 buf=46695 vol=0.11718092 i=21/105 ghost=true@111477 online=true
+12-19 17:24:28.181 D/Player: [main DoEyBODWzuI pos=1870мс] загрузка=true
+12-19 17:24:28.182 D/Player: [main DoEyBODWzuI pos=1882мс] загрузка=false
+12-19 17:24:28.630 D/Beat: main: READY play=true pwr=true pos=2213 buf=48761 vol=0.6370256 i=21/105 ghost=true@113588 online=true
+12-19 17:24:30.178 D/Player: [main DoEyBODWzuI pos=3896мс] загрузка=true
+12-19 17:24:30.195 D/Player: [main DoEyBODWzuI pos=3914мс] загрузка=false
+12-19 17:24:30.643 D/Beat: main: READY play=true pwr=true pos=4206 buf=50689 vol=0.9533372 i=21/105 ghost=true@115587 online=true
+12-19 17:24:31.691 D/Player: [ghost rIQjR3Abh3s pos=116674мс] состояние=IDLE
+12-19 17:24:31.691 D/Crossfade: ghost: состояние=IDLE pos=116674
+12-19 17:24:31.691 D/Player: [ghost rIQjR3Abh3s pos=116674мс] isPlaying=false
+12-19 17:24:31.692 D/Player: [ghost - pos=0мс] разрыв позиции 0:116674 → 0:0 причина=remove
+12-19 17:24:31.693 D/Player: [ghost - pos=0мс] смена трека → null причина=очередь изменилась
+12-19 17:24:31.693 D/Crossfade: переход завершён (фаза=IDLE)
+12-19 17:24:32.157 D/Player: [main DoEyBODWzuI pos=5875мс] загрузка=true
+12-19 17:24:32.159 D/Player: [main DoEyBODWzuI pos=5875мс] загрузка=false
+12-19 17:24:32.656 D/Beat: main: READY play=true pwr=true pos=6176 buf=52755 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:34.153 D/Player: [main DoEyBODWzuI pos=7862мс] загрузка=true
+12-19 17:24:34.154 D/Player: [main DoEyBODWzuI pos=7873мс] загрузка=false
+12-19 17:24:34.669 D/Beat: main: READY play=true pwr=true pos=8180 buf=54822 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:36.132 D/Player: [main DoEyBODWzuI pos=9852мс] загрузка=true
+12-19 17:24:36.133 D/Player: [main DoEyBODWzuI pos=9855мс] загрузка=false
+12-19 17:24:36.682 D/Beat: main: READY play=true pwr=true pos=10414 buf=56865 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:38.395 D/Player: [main DoEyBODWzuI pos=12126мс] загрузка=true
+12-19 17:24:38.397 D/Player: [main DoEyBODWzuI pos=12126мс] загрузка=false
+12-19 17:24:38.694 D/Beat: main: READY play=true pwr=true pos=12425 buf=58909 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:40.375 D/Player: [main DoEyBODWzuI pos=14106мс] загрузка=true
+12-19 17:24:40.392 D/Player: [main DoEyBODWzuI pos=14125мс] загрузка=false
+12-19 17:24:40.707 D/Beat: main: READY play=true pwr=true pos=14414 buf=60859 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:42.370 D/Player: [main DoEyBODWzuI pos=16096мс] загрузка=true
+12-19 17:24:42.372 D/Player: [main DoEyBODWzuI pos=16096мс] загрузка=false
+12-19 17:24:42.720 D/Beat: main: READY play=true pwr=true pos=16396 buf=62926 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:44.335 D/Player: [main DoEyBODWzuI pos=18062мс] загрузка=true
+12-19 17:24:44.336 D/Player: [main DoEyBODWzuI pos=18062мс] загрузка=false
+12-19 17:24:44.733 D/Beat: main: READY play=true pwr=true pos=18367 buf=64992 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:46.297 D/Player: [main DoEyBODWzuI pos=20027мс] загрузка=true
+12-19 17:24:46.314 D/Player: [main DoEyBODWzuI pos=20047мс] загрузка=false
+12-19 17:24:46.746 D/Beat: main: READY play=true pwr=true pos=20340 buf=67036 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:48.544 D/Player: [main DoEyBODWzuI pos=22240мс] загрузка=true
+12-19 17:24:48.545 D/Player: [main DoEyBODWzuI pos=22240мс] загрузка=false
+12-19 17:24:48.759 D/Beat: main: READY play=true pwr=true pos=22261 buf=69102 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:50.505 D/Player: [main DoEyBODWzuI pos=24200мс] загрузка=true
+12-19 17:24:50.506 D/Player: [main DoEyBODWzuI pos=24208мс] загрузка=false
+12-19 17:24:50.772 D/Beat: main: READY play=true pwr=true pos=24470 buf=71053 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:52.452 D/Player: [main DoEyBODWzuI pos=26144мс] загрузка=true
+12-19 17:24:52.453 D/Player: [main DoEyBODWzuI pos=26154мс] загрузка=false
+12-19 17:24:52.785 D/Beat: main: READY play=true pwr=true pos=26442 buf=73119 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:54.681 D/Player: [main DoEyBODWzuI pos=28373мс] загрузка=true
+12-19 17:24:54.682 D/Player: [main DoEyBODWzuI pos=28381мс] загрузка=false
+12-19 17:24:54.798 D/Beat: main: READY play=true pwr=true pos=28389 buf=75162 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:56.645 D/Player: [main DoEyBODWzuI pos=30343мс] загрузка=true
+12-19 17:24:56.646 D/Player: [main DoEyBODWzuI pos=30347мс] загрузка=false
+12-19 17:24:56.811 D/Beat: main: READY play=true pwr=true pos=30364 buf=77206 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:24:58.641 D/Player: [main DoEyBODWzuI pos=32343мс] загрузка=true
+12-19 17:24:58.643 D/Player: [main DoEyBODWzuI pos=32357мс] загрузка=false
+12-19 17:24:58.823 D/Beat: main: READY play=true pwr=true pos=32371 buf=79272 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:00.620 D/Player: [main DoEyBODWzuI pos=34326мс] загрузка=true
+12-19 17:25:00.621 D/Player: [main DoEyBODWzuI pos=34336мс] загрузка=false
+12-19 17:25:00.836 D/Beat: main: READY play=true pwr=true pos=34346 buf=81223 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:02.584 D/Player: [main DoEyBODWzuI pos=36299мс] загрузка=true
+12-19 17:25:02.600 D/Player: [main DoEyBODWzuI pos=36316мс] загрузка=false
+12-19 17:25:02.849 D/Beat: main: READY play=true pwr=true pos=36322 buf=83289 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:04.596 D/Player: [main DoEyBODWzuI pos=38308мс] загрузка=true
+12-19 17:25:04.598 D/Player: [main DoEyBODWzuI pos=38308мс] загрузка=false
+12-19 17:25:04.862 D/Beat: main: READY play=true pwr=true pos=38328 buf=85356 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:06.859 D/Player: [main DoEyBODWzuI pos=40571мс] загрузка=true
+12-19 17:25:06.866 D/Player: [main DoEyBODWzuI pos=40576мс] загрузка=false
+12-19 17:25:06.875 D/Beat: main: READY play=true pwr=true pos=40589 buf=87399 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:08.839 D/Player: [main DoEyBODWzuI pos=42554мс] загрузка=true
+12-19 17:25:08.857 D/Player: [main DoEyBODWzuI pos=42572мс] загрузка=false
+12-19 17:25:08.887 D/Beat: main: READY play=true pwr=true pos=42575 buf=89466 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:10.811 D/Player: [main DoEyBODWzuI pos=44526мс] загрузка=true
+12-19 17:25:10.828 D/Player: [main DoEyBODWzuI pos=44543мс] загрузка=false
+12-19 17:25:10.891 D/Beat: main: READY play=true pwr=true pos=44552 buf=91416 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:12.781 D/Player: [main DoEyBODWzuI pos=46494мс] загрузка=true
+12-19 17:25:12.797 D/Player: [main DoEyBODWzuI pos=46513мс] загрузка=false
+12-19 17:25:12.897 D/Beat: main: READY play=true pwr=true pos=46524 buf=93460 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:14.760 D/Player: [main DoEyBODWzuI pos=48474мс] загрузка=true
+12-19 17:25:14.776 D/Player: [main DoEyBODWzuI pos=48490мс] загрузка=false
+12-19 17:25:14.910 D/Beat: main: READY play=true pwr=true pos=48496 buf=95526 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:16.923 D/Beat: main: READY play=true pwr=true pos=50489 buf=95526 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:17.040 D/Player: [main DoEyBODWzuI pos=50748мс] загрузка=true
+12-19 17:25:17.041 D/Player: [main DoEyBODWzuI pos=50755мс] загрузка=false
+12-19 17:25:18.936 D/Beat: main: READY play=true pwr=true pos=52483 buf=97593 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:19.035 D/Player: [main DoEyBODWzuI pos=52742мс] загрузка=true
+12-19 17:25:19.036 D/Player: [main DoEyBODWzuI pos=52751мс] загрузка=false
+12-19 17:25:20.949 D/Beat: main: READY play=true pwr=true pos=54458 buf=99660 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:21.015 D/Player: [main DoEyBODWzuI pos=54719мс] загрузка=true
+12-19 17:25:21.016 D/Player: [main DoEyBODWzuI pos=54729мс] загрузка=false
+12-19 17:25:22.946 D/Player: [main DoEyBODWzuI pos=56662мс] загрузка=true
+12-19 17:25:22.962 D/Beat: main: READY play=true pwr=true pos=56662 buf=101610 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:22.962 D/Player: [main DoEyBODWzuI pos=56675мс] загрузка=false
+12-19 17:25:24.962 D/Beat: main: READY play=true pwr=true pos=58652 buf=103677 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:25.194 D/Player: [main DoEyBODWzuI pos=58908мс] загрузка=true
+12-19 17:25:25.209 D/Player: [main DoEyBODWzuI pos=58922мс] загрузка=false
+12-19 17:25:26.970 D/Beat: main: READY play=true pwr=true pos=60635 buf=105743 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:27.188 D/Player: [main DoEyBODWzuI pos=60897мс] загрузка=true
+12-19 17:25:27.189 D/Player: [main DoEyBODWzuI pos=60897мс] загрузка=false
+12-19 17:25:28.984 D/Beat: main: READY play=true pwr=true pos=62601 buf=107787 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:29.185 D/Player: [main DoEyBODWzuI pos=62862мс] загрузка=true
+12-19 17:25:29.186 D/Player: [main DoEyBODWzuI pos=62878мс] загрузка=false
+12-19 17:25:30.996 D/Beat: main: READY play=true pwr=true pos=64571 buf=109830 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:31.146 D/Player: [main DoEyBODWzuI pos=64837мс] загрузка=true
+12-19 17:25:31.162 D/Player: [main DoEyBODWzuI pos=64854мс] загрузка=false
+12-19 17:25:33.009 D/Beat: main: READY play=true pwr=true pos=66554 buf=111896 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:33.427 D/Player: [main DoEyBODWzuI pos=67116мс] загрузка=true
+12-19 17:25:33.429 D/Player: [main DoEyBODWzuI pos=67121мс] загрузка=false
+12-19 17:25:35.022 D/Beat: main: READY play=true pwr=true pos=68555 buf=113940 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:35.406 D/Player: [main DoEyBODWzuI pos=69092мс] загрузка=true
+12-19 17:25:35.407 D/Player: [main DoEyBODWzuI pos=69099мс] загрузка=false
+12-19 17:25:37.035 D/Beat: main: READY play=true pwr=true pos=70508 buf=116006 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:37.368 D/Player: [main DoEyBODWzuI pos=71047мс] загрузка=true
+12-19 17:25:37.369 D/Player: [main DoEyBODWzuI pos=71061мс] загрузка=false
+12-19 17:25:39.047 D/Beat: main: READY play=true pwr=true pos=72758 buf=118073 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:39.617 D/Player: [main DoEyBODWzuI pos=73330мс] загрузка=true
+12-19 17:25:39.631 D/Player: [main DoEyBODWzuI pos=73344мс] загрузка=false
+12-19 17:25:41.047 D/Beat: main: READY play=true pwr=true pos=74761 buf=120023 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:41.328 D/Player: [main DoEyBODWzuI pos=75041мс] загрузка=true
+12-19 17:25:41.336 D/Player: [main DoEyBODWzuI pos=75049мс] загрузка=false
+12-19 17:25:43.057 D/Beat: main: READY play=true pwr=true pos=76768 buf=122090 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:43.601 D/Player: [main DoEyBODWzuI pos=77312мс] загрузка=true
+12-19 17:25:43.603 D/Player: [main DoEyBODWzuI pos=77312мс] загрузка=false
+12-19 17:25:45.070 D/Beat: main: READY play=true pwr=true pos=78737 buf=124157 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:45.570 D/Player: [main DoEyBODWzuI pos=79277мс] загрузка=true
+12-19 17:25:45.571 D/Player: [main DoEyBODWzuI pos=79284мс] загрузка=false
+12-19 17:25:47.083 D/Beat: main: READY play=true pwr=true pos=80696 buf=126223 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:47.532 D/Player: [main DoEyBODWzuI pos=81244мс] загрузка=true
+12-19 17:25:47.533 D/Player: [main DoEyBODWzuI pos=81244мс] загрузка=false
+12-19 17:25:49.096 D/Beat: main: READY play=true pwr=true pos=82688 buf=128290 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:49.812 D/Player: [main DoEyBODWzuI pos=83522мс] загрузка=true
+12-19 17:25:49.813 D/Player: [main DoEyBODWzuI pos=83522мс] загрузка=false
+12-19 17:25:51.109 D/Beat: main: READY play=true pwr=true pos=84673 buf=130240 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:51.525 D/Player: [main DoEyBODWzuI pos=85241мс] загрузка=true
+12-19 17:25:51.542 D/Player: [main DoEyBODWzuI pos=85241мс] загрузка=false
+12-19 17:25:53.122 D/Beat: main: READY play=true pwr=true pos=86651 buf=132307 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:53.772 D/Player: [main DoEyBODWzuI pos=87483мс] загрузка=true
+12-19 17:25:53.773 D/Player: [main DoEyBODWzuI pos=87483мс] загрузка=false
+12-19 17:25:55.135 D/Beat: main: READY play=true pwr=true pos=88636 buf=134350 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:55.767 D/Player: [main DoEyBODWzuI pos=89474мс] загрузка=true
+12-19 17:25:55.768 D/Player: [main DoEyBODWzuI pos=89484мс] загрузка=false
+12-19 17:25:57.147 D/Beat: main: READY play=true pwr=true pos=90632 buf=136417 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:57.746 D/Player: [main DoEyBODWzuI pos=91453мс] загрузка=true
+12-19 17:25:57.747 D/Player: [main DoEyBODWzuI pos=91463мс] загрузка=false
+12-19 17:25:59.160 D/Beat: main: READY play=true pwr=true pos=92871 buf=138460 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:25:59.993 D/Player: [main DoEyBODWzuI pos=93699мс] загрузка=true
+12-19 17:25:59.994 D/Player: [main DoEyBODWzuI pos=93707мс] загрузка=false
+12-19 17:26:01.173 D/Beat: main: READY play=true pwr=true pos=94857 buf=140411 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:01.705 D/Player: [main DoEyBODWzuI pos=95412мс] загрузка=true
+12-19 17:26:01.706 D/Player: [main DoEyBODWzuI pos=95412мс] загрузка=false
+12-19 17:26:03.186 D/Beat: main: READY play=true pwr=true pos=96839 buf=142454 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:03.969 D/Player: [main DoEyBODWzuI pos=97673мс] загрузка=true
+12-19 17:26:03.970 D/Player: [main DoEyBODWzuI pos=97683мс] загрузка=false
+12-19 17:26:05.199 D/Beat: main: READY play=true pwr=true pos=98830 buf=144520 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:05.948 D/Player: [main DoEyBODWzuI pos=99652мс] загрузка=true
+12-19 17:26:05.949 D/Player: [main DoEyBODWzuI pos=99662мс] загрузка=false
+12-19 17:26:07.212 D/Beat: main: READY play=true pwr=true pos=100814 buf=146587 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:07.944 D/Player: [main DoEyBODWzuI pos=101654мс] загрузка=true
+12-19 17:26:07.946 D/Player: [main DoEyBODWzuI pos=101654мс] загрузка=false
+12-19 17:26:09.225 D/Beat: main: READY play=true pwr=true pos=102801 buf=148654 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:09.940 D/Player: [main DoEyBODWzuI pos=103659мс] загрузка=true
+12-19 17:26:09.941 D/Player: [main DoEyBODWzuI pos=103659мс] загрузка=false
+12-19 17:26:11.238 D/Beat: main: READY play=true pwr=true pos=104774 buf=150581 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:11.905 D/Player: [main DoEyBODWzuI pos=105614мс] загрузка=true
+12-19 17:26:11.906 D/Player: [main DoEyBODWzuI pos=105625мс] загрузка=false
+12-19 17:26:13.251 D/Beat: main: READY play=true pwr=true pos=106759 buf=152647 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:14.149 D/Player: [main DoEyBODWzuI pos=107866мс] загрузка=true
+12-19 17:26:14.150 D/Player: [main DoEyBODWzuI pos=107866мс] загрузка=false
+12-19 17:26:15.264 D/Beat: main: READY play=true pwr=true pos=108985 buf=154714 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:16.129 D/Player: [main DoEyBODWzuI pos=109845мс] загрузка=true
+12-19 17:26:16.131 D/Player: [main DoEyBODWzuI pos=109845мс] загрузка=false
+12-19 17:26:17.276 D/Beat: main: READY play=true pwr=true pos=110988 buf=156781 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:18.095 D/Player: [main DoEyBODWzuI pos=111815мс] загрузка=true
+12-19 17:26:18.110 D/Player: [main DoEyBODWzuI pos=111829мс] загрузка=false
+12-19 17:26:19.289 D/Beat: main: READY play=true pwr=true pos=112946 buf=158847 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:20.371 D/Player: [main DoEyBODWzuI pos=114061мс] загрузка=true
+12-19 17:26:20.372 D/Player: [main DoEyBODWzuI pos=114066мс] загрузка=false
+12-19 17:26:21.304 D/Beat: main: READY play=true pwr=true pos=114928 buf=160844 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:22.351 D/Player: [main DoEyBODWzuI pos=116033мс] загрузка=true
+12-19 17:26:22.353 D/Player: [main DoEyBODWzuI pos=116044мс] загрузка=false
+12-19 17:26:23.315 D/Beat: main: READY play=true pwr=true pos=116901 buf=162887 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:24.331 D/Player: [main DoEyBODWzuI pos=118017мс] загрузка=true
+12-19 17:26:24.332 D/Player: [main DoEyBODWzuI pos=118025мс] загрузка=false
+12-19 17:26:25.328 D/Beat: main: READY play=true pwr=true pos=118901 buf=164977 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:26.327 D/Player: [main DoEyBODWzuI pos=120017мс] загрузка=true
+12-19 17:26:26.329 D/Player: [main DoEyBODWzuI pos=120017мс] загрузка=false
+12-19 17:26:26.343 D/Player: [main DoEyBODWzuI pos=120038мс] загрузка=true
+12-19 17:26:26.392 D/Player: [main DoEyBODWzuI pos=120045мс] загрузка=false
+12-19 17:26:27.340 D/Beat: main: READY play=true pwr=true pos=120888 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:29.354 D/Beat: main: READY play=true pwr=true pos=122855 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:31.366 D/Beat: main: READY play=true pwr=true pos=124859 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:33.379 D/Beat: main: READY play=true pwr=true pos=127084 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:35.393 D/Beat: main: READY play=true pwr=true pos=129034 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:37.406 D/Beat: main: READY play=true pwr=true pos=131004 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:39.418 D/Beat: main: READY play=true pwr=true pos=133003 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:41.431 D/Beat: main: READY play=true pwr=true pos=135015 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:43.445 D/Beat: main: READY play=true pwr=true pos=136989 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:45.458 D/Beat: main: READY play=true pwr=true pos=138964 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:47.471 D/Beat: main: READY play=true pwr=true pos=140954 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:49.482 D/Beat: main: READY play=true pwr=true pos=143202 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:51.483 D/Beat: main: READY play=true pwr=true pos=145189 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:53.493 D/Beat: main: READY play=true pwr=true pos=147172 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:55.505 D/Beat: main: READY play=true pwr=true pos=149130 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:57.518 D/Beat: main: READY play=true pwr=true pos=151105 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:26:59.531 D/Beat: main: READY play=true pwr=true pos=153123 buf=165024 vol=1.0 i=21/105 ghost=false@0 online=true
+12-19 17:27:00.696 D/Crossfade: прогрев призрака: DoEyBODWzuI, старт перехода на 159024мс из 165024мс, fade=6000мс
+12-19 17:27:00.696 D/Crossfade: ghost: warm DoEyBODWzuI с 159024мс
+12-19 17:27:00.697 D/Player: [ghost - pos=0мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:27:00.698 D/Player: [ghost DoEyBODWzuI pos=159024мс] смена трека → DoEyBODWzuI причина=очередь изменилась
+12-19 17:27:00.698 D/Player: [ghost DoEyBODWzuI pos=159024мс] состояние=BUFFERING
+12-19 17:27:00.699 D/Crossfade: ghost: состояние=BUFFERING pos=159024
+12-19 17:27:00.718 D/Player: [ghost DoEyBODWzuI pos=159024мс] загрузка=true
+12-19 17:27:00.894 D/Player: [ghost DoEyBODWzuI pos=159024мс] загрузка=false
+12-19 17:27:00.946 D/Player: [ghost DoEyBODWzuI pos=159024мс] состояние=READY
+12-19 17:27:00.946 D/Crossfade: ghost: состояние=READY pos=159024
+12-19 17:27:01.544 D/Beat: main: READY play=true pwr=true pos=155021 buf=165024 vol=1.0 i=21/105 ghost=false@159024 online=true
+12-19 17:27:03.556 D/Beat: main: READY play=true pwr=true pos=157261 buf=165024 vol=1.0 i=21/105 ghost=false@159024 online=true
+12-19 17:27:05.569 D/Beat: main: READY play=true pwr=true pos=159236 buf=165024 vol=1.0 i=21/105 ghost=false@159024 online=true
+12-19 17:27:05.715 D/Crossfade: старт фазы 1: призрак с 159296мс, основной пока звучит (pos=159236мс, fade=5788мс)
+12-19 17:27:05.716 D/Crossfade: ghost: start с 159296мс (сейчас 159024мс, играет=false)
+12-19 17:27:05.717 D/Player: [ghost DoEyBODWzuI pos=159296мс] разрыв позиции 0:159024 → 0:159296 причина=seek
+12-19 17:27:05.717 D/Player: [ghost DoEyBODWzuI pos=159296мс] состояние=BUFFERING
+12-19 17:27:05.717 D/Crossfade: ghost: состояние=BUFFERING pos=159296
+12-19 17:27:05.717 D/Player: [ghost DoEyBODWzuI pos=159296мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:27:05.819 D/Player: [ghost DoEyBODWzuI pos=159312мс] состояние=READY
+12-19 17:27:05.819 D/Crossfade: ghost: состояние=READY pos=159312
+12-19 17:27:05.819 D/Player: [ghost DoEyBODWzuI pos=159312мс] isPlaying=true
+12-19 17:27:05.823 D/Player: [ghost DoEyBODWzuI pos=159525мс] разрыв позиции 0:159312 → 0:159525 причина=seek
+12-19 17:27:05.824 D/Player: [ghost DoEyBODWzuI pos=159525мс] состояние=BUFFERING
+12-19 17:27:05.824 D/Crossfade: ghost: состояние=BUFFERING pos=159525
+12-19 17:27:05.824 D/Player: [ghost DoEyBODWzuI pos=159525мс] isPlaying=false
+12-19 17:27:05.824 D/Crossfade: старт: призрак звучит (159525мс), основной pos=159525мс → следующий, громкость 0
+12-19 17:27:05.825 D/Player: [main 2jLx2cXv2sw pos=0мс] разрыв позиции 21:159525 → 22:0 причина=seek
+12-19 17:27:05.827 D/Player: [main 2jLx2cXv2sw pos=0мс] смена трека → 2jLx2cXv2sw причина=перемотка/пропуск
+12-19 17:27:05.832 D/Player: [main 2jLx2cXv2sw pos=0мс] состояние=BUFFERING
+12-19 17:27:05.834 D/Player: [main 2jLx2cXv2sw pos=0мс] isPlaying=false
+12-19 17:27:05.837 D/Crossfade: ghost: start с 159525мс (сейчас 159525мс, играет=false)
+12-19 17:27:05.838 D/Player: [ghost DoEyBODWzuI pos=159525мс] разрыв позиции 0:159525 → 0:159525 причина=seek
+12-19 17:27:05.948 D/Player: [main 2jLx2cXv2sw pos=0мс] разрыв позиции 22:0 → 22:0 причина=seek-поправка
+12-19 17:27:05.949 D/Crossfade: разрыв позиции reason=2 игнорируем (поправка после нашей перемотки)
+12-19 17:27:05.950 D/Player: [main 2jLx2cXv2sw pos=0мс] загрузка=true
+12-19 17:27:06.132 D/Player: [ghost DoEyBODWzuI pos=159544мс] состояние=READY
+12-19 17:27:06.133 D/Crossfade: ghost: состояние=READY pos=159544
+12-19 17:27:06.133 D/Player: [ghost DoEyBODWzuI pos=159544мс] isPlaying=true
+12-19 17:27:06.133 D/Player: [main 2jLx2cXv2sw pos=10мс] состояние=READY
+12-19 17:27:06.135 D/Player: [main 2jLx2cXv2sw pos=10мс] isPlaying=true
+12-19 17:27:06.136 D/Crossfade: входящий зазвучал — затухание
+12-19 17:27:06.271 D/Player: [main 2jLx2cXv2sw pos=10мс] загрузка=false
+12-19 17:27:07.575 D/Beat: main: READY play=true pwr=true pos=872 buf=46705 vol=0.39905033 i=22/105 ghost=true@160411 online=true
+12-19 17:27:08.205 D/Player: [main 2jLx2cXv2sw pos=1787мс] загрузка=true
+12-19 17:27:08.207 D/Player: [main 2jLx2cXv2sw pos=1802мс] загрузка=false
+12-19 17:27:09.586 D/Beat: main: READY play=true pwr=true pos=3291 buf=48772 vol=0.8310131 i=22/105 ghost=true@162579 online=true
+12-19 17:27:10.151 D/Player: [main 2jLx2cXv2sw pos=3849мс] загрузка=true
+12-19 17:27:10.152 D/Player: [main 2jLx2cXv2sw pos=3859мс] загрузка=false
+12-19 17:27:11.590 D/Beat: main: READY play=true pwr=true pos=5248 buf=50699 vol=0.9998482 i=22/105 ghost=true@164761 online=true
+12-19 17:27:11.666 D/Player: [ghost DoEyBODWzuI pos=164879мс] состояние=IDLE
+12-19 17:27:11.666 D/Crossfade: ghost: состояние=IDLE pos=164879
+12-19 17:27:11.667 D/Player: [ghost DoEyBODWzuI pos=164879мс] isPlaying=false
+12-19 17:27:11.667 D/Player: [ghost - pos=0мс] разрыв позиции 0:164879 → 0:0 причина=remove
+12-19 17:27:11.668 D/Player: [ghost - pos=0мс] смена трека → null причина=очередь изменилась
+12-19 17:27:11.668 D/Crossfade: переход завершён (фаза=IDLE)
+12-19 17:27:12.081 D/Player: [main 2jLx2cXv2sw pos=5776мс] загрузка=true
+12-19 17:27:12.083 D/Player: [main 2jLx2cXv2sw pos=5789мс] загрузка=false
+12-19 17:27:13.596 D/Beat: main: READY play=true pwr=true pos=7211 buf=52789 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:14.344 D/Player: [main 2jLx2cXv2sw pos=8038мс] загрузка=true
+12-19 17:27:14.346 D/Player: [main 2jLx2cXv2sw pos=8053мс] загрузка=false
+12-19 17:27:15.608 D/Beat: main: READY play=true pwr=true pos=9212 buf=54855 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:16.340 D/Player: [main 2jLx2cXv2sw pos=10041мс] загрузка=true
+12-19 17:27:16.344 D/Player: [main 2jLx2cXv2sw pos=10046мс] загрузка=false
+12-19 17:27:17.621 D/Beat: main: READY play=true pwr=true pos=11216 buf=56922 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:18.321 D/Player: [main 2jLx2cXv2sw pos=12036мс] загрузка=true
+12-19 17:27:18.337 D/Player: [main 2jLx2cXv2sw pos=12051мс] загрузка=false
+12-19 17:27:19.634 D/Beat: main: READY play=true pwr=true pos=13202 buf=58965 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:20.333 D/Player: [main 2jLx2cXv2sw pos=14042мс] загрузка=true
+12-19 17:27:20.339 D/Player: [main 2jLx2cXv2sw pos=14051мс] загрузка=false
+12-19 17:27:21.646 D/Beat: main: READY play=true pwr=true pos=15198 buf=60916 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:22.312 D/Player: [main 2jLx2cXv2sw pos=16017мс] загрузка=true
+12-19 17:27:22.313 D/Player: [main 2jLx2cXv2sw pos=16029мс] загрузка=false
+12-19 17:27:23.660 D/Beat: main: READY play=true pwr=true pos=17172 buf=62982 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:24.292 D/Player: [main 2jLx2cXv2sw pos=17994мс] загрузка=true
+12-19 17:27:24.293 D/Player: [main 2jLx2cXv2sw pos=18009мс] загрузка=false
+12-19 17:27:25.673 D/Beat: main: READY play=true pwr=true pos=19387 buf=65049 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:26.521 D/Player: [main 2jLx2cXv2sw pos=20231мс] загрузка=true
+12-19 17:27:26.525 D/Player: [main 2jLx2cXv2sw pos=20239мс] загрузка=false
+12-19 17:27:27.684 D/Beat: main: READY play=true pwr=true pos=21398 buf=67115 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:28.517 D/Player: [main 2jLx2cXv2sw pos=22228мс] загрузка=true
+12-19 17:27:28.522 D/Player: [main 2jLx2cXv2sw pos=22238мс] загрузка=false
+12-19 17:27:29.699 D/Beat: main: READY play=true pwr=true pos=23377 buf=69182 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:30.497 D/Player: [main 2jLx2cXv2sw pos=24203мс] загрузка=true
+12-19 17:27:30.498 D/Player: [main 2jLx2cXv2sw pos=24212мс] загрузка=false
+12-19 17:27:31.712 D/Beat: main: READY play=true pwr=true pos=25346 buf=71086 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:32.460 D/Player: [main 2jLx2cXv2sw pos=26164мс] загрузка=true
+12-19 17:27:32.462 D/Player: [main 2jLx2cXv2sw pos=26176мс] загрузка=false
+12-19 17:27:33.721 D/Beat: main: READY play=true pwr=true pos=27327 buf=73153 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:34.440 D/Player: [main 2jLx2cXv2sw pos=28155мс] загрузка=true
+12-19 17:27:34.456 D/Player: [main 2jLx2cXv2sw pos=28170мс] загрузка=false
+12-19 17:27:35.722 D/Beat: main: READY play=true pwr=true pos=29287 buf=75219 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:36.686 D/Player: [main 2jLx2cXv2sw pos=30395мс] загрузка=true
+12-19 17:27:36.691 D/Player: [main 2jLx2cXv2sw pos=30395мс] загрузка=false
+12-19 17:27:36.703 D/Player: [main 2jLx2cXv2sw pos=30412мс] загрузка=true
+12-19 17:27:36.765 D/Player: [main 2jLx2cXv2sw pos=30460мс] загрузка=false
+12-19 17:27:37.734 D/Beat: main: READY play=true pwr=true pos=31310 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:39.747 D/Beat: main: READY play=true pwr=true pos=33300 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:41.759 D/Beat: main: READY play=true pwr=true pos=35260 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:43.772 D/Beat: main: READY play=true pwr=true pos=37492 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:45.784 D/Beat: main: READY play=true pwr=true pos=39509 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:47.789 D/Beat: main: READY play=true pwr=true pos=41476 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:49.798 D/Beat: main: READY play=true pwr=true pos=43425 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:51.807 D/Beat: main: READY play=true pwr=true pos=45385 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:53.820 D/Beat: main: READY play=true pwr=true pos=47354 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:55.833 D/Beat: main: READY play=true pwr=true pos=49315 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:57.843 D/Beat: main: READY play=true pwr=true pos=51519 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:27:59.843 D/Beat: main: READY play=true pwr=true pos=53493 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:28:01.855 D/Beat: main: READY play=true pwr=true pos=55437 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:28:03.867 D/Beat: main: READY play=true pwr=true pos=57401 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:28:05.881 D/Beat: main: READY play=true pwr=true pos=59395 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:28:07.888 D/Beat: main: READY play=true pwr=true pos=61393 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:28:09.894 D/Beat: main: READY play=true pwr=true pos=63364 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:28:11.903 D/Beat: main: READY play=true pwr=true pos=65610 buf=76394 vol=1.0 i=22/105 ghost=false@0 online=true
+12-19 17:28:12.006 D/Crossfade: прогрев призрака: 2jLx2cXv2sw, старт перехода на 70394мс из 76394мс, fade=6000мс
+12-19 17:28:12.007 D/Crossfade: ghost: warm 2jLx2cXv2sw с 70394мс
+12-19 17:28:12.007 D/Player: [ghost - pos=0мс] playWhenReady=false причина=запрос пользователя/сессии
+12-19 17:28:12.008 D/Player: [ghost 2jLx2cXv2sw pos=70394мс] смена трека → 2jLx2cXv2sw причина=очередь изменилась
+12-19 17:28:12.009 D/Player: [ghost 2jLx2cXv2sw pos=70394мс] состояние=BUFFERING
+12-19 17:28:12.009 D/Crossfade: ghost: состояние=BUFFERING pos=70394
+12-19 17:28:12.024 D/Player: [ghost 2jLx2cXv2sw pos=70394мс] загрузка=true
+12-19 17:28:12.162 D/Player: [ghost 2jLx2cXv2sw pos=70394мс] загрузка=false
+12-19 17:28:12.232 D/Player: [ghost 2jLx2cXv2sw pos=70394мс] состояние=READY
+12-19 17:28:12.232 D/Crossfade: ghost: состояние=READY pos=70394
+12-19 17:28:13.908 D/Beat: main: READY play=true pwr=true pos=67460 buf=76394 vol=1.0 i=22/105 ghost=false@70394 online=true
+12-19 17:28:15.942 D/Beat: main: READY play=true pwr=true pos=69628 buf=76394 vol=1.0 i=22/105 ghost=false@70394 online=true
+12-19 17:28:16.896 D/Crossfade: старт фазы 1: призрак с 70664мс, основной пока звучит (pos=70604мс, fade=5790мс)
+12-19 17:28:16.896 D/Crossfade: ghost: start с 70664мс (сейчас 70394мс, играет=false)
+12-19 17:28:16.897 D/Player: [ghost 2jLx2cXv2sw pos=70664мс] разрыв позиции 0:70394 → 0:70664 причина=seek
+12-19 17:28:16.898 D/Player: [ghost 2jLx2cXv2sw pos=70664мс] состояние=BUFFERING
+12-19 17:28:16.899 D/Crossfade: ghost: состояние=BUFFERING pos=70664
+12-19 17:28:16.900 D/Player: [ghost 2jLx2cXv2sw pos=70664мс] playWhenReady=true причина=запрос пользователя/сессии
+12-19 17:28:16.968 D/Player: [ghost 2jLx2cXv2sw pos=70668мс] состояние=READY
+12-19 17:28:16.968 D/Crossfade: ghost: состояние=READY pos=70668
+12-19 17:28:16.968 D/Player: [ghost 2jLx2cXv2sw pos=70668мс] isPlaying=true
+12-19 17:28:16.982 D/Crossfade: старт: призрак звучит (70668мс), основной pos=70627мс → следующий, громкость 0
+12-19 17:28:16.984 D/Player: [main eXsXPueVwcc pos=0мс] разрыв позиции 22:70627 → 23:0 причина=seek
+12-19 17:28:16.993 D/Player: [main eXsXPueVwcc pos=0мс] смена трека → eXsXPueVwcc причина=перемотка/пропуск
+12-19 17:28:17.016 D/Player: [main eXsXPueVwcc pos=0мс] состояние=BUFFERING
+12-19 17:28:17.026 D/Player: [main eXsXPueVwcc pos=0мс] isPlaying=false
+12-19 17:28:17.049 D/Crossfade: ghost: start с 70627мс (сейчас 70668мс, играет=true)
+12-19 17:28:17.073 D/Player: [main eXsXPueVwcc pos=0мс] разрыв позиции 23:0 → 23:0 причина=seek-поправка
+12-19 17:28:17.077 D/Crossfade: разрыв позиции reason=2 игнорируем (поправка после нашей перемотки)
+12-19 17:28:17.079 D/Player: [main eXsXPueVwcc pos=0мс] загрузка=true
+12-19 17:28:17.101 D/Player: [main eXsXPueVwcc pos=10мс] состояние=READY
+12-19 17:28:17.106 D/Player: [main eXsXPueVwcc pos=10мс] isPlaying=true
+12-19 17:28:17.108 D/Crossfade: входящий зазвучал — затухание
+12-19 17:28:17.195 D/Player: [main eXsXPueVwcc pos=10мс] загрузка=false
+12-19 17:28:17.957 D/Beat: main: READY play=true pwr=true pos=393 buf=46682 vol=0.22441728 i=23/105 ghost=true@71182 online=true
+12-19 17:28:19.237 D/Player: [main eXsXPueVwcc pos=1937мс] загрузка=true
+12-19 17:28:19.245 D/Player: [main eXsXPueVwcc pos=1943мс] загрузка=false
+12-19 17:28:19.959 D/Beat: main: READY play=true pwr=true pos=2589 buf=48725 vol=0.70023656 i=23/105 ghost=true@73373 online=true
+12-19 17:28:20.937 D/Player: [main eXsXPueVwcc pos=3740мс] загрузка=true
+12-19 17:28:20.940 D/Player: [main eXsXPueVwcc pos=3740мс] загрузка=false
+12-19 17:28:21.960 D/Beat: main: READY play=true pwr=true pos=4605 buf=50676 vol=0.9674709 i=23/105 ghost=true@75389 online=true
+12-19 17:28:22.880 D/Player: [ghost 2jLx2cXv2sw pos=76417мс] состояние=IDLE
+12-19 17:28:22.880 D/Crossfade: ghost: состояние=IDLE pos=76417
+12-19 17:28:22.881 D/Player: [ghost 2jLx2cXv2sw pos=76417мс] isPlaying=false
+12-19 17:28:22.883 D/Player: [ghost - pos=0мс] разрыв позиции 0:76417 → 0:0 причина=remove
+12-19 17:28:22.883 D/Player: [ghost - pos=0мс] смена трека → null причина=очередь изменилась
+12-19 17:28:22.884 D/Crossfade: переход завершён (фаза=IDLE)
+12-19 17:28:22.913 D/Player: [main eXsXPueVwcc pos=5716мс] загрузка=true
+12-19 17:28:22.922 D/Player: [main eXsXPueVwcc pos=5727мс] загрузка=false
+12-19 17:28:23.962 D/Beat: main: READY play=true pwr=true pos=6600 buf=52742 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:25.198 D/Player: [main eXsXPueVwcc pos=8002мс] загрузка=true
+12-19 17:28:25.202 D/Player: [main eXsXPueVwcc pos=8002мс] загрузка=false
+12-19 17:28:25.964 D/Beat: main: READY play=true pwr=true pos=8589 buf=54786 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:27.177 D/Player: [main eXsXPueVwcc pos=9980мс] загрузка=true
+12-19 17:28:27.182 D/Player: [main eXsXPueVwcc pos=9986мс] загрузка=false
+12-19 17:28:27.966 D/Beat: main: READY play=true pwr=true pos=10585 buf=56829 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:29.160 D/Player: [main eXsXPueVwcc pos=11974мс] загрузка=true
+12-19 17:28:29.164 D/Player: [main eXsXPueVwcc pos=11974мс] загрузка=false
+12-19 17:28:29.968 D/Beat: main: READY play=true pwr=true pos=12561 buf=58895 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:31.150 D/Player: [main eXsXPueVwcc pos=13964мс] загрузка=true
+12-19 17:28:31.155 D/Player: [main eXsXPueVwcc pos=13964мс] загрузка=false
+12-19 17:28:31.969 D/Beat: main: READY play=true pwr=true pos=14546 buf=60846 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:33.137 D/Player: [main eXsXPueVwcc pos=15951мс] загрузка=true
+12-19 17:28:33.145 D/Player: [main eXsXPueVwcc pos=15951мс] загрузка=false
+12-19 17:28:33.971 D/Beat: main: READY play=true pwr=true pos=16540 buf=62913 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:35.119 D/Player: [main eXsXPueVwcc pos=17933мс] загрузка=true
+12-19 17:28:35.127 D/Player: [main eXsXPueVwcc pos=17941мс] загрузка=false
+12-19 17:28:35.972 D/Beat: main: READY play=true pwr=true pos=18787 buf=64956 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:37.373 D/Player: [main eXsXPueVwcc pos=20187мс] загрузка=true
+12-19 17:28:37.377 D/Player: [main eXsXPueVwcc pos=20187мс] загрузка=false
+12-19 17:28:37.973 D/Beat: main: READY play=true pwr=true pos=20765 buf=67022 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:39.342 D/Player: [main eXsXPueVwcc pos=22146мс] загрузка=true
+12-19 17:28:39.346 D/Player: [main eXsXPueVwcc pos=22146мс] загрузка=false
+12-19 17:28:39.974 D/Beat: main: READY play=true pwr=true pos=22730 buf=69089 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:41.323 D/Player: [main eXsXPueVwcc pos=24126мс] загрузка=true
+12-19 17:28:41.329 D/Player: [main eXsXPueVwcc pos=24126мс] загрузка=false
+12-19 17:28:41.975 D/Beat: main: READY play=true pwr=true pos=24712 buf=71040 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:43.297 D/Player: [main eXsXPueVwcc pos=26100мс] загрузка=true
+12-19 17:28:43.302 D/Player: [main eXsXPueVwcc pos=26100мс] загрузка=false
+12-19 17:28:43.976 D/Beat: main: READY play=true pwr=true pos=26685 buf=73106 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:45.564 D/Player: [main eXsXPueVwcc pos=28366мс] загрузка=true
+12-19 17:28:45.568 D/Player: [main eXsXPueVwcc pos=28372мс] загрузка=false
+12-19 17:28:45.977 D/Beat: main: READY play=true pwr=true pos=28672 buf=75173 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:47.549 D/Player: [main eXsXPueVwcc pos=30352мс] загрузка=true
+12-19 17:28:47.554 D/Player: [main eXsXPueVwcc pos=30352мс] загрузка=false
+12-19 17:28:47.978 D/Beat: main: READY play=true pwr=true pos=30655 buf=77239 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:49.526 D/Player: [main eXsXPueVwcc pos=32319мс] загрузка=true
+12-19 17:28:49.531 D/Player: [main eXsXPueVwcc pos=32319мс] загрузка=false
+12-19 17:28:49.979 D/Beat: main: READY play=true pwr=true pos=32630 buf=79283 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:51.511 D/Player: [main eXsXPueVwcc pos=34305мс] загрузка=true
+12-19 17:28:51.519 D/Player: [main eXsXPueVwcc pos=34310мс] загрузка=false
+12-19 17:28:51.980 D/Beat: main: READY play=true pwr=true pos=34610 buf=81233 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:53.499 D/Player: [main eXsXPueVwcc pos=36292мс] загрузка=true
+12-19 17:28:53.505 D/Player: [main eXsXPueVwcc pos=36298мс] загрузка=false
+12-19 17:28:53.981 D/Beat: main: READY play=true pwr=true pos=36597 buf=83300 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:55.765 D/Player: [main eXsXPueVwcc pos=38558мс] загрузка=true
+12-19 17:28:55.770 D/Player: [main eXsXPueVwcc pos=38558мс] загрузка=false
+12-19 17:28:55.983 D/Beat: main: READY play=true pwr=true pos=38579 buf=85366 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:57.742 D/Player: [main eXsXPueVwcc pos=40535мс] загрузка=true
+12-19 17:28:57.748 D/Player: [main eXsXPueVwcc pos=40542мс] загрузка=false
+12-19 17:28:57.985 D/Beat: main: READY play=true pwr=true pos=40558 buf=87433 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:28:59.715 D/Player: [main eXsXPueVwcc pos=42511мс] загрузка=true
+12-19 17:28:59.720 D/Player: [main eXsXPueVwcc pos=42511мс] загрузка=false
+12-19 17:28:59.986 D/Beat: main: READY play=true pwr=true pos=42783 buf=89499 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:01.706 D/Player: [main eXsXPueVwcc pos=44502мс] загрузка=true
+12-19 17:29:01.708 D/Player: [main eXsXPueVwcc pos=44502мс] загрузка=false
+12-19 17:29:01.988 D/Beat: main: READY play=true pwr=true pos=44785 buf=91450 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:03.672 D/Player: [main eXsXPueVwcc pos=46468мс] загрузка=true
+12-19 17:29:03.677 D/Player: [main eXsXPueVwcc pos=46468мс] загрузка=false
+12-19 17:29:03.989 D/Beat: main: READY play=true pwr=true pos=46774 buf=93516 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:05.874 D/Player: [main eXsXPueVwcc pos=48669мс] загрузка=true
+12-19 17:29:05.893 D/Player: [main eXsXPueVwcc pos=48685мс] загрузка=false
+12-19 17:29:06.006 D/Beat: main: READY play=true pwr=true pos=48801 buf=95583 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:07.979 D/Player: [main eXsXPueVwcc pos=50767мс] загрузка=true
+12-19 17:29:07.980 D/Player: [main eXsXPueVwcc pos=50771мс] загрузка=false
+12-19 17:29:08.010 D/Beat: main: READY play=true pwr=true pos=50805 buf=97650 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:09.916 D/Player: [main eXsXPueVwcc pos=52721мс] загрузка=true
+12-19 17:29:09.917 D/Player: [main eXsXPueVwcc pos=52730мс] загрузка=false
+12-19 17:29:10.016 D/Beat: main: READY play=true pwr=true pos=52730 buf=99693 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:12.030 D/Beat: main: READY play=true pwr=true pos=54679 buf=99693 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:12.132 D/Player: [main eXsXPueVwcc pos=54938мс] загрузка=true
+12-19 17:29:12.134 D/Player: [main eXsXPueVwcc pos=54938мс] загрузка=false
+12-19 17:29:13.842 D/Player: [main eXsXPueVwcc pos=56648мс] загрузка=true
+12-19 17:29:13.844 D/Player: [main eXsXPueVwcc pos=56648мс] загрузка=false
+12-19 17:29:14.042 D/Beat: main: READY play=true pwr=true pos=56648 buf=102363 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:16.055 D/Beat: main: READY play=true pwr=true pos=58854 buf=103710 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:16.055 D/Player: [main eXsXPueVwcc pos=58860мс] загрузка=true
+12-19 17:29:16.059 D/Player: [main eXsXPueVwcc pos=58870мс] загрузка=false
+12-19 17:29:17.985 D/Player: [main eXsXPueVwcc pos=60790мс] загрузка=true
+12-19 17:29:17.989 D/Player: [main eXsXPueVwcc pos=60799мс] загрузка=false
+12-19 17:29:18.068 D/Beat: main: READY play=true pwr=true pos=60807 buf=107843 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:20.081 D/Beat: main: READY play=true pwr=true pos=62750 buf=107843 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:20.222 D/Player: [main eXsXPueVwcc pos=63035мс] загрузка=true
+12-19 17:29:20.238 D/Player: [main eXsXPueVwcc pos=63050мс] загрузка=false
+12-19 17:29:22.094 D/Beat: main: READY play=true pwr=true pos=64728 buf=109794 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:22.178 D/Player: [main eXsXPueVwcc pos=64990мс] загрузка=true
+12-19 17:29:22.194 D/Player: [main eXsXPueVwcc pos=65003мс] загрузка=false
+12-19 17:29:24.106 D/Beat: main: READY play=true pwr=true pos=66909 buf=111860 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:24.110 D/Player: [main eXsXPueVwcc pos=66916мс] загрузка=true
+12-19 17:29:24.111 D/Player: [main eXsXPueVwcc pos=66923мс] загрузка=false
+12-19 17:29:26.120 D/Beat: main: READY play=true pwr=true pos=68861 buf=113904 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:26.319 D/Player: [main eXsXPueVwcc pos=69126мс] загрузка=true
+12-19 17:29:26.323 D/Player: [main eXsXPueVwcc pos=69131мс] загрузка=false
+12-19 17:29:28.133 D/Beat: main: READY play=true pwr=true pos=70857 buf=115970 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:28.316 D/Player: [main eXsXPueVwcc pos=71116мс] загрузка=true
+12-19 17:29:28.318 D/Player: [main eXsXPueVwcc pos=71127мс] загрузка=false
+12-19 17:29:30.146 D/Beat: main: READY play=true pwr=true pos=72816 buf=118037 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:30.279 D/Player: [main eXsXPueVwcc pos=73076мс] загрузка=true
+12-19 17:29:30.280 D/Player: [main eXsXPueVwcc pos=73089мс] загрузка=false
+12-19 17:29:32.158 D/Beat: main: READY play=true pwr=true pos=74790 buf=119987 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:32.243 D/Player: [main eXsXPueVwcc pos=75049мс] загрузка=true
+12-19 17:29:32.259 D/Player: [main eXsXPueVwcc pos=75066мс] загрузка=false
+12-19 17:29:34.171 D/Beat: main: READY play=true pwr=true pos=76735 buf=122054 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:34.471 D/Player: [main eXsXPueVwcc pos=77273мс] загрузка=true
+12-19 17:29:34.475 D/Player: [main eXsXPueVwcc pos=77282мс] загрузка=false
+12-19 17:29:36.184 D/Beat: main: READY play=true pwr=true pos=78957 buf=124120 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:36.417 D/Player: [main eXsXPueVwcc pos=79222мс] загрузка=true
+12-19 17:29:36.422 D/Player: [main eXsXPueVwcc pos=79225мс] загрузка=false
+12-19 17:29:38.197 D/Beat: main: READY play=true pwr=true pos=80921 buf=126187 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:38.397 D/Player: [main eXsXPueVwcc pos=81193мс] загрузка=true
+12-19 17:29:38.398 D/Player: [main eXsXPueVwcc pos=81198мс] загрузка=false
+12-19 17:29:40.210 D/Beat: main: READY play=true pwr=true pos=82903 buf=128230 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:40.660 D/Player: [main eXsXPueVwcc pos=83442мс] загрузка=true
+12-19 17:29:40.665 D/Player: [main eXsXPueVwcc pos=83455мс] загрузка=false
+12-19 17:29:42.223 D/Beat: main: READY play=true pwr=true pos=84891 buf=130181 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:42.655 D/Player: [main eXsXPueVwcc pos=85438мс] загрузка=true
+12-19 17:29:42.656 D/Player: [main eXsXPueVwcc pos=85448мс] загрузка=false
+12-19 17:29:44.236 D/Beat: main: READY play=true pwr=true pos=86880 buf=132224 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:44.635 D/Player: [main eXsXPueVwcc pos=87425мс] загрузка=true
+12-19 17:29:44.636 D/Player: [main eXsXPueVwcc pos=87425мс] загрузка=false
+12-19 17:29:46.249 D/Beat: main: READY play=true pwr=true pos=88842 buf=134291 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:46.598 D/Player: [main eXsXPueVwcc pos=89382мс] загрузка=true
+12-19 17:29:46.599 D/Player: [main eXsXPueVwcc pos=89393мс] загрузка=false
+12-19 17:29:48.261 D/Beat: main: READY play=true pwr=true pos=91053 buf=136357 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:48.810 D/Player: [main eXsXPueVwcc pos=91601мс] загрузка=true
+12-19 17:29:48.811 D/Player: [main eXsXPueVwcc pos=91612мс] загрузка=false
+12-19 17:29:50.268 D/Beat: main: READY play=true pwr=true pos=93003 buf=138424 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:50.740 D/Player: [main eXsXPueVwcc pos=93538мс] загрузка=true
+12-19 17:29:50.745 D/Player: [main eXsXPueVwcc pos=93544мс] загрузка=false
+12-19 17:29:52.271 D/Beat: main: READY play=true pwr=true pos=94944 buf=140374 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:52.688 D/Player: [main eXsXPueVwcc pos=95485мс] загрузка=true
+12-19 17:29:52.704 D/Player: [main eXsXPueVwcc pos=95502мс] загрузка=false
+12-19 17:29:54.284 D/Beat: main: READY play=true pwr=true pos=96910 buf=142441 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:54.666 D/Player: [main eXsXPueVwcc pos=97451мс] загрузка=true
+12-19 17:29:54.667 D/Player: [main eXsXPueVwcc pos=97466мс] загрузка=false
+12-19 17:29:56.297 D/Beat: main: READY play=true pwr=true pos=98884 buf=144507 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:56.912 D/Player: [main eXsXPueVwcc pos=99707мс] загрузка=true
+12-19 17:29:56.916 D/Player: [main eXsXPueVwcc pos=99715мс] загрузка=false
+12-19 17:29:58.310 D/Beat: main: READY play=true pwr=true pos=100860 buf=146551 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:29:58.917 D/Player: [main eXsXPueVwcc pos=101705мс] загрузка=true
+12-19 17:29:58.918 D/Player: [main eXsXPueVwcc pos=101717мс] загрузка=false
+12-19 17:30:00.322 D/Beat: main: READY play=true pwr=true pos=103120 buf=148617 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:00.888 D/Player: [main eXsXPueVwcc pos=103675мс] загрузка=true
+12-19 17:30:00.890 D/Player: [main eXsXPueVwcc pos=103686мс] загрузка=false
+12-19 17:30:02.335 D/Beat: main: READY play=true pwr=true pos=105134 buf=150545 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:02.901 D/Player: [main eXsXPueVwcc pos=105689мс] загрузка=true
+12-19 17:30:02.902 D/Player: [main eXsXPueVwcc pos=105698мс] загрузка=false
+12-19 17:30:04.348 D/Beat: main: READY play=true pwr=true pos=107126 buf=152611 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:04.864 D/Player: [main eXsXPueVwcc pos=107657мс] загрузка=true
+12-19 17:30:04.868 D/Player: [main eXsXPueVwcc pos=107667мс] загрузка=false
+12-19 17:30:06.361 D/Beat: main: READY play=true pwr=true pos=109070 buf=154678 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:07.110 D/Player: [main eXsXPueVwcc pos=109894мс] загрузка=true
+12-19 17:30:07.111 D/Player: [main eXsXPueVwcc pos=109908мс] загрузка=false
+12-19 17:30:08.374 D/Beat: main: READY play=true pwr=true pos=111045 buf=156744 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:09.074 D/Player: [main eXsXPueVwcc pos=111875мс] загрузка=true
+12-19 17:30:09.090 D/Player: [main eXsXPueVwcc pos=111891мс] загрузка=false
+12-19 17:30:10.387 D/Beat: main: READY play=true pwr=true pos=113029 buf=158811 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:11.069 D/Player: [main eXsXPueVwcc pos=113861мс] загрузка=true
+12-19 17:30:11.070 D/Player: [main eXsXPueVwcc pos=113869мс] загрузка=false
+12-19 17:30:12.400 D/Beat: main: READY play=true pwr=true pos=115033 buf=160761 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:13.082 D/Player: [main eXsXPueVwcc pos=115879мс] загрузка=true
+12-19 17:30:13.083 D/Player: [main eXsXPueVwcc pos=115885мс] загрузка=false
+12-19 17:30:14.413 D/Beat: main: READY play=true pwr=true pos=117024 buf=162828 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:15.046 D/Player: [main eXsXPueVwcc pos=117846мс] загрузка=true
+12-19 17:30:15.062 D/Player: [main eXsXPueVwcc pos=117863мс] загрузка=false
+12-19 17:30:16.426 D/Beat: main: READY play=true pwr=true pos=119011 buf=164895 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:17.327 D/Player: [main eXsXPueVwcc pos=120121мс] загрузка=true
+12-19 17:30:17.328 D/Player: [main eXsXPueVwcc pos=120129мс] загрузка=false
+12-19 17:30:18.439 D/Beat: main: READY play=true pwr=true pos=121237 buf=166961 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:19.304 D/Player: [main eXsXPueVwcc pos=122104мс] загрузка=true
+12-19 17:30:19.308 D/Player: [main eXsXPueVwcc pos=122112мс] загрузка=false
+12-19 17:30:20.453 D/Beat: main: READY play=true pwr=true pos=123260 buf=169028 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:21.283 D/Player: [main eXsXPueVwcc pos=124084мс] загрузка=true
+12-19 17:30:21.286 D/Player: [main eXsXPueVwcc pos=124094мс] загрузка=false
+12-19 17:30:22.464 D/Beat: main: READY play=true pwr=true pos=125219 buf=170955 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:23.246 D/Player: [main eXsXPueVwcc pos=126048мс] загрузка=true
+12-19 17:30:23.250 D/Player: [main eXsXPueVwcc pos=126057мс] загрузка=false
+12-19 17:30:24.477 D/Beat: main: READY play=true pwr=true pos=127183 buf=173022 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:25.226 D/Player: [main eXsXPueVwcc pos=128028мс] загрузка=true
+12-19 17:30:25.226 D/Player: [main eXsXPueVwcc pos=128029мс] загрузка=false
+12-19 17:30:26.487 D/Beat: main: READY play=true pwr=true pos=129175 buf=175065 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:27.473 D/Player: [main eXsXPueVwcc pos=130276мс] загрузка=true
+12-19 17:30:27.474 D/Player: [main eXsXPueVwcc pos=130281мс] загрузка=false
+12-19 17:30:28.503 D/Beat: main: READY play=true pwr=true pos=131145 buf=177108 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:29.452 D/Player: [main eXsXPueVwcc pos=132229мс] загрузка=true
+12-19 17:30:29.453 D/Player: [main eXsXPueVwcc pos=132235мс] загрузка=false
+12-19 17:30:30.516 D/Beat: main: READY play=true pwr=true pos=133107 buf=179175 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:31.449 D/Player: [main eXsXPueVwcc pos=134228мс] загрузка=true
+12-19 17:30:31.454 D/Player: [main eXsXPueVwcc pos=134235мс] загрузка=false
+12-19 17:30:32.529 D/Beat: main: READY play=true pwr=true pos=135097 buf=181056 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:33.427 D/Player: [main eXsXPueVwcc pos=136198мс] загрузка=true
+12-19 17:30:33.428 D/Player: [main eXsXPueVwcc pos=136209мс] загрузка=false
+12-19 17:30:34.542 D/Beat: main: READY play=true pwr=true pos=137322 buf=183122 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:35.407 D/Player: [main eXsXPueVwcc pos=138181мс] загрузка=true
+12-19 17:30:35.413 D/Player: [main eXsXPueVwcc pos=138192мс] загрузка=false
+12-19 17:30:36.554 D/Beat: main: READY play=true pwr=true pos=139336 buf=185189 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:37.422 D/Player: [main eXsXPueVwcc pos=140202мс] загрузка=true
+12-19 17:30:37.424 D/Player: [main eXsXPueVwcc pos=140204мс] загрузка=false
+12-19 17:30:38.564 D/Beat: main: READY play=true pwr=true pos=141341 buf=187255 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:39.665 D/Player: [main eXsXPueVwcc pos=142442мс] загрузка=true
+12-19 17:30:39.667 D/Player: [main eXsXPueVwcc pos=142442мс] загрузка=false
+12-19 17:30:39.671 D/Player: [main eXsXPueVwcc pos=142459мс] загрузка=true
+12-19 17:30:39.732 D/Player: [main eXsXPueVwcc pos=142470мс] загрузка=false
+12-19 17:30:40.564 D/Beat: main: READY play=true pwr=true pos=143317 buf=187428 vol=1.0 i=23/105 ghost=false@0 online=true
+12-19 17:30:42.577 D/Beat: main: READY play=true pwr=true pos=145309 buf=187428 vol=1.0 i=23/105 ghost=false@0 online=true
