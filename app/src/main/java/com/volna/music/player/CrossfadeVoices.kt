@@ -26,17 +26,17 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
 
     private val listener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
-            Log.w(CF_TAG, "ghost: ошибка ${error.errorCodeName}: ${error.message}", error)
+            DiagLog.w(CF_TAG, "ghost: ошибка ${error.errorCodeName}: ${error.message}", error)
             this@GhostVoice.error = error
             failedId = warmedId
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            Log.d(CF_TAG, "ghost: состояние=${stateName(playbackState)} pos=${player?.currentPosition}")
+            DiagLog.d(CF_TAG, "ghost: состояние=${stateName(playbackState)} pos=${player?.currentPosition}")
         }
     }
 
-    private fun p(): ExoPlayer = player ?: create().also { it.addListener(listener); player = it }
+    private fun p(): ExoPlayer = player ?: create().also { it.addListener(listener); DiagLog.attach(it, "ghost"); player = it }
 
     /** Подготовить призрак на [item] с позиции [positionMs] (громкость 0, на паузе). Повторный вызов для того же трека — no-op. */
     fun warm(item: MediaItem, positionMs: Long) {
@@ -44,7 +44,7 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
         if (failedId == item.mediaId) return
         warmedId = item.mediaId
         error = null
-        Log.d(CF_TAG, "ghost: warm ${item.mediaId} с ${positionMs}мс")
+        DiagLog.d(CF_TAG, "ghost: warm ${item.mediaId} с ${positionMs}мс")
         p().apply {
             volume = 0f
             playWhenReady = false
@@ -67,7 +67,7 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
     fun start(positionMs: Long) {
         val pl = p()
         val target = positionMs.coerceAtLeast(0)
-        Log.d(CF_TAG, "ghost: start с ${target}мс (сейчас ${pl.currentPosition}мс, играет=${pl.isPlaying})")
+        DiagLog.d(CF_TAG, "ghost: start с ${target}мс (сейчас ${pl.currentPosition}мс, играет=${pl.isPlaying})")
         if (!pl.isPlaying || kotlin.math.abs(pl.currentPosition - target) > SYNC_TOLERANCE_MS) pl.seekTo(target)
         pl.volume = 1f
         pl.play()

@@ -62,7 +62,7 @@ internal class CrossfadeCoordinator(
             tickCount++
             // На паузе время перехода не идёт: тик не планируем, возобновит onPlayWhenReadyChanged(true).
             if (engine.tick(clock.elapsedRealtime())) { if (!engine.paused) handler.postDelayed(this, FADE_TICK_MS) }
-            else { Log.d(CF_TAG, "переход завершён (фаза=${engine.phase})"); reportTail() }
+            else { DiagLog.d(CF_TAG, "переход завершён (фаза=${engine.phase})"); reportTail() }
         }
     }
 
@@ -88,13 +88,13 @@ internal class CrossfadeCoordinator(
         main.preloadConfiguration = ExoPlayer.PreloadConfiguration(warmAheadMs * 1000)
         if (warmedFor != item.mediaId) {
             warmedFor = item.mediaId
-            Log.d(CF_TAG, "прогрев призрака: ${item.mediaId}, старт перехода на ${startAt}мс из ${dur}мс, fade=${fade}мс")
+            DiagLog.d(CF_TAG, "прогрев призрака: ${item.mediaId}, старт перехода на ${startAt}мс из ${dur}мс, fade=${fade}мс")
         }
         ghost.warm(item, startAt)
         if (pos < startAt) return
         if (pos > startAt + lateStartToleranceMs || dur - pos < CrossfadePlanner.MIN_FADE_MS) {
             // Призрак не успел: НЕ стартуем с опозданием — обычный gapless в конце трека, хвост не теряется.
-            Log.w(CF_TAG, "призрак не готов к ${startAt}мс (pos=$pos, error=${ghost.error?.errorCodeName}) — обычный переход в конце трека")
+            DiagLog.w(CF_TAG, "призрак не готов к ${startAt}мс (pos=$pos, error=${ghost.error?.errorCodeName}) — обычный переход в конце трека")
             return
         }
         if (!ghost.isWarm(item.mediaId)) return // ждём готовности; пока позиция в допуске — повторим на следующем тике
@@ -113,7 +113,7 @@ internal class CrossfadeCoordinator(
         pendingSince = clock.elapsedRealtime()
         val target = pos + GHOST_LEAD_MS
         pendingFrom = if (ghost.positionMs in (target - SYNC_TOLERANCE_MS)..target) ghost.positionMs - 1 else target - 1
-        Log.d(CF_TAG, "старт фазы 1: призрак с ${target}мс, основной пока звучит (pos=${pos}мс, fade=${fade}мс)")
+        DiagLog.d(CF_TAG, "старт фазы 1: призрак с ${target}мс, основной пока звучит (pos=${pos}мс, fade=${fade}мс)")
         pending = true
         ghost.start(target)
         handler.removeCallbacks(pendingTick)
@@ -126,7 +126,7 @@ internal class CrossfadeCoordinator(
             val left = main.duration - main.currentPosition
             when {
                 ghost.error != null || clock.elapsedRealtime() - pendingSince > PENDING_TIMEOUT_MS || left < 300 -> {
-                    Log.w(CF_TAG, "призрак не зазвучал вовремя — обычный переход в конце трека")
+                    DiagLog.w(CF_TAG, "призрак не зазвучал вовремя — обычный переход в конце трека")
                     pending = false
                     ghost.stop()
                     warmedFor = null
@@ -144,7 +144,7 @@ internal class CrossfadeCoordinator(
         val fade = minOf(pendingFade, main.duration - pos).coerceAtLeast(CrossfadePlanner.MIN_FADE_MS)
         if (kotlin.math.abs(ghost.positionMs - pos) > SYNC_TOLERANCE_MS) ghost.seekTo(pos)
         tailMs = (main.duration - pos).coerceAtLeast(0)
-        Log.d(CF_TAG, "старт: призрак звучит (${ghost.positionMs}мс), основной pos=${pos}мс → следующий, громкость 0")
+        DiagLog.d(CF_TAG, "старт: призрак звучит (${ghost.positionMs}мс), основной pos=${pos}мс → следующий, громкость 0")
         main.volume = 0f
         starting = true
         try {
@@ -160,7 +160,7 @@ internal class CrossfadeCoordinator(
         val wasActive = engine.isActive
         pending = false
         handler.removeCallbacks(pendingTick)
-        if (wasActive) Log.d(CF_TAG, "отмена перехода: $reason")
+        if (wasActive) DiagLog.d(CF_TAG, "отмена перехода: $reason")
         engine.cancel()
         if (wasActive) reportTail()
         handler.removeCallbacks(fadeTick)
@@ -171,7 +171,7 @@ internal class CrossfadeCoordinator(
     }
 
     fun onIncomingPlaying() {
-        if (engine.phase == CrossfadeEngine.Phase.WAITING) Log.d(CF_TAG, "входящий зазвучал — затухание")
+        if (engine.phase == CrossfadeEngine.Phase.WAITING) DiagLog.d(CF_TAG, "входящий зазвучал — затухание")
         engine.onIncomingPlaying(clock.elapsedRealtime())
     }
 
@@ -203,7 +203,7 @@ internal class CrossfadeCoordinator(
         when (reason) {
             Player.DISCONTINUITY_REASON_SEEK, Player.DISCONTINUITY_REASON_SKIP, Player.DISCONTINUITY_REASON_REMOVE ->
                 cancel("перемотка/разрыв позиции (reason=$reason)")
-            else -> Log.d(CF_TAG, "разрыв позиции reason=$reason игнорируем (поправка после нашей перемотки)")
+            else -> DiagLog.d(CF_TAG, "разрыв позиции reason=$reason игнорируем (поправка после нашей перемотки)")
         }
     }
 
