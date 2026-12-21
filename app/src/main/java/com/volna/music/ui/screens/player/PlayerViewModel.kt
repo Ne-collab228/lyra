@@ -56,6 +56,8 @@ data class PlayerUi(
     val sleepRemainingMs: Long? = null,
     val sleepEndOfTrack: Boolean = false,
     val streamTech: StreamTech? = null,
+    /** Играет скачанный файл (а не поток с YouTube) — для подписи источника звука. */
+    val fromDownload: Boolean = false,
     val audioOutput: AudioOutput? = null,
 ) {
     val hasTrack: Boolean get() = track != null
@@ -99,7 +101,7 @@ class PlayerViewModel @Inject constructor(
             downloadStatus = item?.status, downloadProgress = item?.progress ?: 0f,
             sleepRemainingMs = (sleep as? SleepTimerState.Countdown)?.remainingMs,
             sleepEndOfTrack = sleep is SleepTimerState.EndOfTrack,
-            streamTech = p.streamTech, audioOutput = p.audioOutput,
+            streamTech = p.streamTech, fromDownload = p.isOffline, audioOutput = p.audioOutput,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUi())
 

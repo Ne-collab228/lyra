@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
@@ -304,31 +303,46 @@ fun FullPlayerContent(
 @Composable
 private fun TimeRow(ui: PlayerUi) {
     val c = MaterialTheme.volna
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(formatDuration(ui.positionMs), style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant, modifier = Modifier.weight(1f))
-        val tech = ui.streamTech?.label()
-        if (tech != null) {
-            Icon(Icons.Rounded.Headphones, null, Modifier.size(14.dp), tint = c.onMediaVariant)
-            Spacer(Modifier.width(5.dp))
-            Text(tech, style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant, maxLines = 1)
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(formatDuration(ui.positionMs), style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant, modifier = Modifier.weight(1f))
+            Text(
+                "\u2212" + formatDuration((ui.durationMs - ui.positionMs).coerceAtLeast(0)),
+                style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant,
+                modifier = Modifier.weight(1f), textAlign = TextAlign.End,
+            )
         }
-        Text(
-            "\u2212" + formatDuration((ui.durationMs - ui.positionMs).coerceAtLeast(0)),
-            style = TimeStyle.copy(fontSize = 13.sp), color = c.onMediaVariant,
-            modifier = Modifier.weight(1f), textAlign = TextAlign.End,
-        )
+        val tech = ui.streamTech?.sourceLabel(ui.fromDownload)
+        if (tech != null) {
+            Text(
+                tech, style = TimeStyle.copy(fontSize = 12.sp), color = c.onMediaVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            )
+        }
     }
 }
 
-/** «opus · 160 kbps · 48 kHz»; неизвестные части пропускаются. */
+/** Подпись устройства вывода: «Bluetooth: HOCO W35», «USB: …», «Проводные наушники», «Динамик телефона». */
+fun com.volna.music.domain.AudioOutput?.outputLabel(): String = when (this?.kind) {
+    null -> "Динамик телефона"
+    com.volna.music.domain.AudioOutputKind.BLUETOOTH -> "Bluetooth: $name"
+    com.volna.music.domain.AudioOutputKind.USB -> "USB: $name"
+    else -> name
+}
+
+/** «opus · 160 кбит/с · 48 кГц»; неизвестные части пропускаются. */
 fun StreamTech.label(): String? {
     val parts = listOfNotNull(
         codec,
-        bitrateKbps?.let { "$it kbps" },
-        sampleRateHz?.let { hz -> if (hz % 1000 == 0) "${hz / 1000} kHz" else "${"%.1f".format(java.util.Locale.US, hz / 1000f).replace('.', ',')} kHz" },
+        bitrateKbps?.let { "$it кбит/с" },
+        sampleRateHz?.let { hz -> if (hz % 1000 == 0) "${hz / 1000} кГц" else "${"%.1f".format(java.util.Locale.US, hz / 1000f).replace('.', ',')} кГц" },
     )
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
+
+/** «С YouTube: opus · 160 кбит/с · 48 кГц» / «Из загрузок: …» — откуда звук и в каком формате (это не Bluetooth-кодек). */
+fun StreamTech.sourceLabel(fromDownload: Boolean): String? =
+    label()?.let { (if (fromDownload) "Из загрузок: " else "С YouTube: ") + it }
 
 @Composable
 internal fun CoverPager(
@@ -556,7 +570,7 @@ private fun BottomActions(ui: PlayerUi, cb: PlayerCallbacks, onOutput: () -> Uni
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            ui.audioOutput?.name ?: "Динамик телефона", style = MaterialTheme.typography.bodySmall, color = c.onMediaVariant,
+            ui.audioOutput.outputLabel(), style = MaterialTheme.typography.bodySmall, color = c.onMediaVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clip(CircleShape).clickable(onClick = onOutput).padding(horizontal = 12.dp, vertical = 4.dp),
         )
     }

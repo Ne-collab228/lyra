@@ -16,3 +16,13 @@ class StreamQualityPolicyTest {
         assertEquals(AudioQuality.NORMAL, StreamQualityPolicy.pick(d, false))
     }
 }
+
+class StreamQualityPolicySaverTest {
+    @Test fun `saver lowers MAX and HIGH on mobile only`() {
+        val on = AppSettings(streamQualityWifi = AudioQuality.MAX, streamQualityMobile = AudioQuality.MAX, dataSaverMobile = true)
+        assertEquals(AudioQuality.HIGH, StreamQualityPolicy.pick(on, isWifi = false))
+        assertEquals(AudioQuality.MAX, StreamQualityPolicy.pick(on, isWifi = true))
+        assertEquals(AudioQuality.NORMAL, StreamQualityPolicy.pick(on.copy(streamQualityMobile = AudioQuality.HIGH), false))
+        assertEquals(AudioQuality.MAX, StreamQualityPolicy.pick(on.copy(dataSaverMobile = false), false))
+    }
+}
