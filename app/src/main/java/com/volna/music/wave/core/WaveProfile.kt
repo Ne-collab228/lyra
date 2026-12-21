@@ -256,6 +256,12 @@ class WaveProfile(private val cfg: WaveConfig) {
         dirtyBans += "t:$videoId"; dirtyBans += "n:$normKey"
     }
 
+    /** Бан только по videoId (метаданные трека неизвестны: статус «дизлайк» пришёл из YouTube раньше самого трека). */
+    fun banVideo(videoId: String) {
+        bans["t:$videoId"] = null
+        dirtyBans += "t:$videoId"
+    }
+
     fun unbanTrack(videoId: String, normKey: String) {
         bans.remove("t:$videoId"); bans.remove("n:$normKey")
         dirtyBans += "t:$videoId"; dirtyBans += "n:$normKey"
@@ -351,6 +357,18 @@ class WaveProfile(private val cfg: WaveConfig) {
             .sortedByDescending { it.second }.take(n)
 
     fun knownArtists(): Set<String> = artists.keys
+
+    /** Недавно дослушанные треки (дослушиваний больше, чем пропусков), свежие первыми — сиды радио «дослушанного». */
+    fun recentCompleted(n: Int, since: Long): List<String> =
+        tracks.entries.filter { (_, t) -> t.completions > 0 && t.completions >= t.skips && (t.lastPlayedAt ?: 0L) >= since }
+            .sortedByDescending { it.value.lastPlayedAt ?: 0L }.take(n).map { it.key }
+
+    /** Баны треков (дизлайки) — переживают сброс статистики волны: дизлайк — явное слово пользователя, а не статистика. */
+    fun trackBans(): Map<String, Long?> = bans.filterKeys { it.startsWith("t:") || it.startsWith("n:") }
+
+    fun restoreBans(saved: Map<String, Long?>) {
+        for ((k, v) in saved) { bans[k] = v; dirtyBans += k }
+    }
 
     companion object {
         const val EVENTS_KEY = "m:events"

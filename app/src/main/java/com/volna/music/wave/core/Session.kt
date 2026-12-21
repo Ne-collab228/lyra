@@ -141,11 +141,22 @@ class WaveSession(
     val seedForced = ArrayDeque<String>()
     var coldStartMixLeft = 0
 
+    // ───── волна «как радио» ─────
+    /** Ранние пропуски по артистам в этой сессии (два — артист скрыт на время). */
+    val artistEarlySkips = HashMap<String, Int>()
+    /** Исходы треков личных потоков (true — дослушал/лайк): сигнал «профиль не работает» — только по личным потокам. */
+    val personalOutcomes = ArrayDeque<Boolean>()
+    /** Сколько треков ещё действует разведка (больше чартов/настроений без фильтра близости). */
+    var exploreLeft = 0
+    /** Сколько раз включалась разведка (диагностика). */
+    var exploreCount = 0
+
     fun resetDirection() {
         sessionVec.clear(); skipped.clear(); skipExclude.clear(); avoidTags.clear(); srcBoost.clear()
         skipStreak = 0; temperatureBump = 0.0; seedBias = 0.0; forcedFamiliar = 0; forcedAdjacent = 0; safeModeLeft = 0
         boostSeeds.clear(); seedForced.clear()
         trackEv.clear(); artistEv.clear(); seedStats.clear(); outcomes = 0
+        artistEarlySkips.clear(); personalOutcomes.clear()
     }
 
     /** λ-затухание сессионного вектора и добавление вклада трека. */
@@ -171,5 +182,6 @@ class WaveSession(
         if (noveltyBonusLeft > 0) { noveltyBonusLeft--; if (noveltyBonusLeft == 0) noveltyBonus = 0.0 }
         if (coldStartMixLeft > 0) coldStartMixLeft--
         if (driftBoostLeft > 0) driftBoostLeft--
+        if (exploreLeft > 0) exploreLeft--
     }
 }

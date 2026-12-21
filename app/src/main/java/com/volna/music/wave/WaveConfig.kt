@@ -200,6 +200,8 @@ data class WaveConfig(
     val sourcePriors: Map<WaveCharacter, Map<CandSource, Double>> = defaultSourcePriors,
     /** Параметры обучения (граф радио, затухание по событиям, исследование) — отдельным классом из-за лимита JVM на число аргументов. */
     val learn: WaveLearning = WaveLearning(),
+    /** Волна «как радио»: потоки радио YouTube и их смешивание (см. docs/how-wave-works.md). */
+    val radio: RadioConfig = RadioConfig(),
 ) {
     val halfLifePosEvents get() = learn.halfLifePosEvents
     val halfLifeNegEvents get() = learn.halfLifeNegEvents

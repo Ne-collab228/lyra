@@ -128,7 +128,22 @@ class WaveFeeder(
         if (notifyEngine && wasActive) runCatching { engine.stop() }
     }
 
+    /**
+     * Треки для очереди плеера. Всё, что уходит в плеер (включая треки, ждавшие в [buffer]), проходит жёсткий фильтр
+     * движка [WaveEngine.filterAllowed]: дизлайк, поставленный, пока трек ждал в буфере, не должен заиграть.
+     */
     private suspend fun fetch(count: Int): List<Track> {
+        val result = ArrayList<Track>(count)
+        var guard = 0
+        while (result.size < count && guard++ < 3) {
+            val got = fetchRaw(count - result.size)
+            if (got.isEmpty()) break
+            result += engine.filterAllowed(got)
+        }
+        return result
+    }
+
+    private suspend fun fetchRaw(count: Int): List<Track> {
         val result = ArrayList<Track>(count)
         while (result.size < count && buffer.isNotEmpty()) result += buffer.removeFirst()
         val remaining = count - result.size

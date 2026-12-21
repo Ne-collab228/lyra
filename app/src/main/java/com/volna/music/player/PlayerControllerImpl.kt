@@ -650,10 +650,21 @@ class PlayerControllerImpl @Inject constructor(
         when (e) {
             is PlaybackEvent.Liked -> likeStore.recordRated(e.track.videoId, LikeStatus.LIKE)
             is PlaybackEvent.Unliked -> likeStore.recordRated(e.track.videoId, LikeStatus.NONE)
-            is PlaybackEvent.Disliked -> likeStore.recordRated(e.track.videoId, LikeStatus.DISLIKE)
+            is PlaybackEvent.Disliked -> { likeStore.recordRated(e.track.videoId, LikeStatus.DISLIKE); dropUpcomingWave(e.track.videoId) }
             else -> return
         }
         publish()
+    }
+
+    /** Волна: дизлайкнутый трек, уже стоящий в очереди плеера впереди, убираем (он не должен заиграть). */
+    private fun dropUpcomingWave(videoId: String) {
+        if (!waveMode) return
+        val cur = player.currentMediaItemIndex
+        var removed = false
+        for (i in tracks.indices.reversed()) {
+            if (i > cur && tracks[i].videoId == videoId) { tracks.removeAt(i); player.removeMediaItem(i); removed = true }
+        }
+        if (removed) { feeder.refill(); persist() }
     }
 
     private fun updateButtons() {
@@ -737,9 +748,14 @@ class PlayerControllerImpl @Inject constructor(
     private suspend fun restore() {
         val snap = withContext(Dispatchers.IO) { snapshotStore.load() } ?: return
         if (userTouched || tracks.isNotEmpty()) return
-        val restored = snap.toTracks()
+        val all = snap.toTracks()
+        val src = snap.toSource()
+        // волна: дизлайкнутые (в приложении или YouTube) из сохранённой очереди не восстанавливаем
+        val allowed = if (src is QueueSource.Wave) waveEngine.filterAllowed(all).mapTo(HashSet()) { it.videoId } else null
+        val restored = if (allowed == null) all else all.filterIndexed { i, t -> i < snap.index || t.videoId in allowed }
+        if (restored.isEmpty() || userTouched || tracks.isNotEmpty()) return
         val index = snap.index.coerceIn(0, restored.size - 1)
-        source = snap.toSource()
+        source = src
         waveSettings = snap.toWaveSettings()
         tracks.addAll(restored)
         player.shuffleModeEnabled = snap.shuffle && source !is QueueSource.Wave
@@ -749,7 +765,8 @@ class PlayerControllerImpl @Inject constructor(
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF
         }
         // Без prepare(): после запуска приложения не качаем аудио, пока пользователь не нажмёт play.
-        player.setMediaItems(restored.map(TrackMapper::toMediaItem), index, snap.positionMs)
+        val curGone = allowed != null && all.getOrNull(snap.index)?.videoId?.let { it !in allowed } == true
+        player.setMediaItems(restored.map(TrackMapper::toMediaItem), index, if (curGone) 0L else snap.positionMs)
         (source as? QueueSource.Wave)?.let { feeder.resume(it.seed, waveSettings ?: WaveSettings()) }
         tracker.trackSelected(restored[index], source)
         publish()

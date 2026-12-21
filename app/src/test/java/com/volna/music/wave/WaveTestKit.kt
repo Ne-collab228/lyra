@@ -135,8 +135,49 @@ class FakeMusicRepository(
             .map { it to (cosLatent(vec, it.vec) + gauss(rnd) * 0.12 + 0.25 * it.pop) }
             .sortedByDescending { it.second }.take(n).map { it.first }
 
+    /** Чужие популярные треки, подложенные в чарты и «Главную» (как Last Christmas после Montagem). */
+    var extraChartTracks: List<Track> = emptyList()
+    /** Дизлайки аккаунта в YouTube: такие треки приходят в выдаче со статусом DISLIKE (как likeButtonRenderer у вошедшего). */
+    var dislikedIds: Set<String> = emptySet()
+    /** Сколько раз запрошено радио по ключу (videoId / playlistId) — для проверок «из каких потоков собрана волна». */
+    val radioCalls = HashMap<String, Int>()
+    /** Радио по этим ключам (playlistId/videoId) «висит» 2 минуты — проверка, что старт не ждёт медленный поток. */
+    var slowRadio: Set<String> = emptySet()
+
+    private fun mark(t: Track): Track = when {
+        t.videoId in dislikedIds -> t.copy(likeStatus = LikeStatus.DISLIKE)
+        t.videoId in likedIds -> t.copy(likeStatus = LikeStatus.LIKE)
+        else -> t
+    }
+
+    /** Радио «Мне нравится»: соседи свежих лайков вперемешку (как коллаборативное радио плейлиста лайков). */
+    private fun likedMix(exclude: Set<String>, page: Int): List<Catalog.CTrack> {
+        val recent = likedIds.take(12).mapNotNull { catalog.byId[it] }
+        val lists = recent.map { neighbours(it.vec, exclude + it.track.videoId, 12 * (page + 1)).drop(12 * page) }
+        val out = LinkedHashSet<Catalog.CTrack>()
+        for (i in 0 until 12) for (l in lists) l.getOrNull(i)?.let { out += it }
+        for (t in recent.drop(page * 4).take(4)) out += t
+        return out.toList()
+    }
+
     override suspend fun radio(videoId: String?, playlistId: String?, continuation: String?): Page<Track> {
         hit("radio")
+        if (continuation != null) {
+            val (key, pageS) = continuation.split("|")
+            val page = pageS.toInt()
+            val items = if (key == "LM") likedMix(emptySet(), page) else {
+                val ct = catalog.byId[key] ?: return Page(emptyList())
+                neighbours(ct.vec, setOf(key), 50 * (page + 1)).drop(50 * page)
+            }
+            return Page(items.map { mark(it.track) }, if (page < 3 && items.isNotEmpty()) "$key|${page + 1}" else null)
+        }
+        radioCalls.merge(playlistId ?: videoId ?: "-", 1, Int::plus)
+        if ((playlistId ?: videoId) in slowRadio) kotlinx.coroutines.delay(120_000)
+        if (playlistId == "RDAMPLLM") {
+            if (!loggedIn) throw NotLoggedInException()
+            if (likedIds.isEmpty()) return Page(emptyList())
+            return Page(likedMix(emptySet(), 0).map { mark(it.track) }, "LM|1")
+        }
         val seed = videoId?.let { catalog.byId[it] }
         val ctrack = seed ?: playlistId?.removePrefix("RDEM")?.let { catalog.artistById[it] }?.let { catalog.tracksOf(it).firstOrNull() }
             ?: return Page(catalog.tracks.sortedByDescending { it.pop + gauss(rnd) * 0.2 }.take(30).map(::tr))
@@ -144,7 +185,7 @@ class FakeMusicRepository(
         val out = ArrayList<Catalog.CTrack>()
         out += ctrack
         out += neighbours(vec, setOf(ctrack.track.videoId), 49)
-        return Page(out.map(::tr))
+        return Page(out.map { mark(it.track) }, if (seed != null) "${seed.track.videoId}|1" else null)
     }
 
     override suspend fun artist(id: String): Artist {
@@ -168,7 +209,7 @@ class FakeMusicRepository(
     override suspend fun home(continuation: String?): Page<Section> {
         hit("home")
         if (!loggedIn) return Page(listOf(Section("Podcasts to get you started", items = emptyList())))
-        return Page(listOf(Section("Quick picks", items = catalog.tracks.sortedByDescending { it.pop + gauss(rnd) * 0.3 }.take(20).map { BrowseItem.TrackItem(tr(it)) })))
+        return Page(listOf(Section("Quick picks", items = (extraChartTracks + catalog.tracks.sortedByDescending { it.pop + gauss(rnd) * 0.3 }.take(20).map { it.track }).map { BrowseItem.TrackItem(mark(it)) })))
     }
 
     override suspend fun moodsAndGenres(): List<MoodCategory> {
@@ -208,7 +249,7 @@ class FakeMusicRepository(
 
     override suspend fun charts(): List<Section> {
         hit("charts")
-        return listOf(Section("Top songs", items = catalog.tracks.sortedByDescending { it.pop }.take(30).map { BrowseItem.TrackItem(tr(it)) }))
+        return listOf(Section("Top songs", items = (extraChartTracks + catalog.tracks.sortedByDescending { it.pop }.take(30).map { it.track }).map { BrowseItem.TrackItem(mark(it)) }))
     }
 
     override suspend fun likedSongs(continuation: String?): Page<Track> {
@@ -227,6 +268,9 @@ class FakeMusicRepository(
     override suspend fun lyrics(videoId: String): Lyrics? = null
     override suspend fun track(videoId: String): Track = catalog.byId.getValue(videoId).track
     override suspend fun rate(videoId: String, status: LikeStatus) {}
+    override suspend fun likeStatusOf(videoId: String): LikeStatus? = if (!loggedIn) null else when (videoId) {
+        in dislikedIds -> LikeStatus.DISLIKE; in likedIds -> LikeStatus.LIKE; else -> LikeStatus.NONE
+    }
     override suspend fun createPlaylist(title: String) = ""
     override suspend fun addToPlaylist(playlistId: String, videoIds: List<String>) {}
     override suspend fun removeFromPlaylist(playlistId: String, track: Track) {}
@@ -285,12 +329,17 @@ class Rig(
     downloaded: List<Track> = emptyList(),
     likedIds: List<String> = emptyList(),
     val clockMs: LongArray = longArrayOf(1_800_000_000_000L),
+    /** Статусы оценок (как LikeStateStore): дизлайк здесь — трек не должен попасть в волну. */
+    val likeStatuses: MutableStateFlow<Map<String, LikeStatus>> = MutableStateFlow(emptyMap()),
 ) {
     val music = FakeMusicRepository(catalog, loggedIn, rnd = Random(seed + 100), likedIds = likedIds)
     val network = FakeNetwork(online)
     val downloads = FakeDownloads(downloaded)
     val bus = PlaybackEventBusImpl()
-    val engine = WaveEngineImpl(music, downloads, network, bus, store, cfg, scope, { clockMs[0] }, Random(seed))
+    val diag = WaveDiagnostics()
+    /** Треки, чей статус движок попросил узнать заранее. */
+    val probed = ArrayList<String>()
+    val engine = WaveEngineImpl(music, downloads, network, bus, store, cfg, scope, { clockMs[0] }, Random(seed), likeStatuses, diag, { probed += it })
 
     fun advance(ms: Long) { clockMs[0] += ms }
     /** Дать фоновым корутинам движка (подкачка, запись в хранилище) выполниться. */
