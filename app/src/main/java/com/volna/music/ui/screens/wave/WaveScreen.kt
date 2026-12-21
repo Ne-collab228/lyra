@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -186,9 +187,14 @@ fun WaveScreenContent(
 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             TopBar(cb, style)
-            Spacer(Modifier.weight(1f))
+            // блок «обложка + название» центрируется в свободном месте между шапкой и кнопками
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val tall = (maxHeight / maxWidth)
+            val frac = (0.62f + (tall - 1.5f) * 0.2f).coerceIn(0.62f, 0.70f)
+            val coverSize = minOf(maxWidth * frac, (maxHeight - 120.dp).coerceAtLeast(120.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
-                Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(0.62f).aspectRatio(1f)
+                Modifier.size(coverSize)
                     .onGloballyPositioned { if (rootH > 0f) coverCenter = (it.positionInRoot().y + it.size.height / 2f) / rootH }
                     .shadow(28.dp, RoundedCornerShape(28.dp), ambientColor = accent.primary, spotColor = accent.primary)
                     .clip(RoundedCornerShape(28.dp))
@@ -220,7 +226,8 @@ fun WaveScreenContent(
                     )
                 }
             }
-            Spacer(Modifier.weight(1.1f))
+            }
+            }
             Controls(ui, cb)
             Spacer(Modifier.height(36.dp))
         }
