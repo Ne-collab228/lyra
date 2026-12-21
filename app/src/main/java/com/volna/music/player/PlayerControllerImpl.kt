@@ -85,13 +85,14 @@ class PlayerControllerImpl @Inject constructor(
     private val likeStore: com.volna.music.data.likes.LikeStateStore,
     private val likeResolver: com.volna.music.data.likes.LikeStatusResolver,
     private val stats: com.volna.music.data.stats.StatsRecorder,
+    private val levelsProcessor: LevelsAudioProcessor,
 ) : PlayerController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logExceptionHandler(TAG))
     private val snapshotStore = QueueSnapshotStore(File(context.filesDir, "player/queue.json"), json)
 
-    private val player: ExoPlayer = ExoPlayer.Builder(context)
+    private val player: ExoPlayer = ExoPlayer.Builder(context, levelsRenderersFactory(context, levelsProcessor))
         .setLooper(Looper.getMainLooper())
         .setMediaSourceFactory(dataSourceFactory.createMediaSourceFactory())
         // буфер вперёд ограничен по времени и зависит от типа сети (на лету), в волне — минимальный в первые секунды
@@ -843,3 +844,17 @@ class PlayerControllerImpl @Inject constructor(
         private const val MAX_CONSECUTIVE_ERRORS = 5
     }
 }
+
+/** Стандартные рендереры, но аудио-синк с проходным процессором уровней (для экрана «Волна»), без Visualizer. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun levelsRenderersFactory(context: Context, processor: LevelsAudioProcessor) =
+    object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,
+        ): androidx.media3.exoplayer.audio.AudioSink =
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(processor))
+                .build()
+    }

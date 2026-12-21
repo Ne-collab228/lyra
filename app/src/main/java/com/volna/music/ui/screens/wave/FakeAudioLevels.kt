@@ -3,10 +3,6 @@ package com.volna.music.ui.screens.wave
 import com.volna.music.di.AppScope
 import com.volna.music.domain.AudioLevels
 import com.volna.music.domain.Bands
-import dagger.Binds
-import dagger.Module
-import dagger.hilt.InstallIn
-import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,11 +38,4 @@ class FakeAudioLevels @Inject constructor(@AppScope scope: CoroutineScope) : Aud
             delay(33)
         }
     }.stateIn(scope, SharingStarted.WhileSubscribed(0, 0), Bands.Silent)
-}
-
-@Module
-@InstallIn(SingletonComponent::class)
-abstract class WaveAudioModule {
-    /** Шаг 2: заменить на реализацию с реальным FFT. */
-    @Binds abstract fun levels(impl: FakeAudioLevels): AudioLevels
 }

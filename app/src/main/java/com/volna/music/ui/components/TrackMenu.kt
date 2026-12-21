@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.outlined.ThumbDown as ThumbDownOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.Color
 import com.volna.music.domain.SettingsRepository
@@ -86,6 +87,7 @@ class TrackMenuViewModel @Inject constructor(
 
     fun playNext(t: Track) { player.playNext(t); coordinator.message("Будет играть следующим") }
     fun addToQueue(t: Track) { player.addToQueue(listOf(t)); coordinator.message("Добавлено в очередь") }
+    fun markDropout() { player.markDropout(); coordinator.message("Отмечено в журнале") }
     fun wave(t: Track) = player.playWave(WaveSeed.ByTrack(t))
     fun download(t: Track) = coordinator.download(listOf(t), t.title)
     fun toggleLike(t: Track) = coordinator.toggleLike(t)
@@ -177,7 +179,8 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                 }
                 MenuItem(Icons.Outlined.ThumbDownOutline, "Не нравится", 9) { vm.dislike(t); close() }
                 MenuItem(Icons.Rounded.GraphicEq, "Качество потока", 10) { close(); streamQuality = true }
-                MenuItem(Icons.Rounded.Share, "Поделиться", 11) {
+                MenuItem(Icons.Rounded.Flag, "Отметить обрыв звука", 11) { vm.markDropout(); close() }
+                MenuItem(Icons.Rounded.Share, "Поделиться", 12) {
                     close()
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
