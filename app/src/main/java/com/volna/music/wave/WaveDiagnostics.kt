@@ -53,6 +53,14 @@ class WaveDiagnostics @Inject constructor() {
         cur.copy(lastRefillAtMs = now, refillCount = cur.refillCount + 1, sources = merged, poolSize = poolSize, poolLiked = poolLiked)
     }
 
+    /**
+     * Полный список активных потоков волны (заменяет прошлый): название, сколько треков осталось, вес и исходы — в [WaveSourceStat.error].
+     */
+    fun replaceSources(now: Long, stats: List<WaveSourceStat>, poolSize: Int, poolLiked: Int, refills: Int) = _snapshot.update { cur ->
+        cur.copy(lastRefillAtMs = maxOf(cur.lastRefillAtMs, stats.maxOfOrNull { it.atMs } ?: 0L), refillCount = maxOf(cur.refillCount, refills),
+            sources = stats.takeLast(MAX_SOURCES), poolSize = poolSize, poolLiked = poolLiked)
+    }
+
     fun recordError(now: Long, message: String) = _snapshot.update { cur ->
         cur.copy(errors = (cur.errors + "${stamp(now)} $message").takeLast(MAX_ERRORS))
     }

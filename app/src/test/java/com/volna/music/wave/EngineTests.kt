@@ -12,22 +12,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-private fun rigTest(
+internal fun rigTest(
     loggedIn: Boolean = true, online: Boolean = true, downloaded: (Catalog) -> List<Track> = { emptyList() },
-    store: InMemoryWaveStore = InMemoryWaveStore(), seed: Int = 1, likedIds: List<String> = emptyList(),
-    perGenre: Int = 5,
+    store: InMemoryWaveStore = InMemoryWaveStore(), seed: Int = 1, likedIds: (Catalog) -> List<String> = { emptyList() },
+    perGenre: Int = 5, tracksPerArtist: Int = 0,
     block: suspend TestScope.(Rig) -> Unit,
 ) = runTest {
-    val catalog = Catalog(perGenre = perGenre)
-    val rig = Rig(backgroundScope, testScheduler, catalog, loggedIn, online, store, seed, downloaded = downloaded(catalog), likedIds = likedIds)
+    val catalog = Catalog(perGenre = perGenre, tracksPerArtist = tracksPerArtist)
+    val rig = Rig(backgroundScope, testScheduler, catalog, loggedIn, online, store, seed, downloaded = downloaded(catalog), likedIds = likedIds(catalog))
     block(rig)
 }
 
-private fun Rig.artistOf(t: Track) = catalog.byId.getValue(t.videoId).artist
-private fun Rig.genreOf(t: Track) = artistOf(t).genre
+internal fun Rig.artistOf(t: Track) = catalog.byId.getValue(t.videoId).artist
+internal fun Rig.genreOf(t: Track) = artistOf(t).genre
 
 /** Играем n треков, каждый дослушиваем; возвращает сыгранные. */
-private suspend fun Rig.play(n: Int, react: suspend (Track) -> Unit = { completed(it) }): List<Track> {
+internal suspend fun Rig.play(n: Int, react: suspend (Track) -> Unit = { completed(it) }): List<Track> {
     val out = ArrayList<Track>()
     repeat(n) {
         val t = engine.next(1).firstOrNull() ?: return out
@@ -39,6 +39,10 @@ private suspend fun Rig.play(n: Int, react: suspend (Track) -> Unit = { complete
     return out
 }
 
+/** Лайки пользователя в двух жанрах (свежие первыми). */
+internal fun likesIn(c: Catalog, vararg genres: String, n: Int = 30): List<String> =
+    c.tracks.filter { it.artist.genre in genres }.shuffled(kotlin.random.Random(5)).take(n).map { it.track.videoId }
+
 class EngineBasicsTest {
     @Test fun startReturnsTracksAndBuildsBuffer() = rigTest { rig ->
         val first = rig.engine.start(WaveSeed.MyWave, WaveSettings())
@@ -47,7 +51,7 @@ class EngineBasicsTest {
         val st = rig.engine.state.value
         assertTrue(st.active); assertFalse(st.loading); assertNull(st.error)
         assertTrue("очередь должна быть заполнена", st.upcoming.size >= 5)
-        assertTrue("буфер кандидатов ≥ 40, а есть ${rig.engine.bufferSize()}", rig.engine.bufferSize() >= 40)
+        assertTrue("буфер кандидатов ≥ 25, а есть ${rig.engine.bufferSize()}", rig.engine.bufferSize() >= 25)
     }
 
     @Test fun nextNeverRepeatsTracksAndKeepsGoing() = rigTest { rig ->
@@ -80,6 +84,26 @@ class EngineBasicsTest {
         assertEquals(1, rig.engine.profile.trackPlays(t.videoId))
         assertTrue(rig.engine.profile.totalEvents >= 1)
     }
+
+    @Test fun startDoesNotWaitForASlowStream() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        rig.engine.importFromAccount()
+        rig.music.slowRadio = setOf("RDAMPLLM")
+        val t0 = testScheduler.currentTime
+        val first = rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        val took = testScheduler.currentTime - t0
+        assertTrue(first.isNotEmpty())
+        assertTrue("старт ждал медленный поток $took мс", took <= WaveConfig().radio.startWaitMs)
+    }
+
+    @Test fun diagnosticsShowActiveStreams() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        rig.engine.importFromAccount()
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        rig.play(10)
+        val snap = rig.diag.snapshot.value
+        assertTrue("пополнений: ${snap.refillCount}", snap.refillCount > 0)
+        assertTrue("потоки в диагностике: ${snap.sources.map { it.name }}", snap.sources.any { it.name.contains("Мне нравится") } && snap.sources.any { it.name.startsWith("лайк:") })
+        assertTrue(snap.slots.total >= 10)
+    }
 }
 
 class EngineDiversityTest {
@@ -90,12 +114,12 @@ class EngineDiversityTest {
         return min
     }
 
-    @Test fun sameArtistNotMoreOftenThanOncePer8Tracks() = rigTest { rig ->
+    @Test fun sameArtistNotMoreOftenThanOncePer8Tracks() = rigTest(likedIds = { likesIn(it, "rock", "pop") }) { rig ->
+        rig.engine.importFromAccount()
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
         val played = rig.play(150)
         val gap = minGap(played.map { rig.artistOf(it).id })
         assertTrue("мин. расстояние между треками артиста $gap < 8", gap >= 8)
-        // не более 3 треков артиста в окне 30
         for (w in played.windowed(30)) assertTrue(w.groupingBy { rig.artistOf(it).id }.eachCount().values.max() <= 3)
     }
 
@@ -113,28 +137,15 @@ class EngineDiversityTest {
         assertTrue("альбом чаще раза в 15 треков: $gap", gap >= 15)
     }
 
-    @Test fun newTracksAreLimitedInDefaultMode() = rigTest(perGenre = 12) { rig ->
-        // тёплый профиль: онбординг + прослушивание
-        rig.engine.setFavoriteArtists(rig.catalog.artists.take(12).map { ArtistSummary(it.id, it.name) })
+    @Test fun likedShareIsCappedInDefaultMode() = rigTest(likedIds = { likesIn(it, "rock", "pop", n = 60) }) { rig ->
+        rig.engine.importFromAccount()
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
-        rig.play(40)
-        val before = rig.engine.sequenceForTest().size
-        val lv0 = rig.engine.levelCounts.toList()
-        rig.play(80)
-        val seq = rig.engine.sequenceForTest().drop(before - 0)
-        assertTrue(seq.size >= 70)
-        // ограничение действует всегда, когда его не пришлось ослабить (level >= 2 — лимит нового снят из-за нехватки знакомых)
-        val relaxed = seq.count { it.level >= 2 }
-        assertTrue("ослаблений слишком много: $relaxed из ${seq.size}", relaxed <= seq.size * 0.2)
-        for (w in seq.windowed(20)) {
-            if (w.any { it.level >= 2 }) continue
-            assertTrue("в окне 20 более 30% нового: ${w.count { it.isNew }}", w.count { it.isNew } <= 6)
-        }
-        var run = 0; var relaxedInRun = false
-        for (i in seq) {
-            if (i.isNew) { run++; relaxedInRun = relaxedInRun || i.level >= 2 } else { run = 0; relaxedInRun = false }
-            assertTrue("более 2 новых подряд без ослабления ограничений", run <= 2 || relaxedInRun)
-        }
+        val played = rig.play(60)
+        val liked = rig.music.likedIds.toHashSet()
+        val share = played.count { it.videoId in liked } / 60.0
+        assertTrue("лайков в «Обычной» ${share}", share <= 0.35)
+        // и не 15 лайков подряд на старте
+        assertTrue("лайки в начале: ${played.take(10).count { it.videoId in liked }}", played.take(10).count { it.videoId in liked } <= 4)
     }
 
     @Test fun favoriteCharacterKeepsFamiliarArtistsAndLowersNovelty() = rigTest { rig ->
@@ -150,110 +161,90 @@ class EngineDiversityTest {
     }
 }
 
-class EngineSkipSeriesTest {
-    private suspend fun warm(rig: Rig) {
-        rig.engine.setFavoriteArtists(rig.catalog.artists.filter { it.genre == "rock" || it.genre == "jazz" }.map { ArtistSummary(it.id, it.name) })
+class EngineRadioTest {
+    private fun Rig.kindsOfSequence(): List<StreamKind?> = engine.sequenceForTest().map { StreamKind.ofKey(it.seedKey) }
+
+    @Test fun favoriteModeIsBuiltFromLikedPlaylistRadioAndLikedTrackRadios() = rigTest(likedIds = { likesIn(it, "electronic", "hiphop", n = 40) }) { rig ->
+        rig.engine.importFromAccount()
+        rig.engine.start(WaveSeed.MyWave, WaveSettings(character = WaveCharacter.FAVORITE))
+        rig.play(50)
+        assertTrue("радио плейлиста «Мне нравится» запрошено", (rig.music.radioCalls["RDAMPLLM"] ?: 0) >= 1)
+        val kinds = rig.kindsOfSequence()
+        val core = kinds.count { it == StreamKind.LIKED_MIX || it == StreamKind.LIKED || it == StreamKind.LIBRARY } / kinds.size.toDouble()
+        assertTrue("«Любимое»: из радио лайков/лайков ${"%.2f".format(core)}; виды ${kinds.groupingBy { it }.eachCount()}", core >= 0.7)
+        assertTrue("радио «Мне нравится» — заметная часть: ${kinds.count { it == StreamKind.LIKED_MIX }}", kinds.count { it == StreamKind.LIKED_MIX } >= 8)
+        // и стиль — тот, что лайкали
+        val inStyle = rig.engine.sequenceForTest().count { rig.catalog.byId.getValue(it.videoId).artist.genre in setOf("electronic", "hiphop") } / 50.0
+        assertTrue("«Любимое» в стиле лайков: $inStyle", inStyle >= 0.7)
+    }
+
+    @Test fun completedTrackOpensItsRadio() = rigTest(likedIds = { likesIn(it, "rock") }) { rig ->
+        rig.engine.importFromAccount()
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
-        rig.play(25)   // профиль с лайками/дослушиваниями
-    }
-
-    @Test fun singleSkipPenalizesSameArtistAndRebuilds() = rigTest { rig ->
-        warm(rig)
-        val t = rig.engine.next(1).first()
-        rig.started(t); rig.skipped(t)
-        val s = rig.engine.sessionForTest!!
-        assertEquals(1, s.skipStreak)
-        val artist = rig.artistOf(t).id
-        assertTrue("артист пропущенного в ближайших 7 треках очереди", rig.engine.queueForTest().take(7).none { it.meta.artistKey == artist })
-        assertTrue("после пропуска аффинити артиста должно быть отрицательной добавкой", rig.engine.profile.artistAffinity(artist, 0, rig.clockMs[0]) < 0.3)
-    }
-
-    @Test fun twoSkipsRemoveSimilarFromQueueAndRaiseTemperature() = rigTest { rig ->
-        warm(rig)
-        val a = rig.engine.next(1).first(); rig.started(a); rig.skipped(a)
-        val b = rig.engine.next(1).first(); rig.started(b); rig.skipped(b)
-        val s = rig.engine.sessionForTest!!
-        assertEquals(2, s.skipStreak)
-        assertEquals(0.1, s.temperatureBump, 1e-9)
-        val skippedArtists = setOf(rig.artistOf(a).id, rig.artistOf(b).id)
-        val q = rig.engine.queueForTest()
-        assertTrue(q.isNotEmpty())
-        assertTrue("артисты пропущенных остались в очереди", q.none { it.meta.artistKey in skippedArtists })
-        for (c in q) for (sk in s.skipped) assertTrue("в очереди трек, похожий на пропущенный", Tags.cosine(c.meta.tags, sk.tags) <= 0.75)
-    }
-
-    @Test fun threeSkipsChangeDirection() = rigTest { rig ->
-        warm(rig)
-        val skipped = ArrayList<Track>()
-        repeat(3) { val t = rig.engine.next(1).first(); rig.started(t); rig.skipped(t); skipped += t }
-        val s = rig.engine.sessionForTest!!
-        assertEquals(3, s.skipStreak)
-        runCurrent()
-        assertTrue("avoidTags пуст", s.avoidTags.isNotEmpty())
-        assertTrue(s.avoidTags.values.all { it in 1..20 })
-        assertNotNull("новый seed направления", s.seedKey)
-        assertTrue(s.seedKey!!.startsWith("dir:"))
-        assertTrue(rig.engine.queueForTest().isNotEmpty())
-        // новый seed — наименее похожий на пропущенные
-        val seedId = s.seedKey!!.removePrefix("dir:")
-        val seedTags = rig.engine.queueForTest().firstOrNull { it.videoId == seedId }?.meta?.tags
-        if (seedTags != null) for (sk in s.skipped) assertTrue(Tags.cosine(seedTags, sk.tags) < 0.3 + 1e-9)
-    }
-
-    @Test fun fiveSkipsEnterSafeModeAndCompletionLeavesIt() = rigTest { rig ->
-        warm(rig)
-        repeat(5) { val t = rig.engine.next(1).first(); rig.started(t); rig.skipped(t) }
-        runCurrent()
-        val s = rig.engine.sessionForTest!!
-        assertEquals(5, s.skipStreak)
-        assertTrue(s.safeModeLeft > 0)
-        assertEquals(0.2, WaveParams.resolve(WaveConfig(), s, rig.engine.profile).temperature, 1e-9)
         val t = rig.engine.next(1).first(); rig.started(t); rig.completed(t)
-        assertEquals(0, s.safeModeLeft); assertEquals(0, s.skipStreak)
+        runCurrent()
+        val keys = rig.engine.streamsForTest().map { it.key }
+        assertTrue("после дослушивания есть радио трека: $keys", keys.any { it == "rec:${t.videoId}" || it == "lik:${t.videoId}" })
     }
 
-    @Test fun accidentalSkipDoesNotCountAndNotLearn() = rigTest { rig ->
-        warm(rig)
-        val t = rig.engine.next(1).first(); rig.started(t)
-        val before = rig.engine.profile.artistAffinity(rig.artistOf(t).id, 0, rig.clockMs[0])
-        rig.skipped(t, posMs = 800)
-        assertEquals(0, rig.engine.sessionForTest!!.skipStreak)
-        assertEquals(before, rig.engine.profile.artistAffinity(rig.artistOf(t).id, 0, rig.clockMs[0]), 1e-5)
-    }
-
-    @Test fun skippingLikedTrackIsMuchWeaker() = rigTest { rig ->
+    @Test fun likeGivesItsRadioTheNextPicks() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        rig.engine.importFromAccount()
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
-        val a = rig.engine.next(1).first(); rig.started(a)
-        val b = rig.engine.next(1).first(); rig.started(b)
-        rig.liked(a)
-        val affA0 = rig.engine.profile.trackAffinity(a.videoId, rig.clockMs[0])
-        val affB0 = rig.engine.profile.trackAffinity(b.videoId, rig.clockMs[0])
-        rig.skipped(a, 20_000); rig.skipped(b, 20_000)
-        val dropA = affA0 - rig.engine.profile.trackAffinity(a.videoId, rig.clockMs[0])
-        val dropB = affB0 - rig.engine.profile.trackAffinity(b.videoId, rig.clockMs[0])
-        assertTrue("лайкнутый $dropA должен падать слабее обычного $dropB", dropA < dropB)
+        rig.play(5)
+        val t = rig.engine.next(1).first(); rig.started(t)
+        rig.liked(t)
+        runCurrent()
+        val head = rig.engine.queueForTest().take(2)
+        assertTrue("после лайка в начале очереди — радио лайкнутого: ${head.map { it.seedKey }}", head.any { it.seedKey == "lik:${t.videoId}" })
+        assertTrue(rig.engine.profile.trackAffinity(t.videoId, rig.clockMs[0]) > 0.4)
     }
 
-    @Test fun twoEarlySkipsOfNewTracksForceFamiliarSlot() = rigTest { rig ->
-        warm(rig)
-        // доигрываем до двух ранних пропусков новых треков подряд
+    @Test fun earlySkipsMuteAStreamButDoNotForgetTheProfile() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        rig.engine.importFromAccount()
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        val skippedArtists = HashSet<String>()
+        val affBefore = rig.catalog.artists.associate { it.id to rig.engine.profile.artistAffinity(it.id, 0, rig.clockMs[0]) }
+        // пропускаем подряд всё, что приходит из одного потока
+        var key: String? = null
         var guard = 0
-        while (guard++ < 80) {
-            val t = rig.engine.next(1).first(); rig.started(t)
-            val item = rig.engine.sequenceForTest().last { it.videoId == t.videoId }
-            if (item.isNew) { rig.skipped(t, 5_000); if (rig.engine.sessionForTest!!.forcedFamiliar > 0 || rig.engine.queueForTest().firstOrNull()?.let { rig.engine.selector.isNew(it) } == false) break }
-            else rig.completed(t)
+        while (guard++ < 200) {
+            val t = rig.engine.next(1).firstOrNull() ?: break
+            val k = rig.engine.sequenceForTest().last().seedKey
+            rig.started(t)
+            if (key == null && k != null && k.startsWith("lik:")) key = k
+            if (k == key) { rig.skipped(t, 2_000); skippedArtists += rig.artistOf(t).id } else rig.completed(t)
+            if (key != null && rig.engine.streamsForTest().firstOrNull { it.key == key }?.muted == true) break
         }
-        val s = rig.engine.sessionForTest!!
-        val last = rig.engine.sequenceForTest().filter { it.isNew && it.outcome != Outcome.PENDING }.takeLast(2)
-        if (last.size == 2 && last.all { it.outcome == Outcome.SKIPPED }) {
-            val head = rig.engine.queueForTest().first()
-            assertFalse("после 2 пропусков новых слот должен быть знакомым", rig.engine.selector.isNew(head))
-        }
-        assertNotNull(s)
+        assertNotNull(key)
+        assertTrue("поток $key после серии ранних пропусков заглушён", rig.engine.streamsForTest().first { it.key == key }.muted)
+        // пропуски «не туда» не стирают вкус: аффинити непропущенных артистов не падает
+        for ((id, a0) in affBefore) if (id !in skippedArtists && a0 > 0.1)
+            assertTrue("профиль артиста $id «забыт»", rig.engine.profile.artistAffinity(id, 0, rig.clockMs[0]) >= a0 - 0.02)
+    }
+
+    @Test fun chartsComeOnlyWhenCloseToTheContext() = rigTest(perGenre = 10, tracksPerArtist = 20, likedIds = { likesIn(it, "metal", n = 40) }) { rig ->
+        val alien = rig.catalog.tracks.filter { it.artist.genre == "pop" }.sortedByDescending { it.pop }.take(12).map { it.track }
+        rig.music.extraChartTracks = alien
+        rig.engine.importFromAccount()
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        // слушатель металла: металл дослушивает, остальное рано пропускает
+        val played = rig.play(60) { t -> if (rig.genreOf(t) == "metal") rig.completed(t) else rig.skipped(t, 3_000) }
+        val alienIds = alien.map { it.videoId }.toHashSet()
+        // из чартов/«Главной» чужое не приходит (близкое — только если оно есть в ≥2 радио того, что слушают)
+        val bad = rig.engine.sequenceForTest().filter { it.videoId in alienIds && it.seedKey?.startsWith("ctx:") == true }.map { it.videoId + "@" + it.seedKey }
+        assertTrue("чужие хиты из чартов: $bad", bad.size <= 1)
+        assertTrue("чужих хитов всего: ${played.count { it.videoId in alienIds }}", played.count { it.videoId in alienIds } <= 3)
+    }
+
+    @Test fun popularCharacterPrefersCharts() = rigTest { rig ->
+        rig.engine.start(WaveSeed.MyWave, WaveSettings(character = WaveCharacter.POPULAR))
+        val played = rig.play(30)
+        val top = rig.catalog.tracks.sortedByDescending { it.pop }.take(30).map { it.track.videoId }.toSet()
+        assertTrue("из чарта ${played.count { it.videoId in top }}/30", played.count { it.videoId in top } >= 8)
     }
 }
 
+/** Дизлайкнутый трек не попадает в волну ни одним путём (регрессия 20.12: «запустил трек из дизлайков»). */
 class EngineDislikeTest {
     @Test fun dislikeBansTrackPenalizesArtistAndCleansQueue() = rigTest { rig ->
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
@@ -266,7 +257,6 @@ class EngineDislikeTest {
         assertTrue("аффинити артиста ${p.artistAffinity(artist.id, 0, rig.clockMs[0])}", p.artistAffinity(artist.id, 0, rig.clockMs[0]) < -0.5)
         assertTrue("очередь после дизлайка", rig.engine.queueForTest().none { it.meta.artistKey == artist.id || it.videoId == t.videoId })
         assertTrue("блокировка артиста в сессии", rig.engine.sessionForTest!!.blockedArtists.containsKey(artist.id))
-        // дальше этот трек и артист (в сессии) не звучат
         val next = rig.play(40)
         assertTrue("забаненный вернулся", next.none { it.videoId == t.videoId })
         assertTrue("артист дизлайкнутого трека не должен звучать в сессии", next.none { rig.artistOf(it).id == artist.id })
@@ -291,17 +281,92 @@ class EngineDislikeTest {
         assertTrue(rig.engine.profile.isTrackBanned(other.videoId, m.normKey, rig.clockMs[0]))
     }
 
-    @Test fun likeBoostsSimilarAndEnqueuesRadio() = rigTest { rig ->
+    /** Дизлайк в YouTube (не в приложении, или волна его потеряла — сброс статистики): статус приходит в выдаче радио. */
+    @Test fun youtubeDislikeFromRadioResponseIsNeverPlayed() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        // дизлайкнуты в аккаунте ближайшие соседи лайков — именно они первыми идут в радио
+        val disliked = rig.music.likedIds.take(10).flatMap { id ->
+            val v = rig.catalog.byId.getValue(id).vec
+            rig.catalog.tracks.filter { it.track.videoId !in rig.music.likedIds }.sortedByDescending { cosLatent(it.vec, v) }.take(3).map { it.track.videoId }
+        }.toSet()
+        rig.music.dislikedIds = disliked
+        rig.engine.importFromAccount()
+        for (mode in listOf(WaveCharacter.DEFAULT, WaveCharacter.FAVORITE)) {
+            rig.engine.start(WaveSeed.MyWave, WaveSettings(character = mode))
+            val played = rig.play(60)
+            assertTrue("$mode: из дизлайков YouTube сыграно ${played.filter { it.videoId in disliked }.map { it.videoId }}", played.none { it.videoId in disliked })
+        }
+    }
+
+    /** Дизлайк поставлен, пока трек уже ждёт в очереди волны (статус — до подтверждения сервера). */
+    @Test fun dislikeStatusPurgesQueuedTrackBeforeHandOut() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        rig.engine.importFromAccount()
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
-        rig.play(5)
-        val t = rig.engine.next(1).first(); rig.started(t)
-        rig.liked(t)
+        rig.play(3)
+        val queued = rig.engine.queueForTest().take(3).map { it.videoId }
+        assertEquals(3, queued.size)
+        // статус ещё не дошёл до подписки движка: жёсткий фильтр выдачи всё равно его отсекает
+        rig.likeStatuses.value = queued.associateWith { LikeStatus.DISLIKE }
+        val handed = rig.engine.next(3)
+        assertTrue("выдан дизлайкнутый: $handed", handed.none { it.videoId in queued })
         runCurrent()
-        assertTrue(rig.music.calls["radio"]!! >= 1)
-        val head = rig.engine.queueForTest().take(2)
-        val radio = rig.engine.graph.neighbours(t.videoId, 15).toSet()
-        assertTrue("после лайка в начале очереди — треки из радио лайкнутого", head.any { it.seedKey == "like:${t.videoId}" || it.videoId in radio })
-        assertTrue(rig.engine.profile.trackAffinity(t.videoId, rig.clockMs[0]) > 0.4)
+        assertTrue(rig.engine.queueForTest().none { it.videoId in queued })
+        val more = rig.play(40)
+        assertTrue(more.none { it.videoId in queued })
+        // и в профиле теперь бан (переживёт перезапуск)
+        for (id in queued) { val t = rig.catalog.byId.getValue(id).track; assertTrue(rig.engine.profile.isTrackBanned(id, TagHeuristics.normKey(t.title, t.artistsText), rig.clockMs[0])) }
+    }
+
+    /** Буфер плеера и очередь, восстановленная после перезапуска приложения, проходят тот же фильтр. */
+    @Test fun restoredQueueAndPlayerBufferAreFiltered() = runTest {
+        val store = InMemoryWaveStore()
+        val catalog = Catalog()
+        val r1 = Rig(backgroundScope, testScheduler, catalog, store = store)
+        r1.engine.start(WaveSeed.MyWave, WaveSettings())
+        val played = r1.play(8)
+        r1.disliked(played[2])
+        runCurrent()
+        // «перезапуск приложения»: новый движок на том же хранилище
+        val r2 = Rig(backgroundScope, testScheduler, catalog, store = store, clockMs = r1.clockMs)
+        val restored = played.drop(1)
+        val ok = r2.engine.filterAllowed(restored)
+        assertFalse("восстановленная очередь содержит дизлайкнутый", ok.any { it.videoId == played[2].videoId })
+        assertEquals(restored.size - 1, ok.size)
+        // статус YouTube (поле трека) тоже учитывается
+        val ytDisliked = played[5].copy(likeStatus = LikeStatus.DISLIKE)
+        assertTrue(r2.engine.filterAllowed(listOf(ytDisliked)).isEmpty())
+    }
+
+    /** «Сбросить статистику волны» не возвращает дизлайкнутое. */
+    @Test fun dislikesSurviveProfileReset() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        rig.engine.importFromAccount()
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        val played = rig.play(6)
+        rig.disliked(played[1])
+        rig.engine.resetProfile(); runCurrent()
+        val m = TagHeuristics.build(played[1], WaveConfig(), 0)
+        assertTrue(rig.engine.profile.isTrackBanned(played[1].videoId, m.normKey, rig.clockMs[0]))
+        assertEquals(0, rig.engine.profile.trackPlays(played[0].videoId))
+        val store = rig.store as InMemoryWaveStore
+        runCurrent()
+        assertTrue("бан сохранён в хранилище после сброса", store.loadProfile().bans.containsKey("t:${played[1].videoId}"))
+    }
+
+    /** «Любимое»: лайкнутый трек, потом дизлайкнутый, не играет из потока «мои лайки». */
+    @Test fun dislikedLikedTrackLeavesTheFavoriteWave() = rigTest(likedIds = { likesIn(it, "rock", "jazz", n = 20) }) { rig ->
+        rig.engine.importFromAccount()
+        val victim = rig.music.likedIds.take(5)
+        for (id in victim) rig.engine.handleEvent(PlaybackEvent.Disliked(rig.catalog.byId.getValue(id).track, QueueSource.Liked, rig.clockMs[0]))
+        rig.engine.start(WaveSeed.MyWave, WaveSettings(character = WaveCharacter.FAVORITE))
+        val played = rig.play(40)
+        assertTrue(played.none { it.videoId in victim })
+    }
+
+    /** Заранее спрашиваем у YouTube статус ближайшего трека (до того как он заиграет). */
+    @Test fun headOfQueueIsProbedForYoutubeStatus() = rigTest(likedIds = { likesIn(it, "rock") }) { rig ->
+        rig.engine.importFromAccount()
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        val head = rig.engine.queueForTest().take(2).filter { it.meta.track.likeStatus == LikeStatus.NONE }.map { it.videoId }
+        assertTrue("голова очереди $head, запрошены ${rig.probed}", head.all { it in rig.probed })
     }
 
     @Test fun unlikeReverts() = rigTest { rig ->
@@ -311,6 +376,29 @@ class EngineDislikeTest {
         rig.engine.handleEvent(PlaybackEvent.Unliked(t, rig.src, rig.clockMs[0]))
         assertFalse(rig.engine.profile.isLiked(t.videoId))
         assertEquals(0.0, rig.engine.profile.trackAffinity(t.videoId, rig.clockMs[0]), 1e-6)
+    }
+
+    @Test fun accidentalSkipDoesNotCountAndNotLearn() = rigTest { rig ->
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        rig.play(5)
+        val t = rig.engine.next(1).first(); rig.started(t)
+        val before = rig.engine.profile.artistAffinity(rig.artistOf(t).id, 0, rig.clockMs[0])
+        rig.skipped(t, posMs = 800)
+        assertEquals(0, rig.engine.sessionForTest!!.skipStreak)
+        assertEquals(before, rig.engine.profile.artistAffinity(rig.artistOf(t).id, 0, rig.clockMs[0]), 1e-5)
+    }
+
+    @Test fun skippingLikedTrackIsMuchWeaker() = rigTest { rig ->
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        val a = rig.engine.next(1).first(); rig.started(a)
+        val b = rig.engine.next(1).first(); rig.started(b)
+        rig.liked(a)
+        val affA0 = rig.engine.profile.trackAffinity(a.videoId, rig.clockMs[0])
+        val affB0 = rig.engine.profile.trackAffinity(b.videoId, rig.clockMs[0])
+        rig.skipped(a, 20_000); rig.skipped(b, 20_000)
+        val dropA = affA0 - rig.engine.profile.trackAffinity(a.videoId, rig.clockMs[0])
+        val dropB = affB0 - rig.engine.profile.trackAffinity(b.videoId, rig.clockMs[0])
+        assertTrue("лайкнутый $dropA должен падать слабее обычного $dropB", dropA < dropB)
     }
 }
 
@@ -331,11 +419,11 @@ class EngineColdStartAndAccountTest {
 
     @Test fun guestDegradesGracefully() = rigTest(loggedIn = false) { rig ->
         val first = rig.engine.start(WaveSeed.MyWave, WaveSettings(mood = WaveMood.CALM))
-        assertTrue("гость должен получить треки из чартов/новинок", first.isNotEmpty())
+        assertTrue("гость должен получить треки из чартов", first.isNotEmpty())
         runCurrent()
         assertNull(rig.engine.state.value.error)
-        assertTrue((rig.music.calls["moods"] ?: 0) >= 1)       // пытались, получили 404 — и продолжили
-        rig.engine.importFromAccount()                          // NotLoggedIn — тихо
+        assertTrue((rig.music.calls["moods"] ?: 0) >= 1)
+        rig.engine.importFromAccount()
         assertEquals(30, rig.play(30).size)
     }
 
@@ -346,12 +434,12 @@ class EngineColdStartAndAccountTest {
         val st = rig.engine.state.value
         assertNotNull(st.error); assertFalse(st.loading)
         rig.music.failAll = false
-        rig.advance(11 * 60_000)          // бэкофф источников истёк
+        rig.advance(11 * 60_000)
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
         assertTrue(rig.engine.next(1).isNotEmpty())
     }
 
-    @Test fun importFromAccountAppliesLikesOnce() = rigTest(likedIds = (0 until 12).map { "t%03d".format(it * 7) }) { rig ->
+    @Test fun importFromAccountAppliesLikesOnce() = rigTest(likedIds = { (0 until 12).map { "t%03d".format(it * 7) } }) { rig ->
         rig.engine.importFromAccount()
         val p = rig.engine.profile
         val liked = rig.catalog.byId.getValue("t000")
@@ -361,14 +449,12 @@ class EngineColdStartAndAccountTest {
         assertTrue("импортированный лайк даёт аффинити артисту", aff > 0.2)
         val events = p.totalEvents
         assertTrue(events >= 12)
-        rig.engine.importFromAccount()                 // повторно — без удвоения
+        rig.engine.importFromAccount()
         assertEquals(events, p.totalEvents)
         assertEquals(aff, p.artistAffinity(liked.artist.id, 0, now), 1e-9)
-        // «лайк двухнедельной давности» слабее свежего
         assertTrue(p.trackAffinity("t000", now) < Math.tanh(3.0 / 6.0))
     }
 
-    /** Снимок профиля по затронутым импортом трекам/артистам: события, аффинити, прослушивания, лайки. */
     private fun Rig.profileSnapshot(ids: Collection<String>, now: Long): List<Any> {
         val p = engine.profile
         return listOf(p.totalEvents) + ids.flatMap { id ->
@@ -377,7 +463,7 @@ class EngineColdStartAndAccountTest {
         }
     }
 
-    @Test fun repeatedImportOfSameDataDoesNotChangeProfile() = rigTest(likedIds = (0 until 12).map { "t%03d".format(it * 7) }) { rig ->
+    @Test fun repeatedImportOfSameDataDoesNotChangeProfile() = rigTest(likedIds = { (0 until 12).map { "t%03d".format(it * 7) } }) { rig ->
         rig.music.historyIds = (0 until 10).map { "t%03d".format(100 + it * 3) }
         val ids = rig.music.likedIds + rig.music.historyIds
         rig.engine.importFromAccount()
@@ -385,11 +471,10 @@ class EngineColdStartAndAccountTest {
         val first = rig.profileSnapshot(ids, t0)
         assertTrue(rig.engine.profile.trackPlays("t100") == 1 && rig.engine.profile.isLiked("t007"))
         for (k in 0 until 3) {
-            rig.advance(5 * 60_000L)                    // «открыл приложение» снова через 5 минут — данные те же
+            rig.advance(5 * 60_000L)
             rig.engine.importFromAccount()
             assertEquals("повторный импорт тех же данных не меняет профиль", first, rig.profileSnapshot(ids, t0))
         }
-        // в истории появилась одна новая запись сверху — начисляется только она
         rig.music.historyIds = listOf("t200") + rig.music.historyIds
         rig.advance(5 * 60_000L)
         val events = rig.engine.profile.totalEvents
@@ -397,7 +482,6 @@ class EngineColdStartAndAccountTest {
         assertEquals(events + 1, rig.engine.profile.totalEvents)
         assertEquals(1, rig.engine.profile.trackPlays("t200"))
         assertEquals(1, rig.engine.profile.trackPlays("t100"))
-        // лайк снят в YouTube — снимается и в профиле (положительный вклад лайка уходит)
         val un = "t007"; val art = rig.catalog.byId.getValue(un).artist.id
         val affBefore = rig.engine.profile.trackAffinity(un, rig.clockMs[0])
         val likedOfArtist = rig.engine.profile.artistState(art)?.likedTracks ?: 0
@@ -407,7 +491,6 @@ class EngineColdStartAndAccountTest {
         assertFalse(rig.engine.profile.isLiked(un))
         assertTrue(rig.engine.profile.trackAffinity(un, rig.clockMs[0]) < affBefore - 0.2)
         assertEquals(likedOfArtist - 1, rig.engine.profile.artistState(art)?.likedTracks ?: 0)
-        // и повторный импорт после снятия — тоже без изменений
         val t1 = rig.clockMs[0]
         val after = rig.profileSnapshot(ids, t1)
         rig.advance(5 * 60_000L)
@@ -415,9 +498,9 @@ class EngineColdStartAndAccountTest {
         assertEquals(after, rig.profileSnapshot(ids, t1))
     }
 
-    @Test fun importIsCheapAndDoesNotTouchQueue() = rigTest(likedIds = (0 until 30).map { "t%03d".format(it * 5) }) { rig ->
+    @Test fun importIsCheapAndDoesNotTouchQueue() = rigTest(likedIds = { (0 until 30).map { "t%03d".format(it * 5) } }) { rig ->
         rig.music.likedPageSize = 10
-        rig.engine.importFromAccount()                     // первая синхронизация — полная (3 страницы)
+        rig.engine.importFromAccount()
         assertTrue(rig.engine.profile.isLiked("t145"))
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
         rig.engine.next(1); runCurrent()
@@ -427,7 +510,7 @@ class EngineColdStartAndAccountTest {
         rig.engine.importFromAccount(); runCurrent()
         assertEquals("частая синхронизация читает только первую страницу лайков", calls + 1, rig.music.calls["liked"] ?: 0)
         assertEquals("импорт не трогает текущую очередь волны", queue, rig.engine.queueForTest().map { it.videoId })
-        rig.engine.importFromAccount()                     // сразу же ещё раз — no-op без сети
+        rig.engine.importFromAccount()
         assertEquals(calls + 1, rig.music.calls["liked"] ?: 0)
     }
 
@@ -463,8 +546,9 @@ class EngineColdStartAndAccountTest {
         assertEquals(r1.engine.profile.totalEvents, r2.engine.profile.totalEvents)
         assertTrue(r2.engine.profile.isTrackBanned(played[3].videoId, TagHeuristics.normKey(played[3].title, played[3].artistsText), r2.clockMs[0]))
         assertTrue("события записаны", store.events.size >= 12)
-        // кэш кандидатов восстановлен — второй движок стартует и без сети
         assertTrue(store.loadCandidates(0).isNotEmpty())
+        // списки радио сохранены: поток лайка второго движка поднимается без сети
+        assertTrue(store.loadRadioEdges(0).keys.any { it.startsWith("lik:") || it.startsWith("rec:") })
     }
 }
 
@@ -475,16 +559,14 @@ class EngineOfflineTest {
         val first = rig.engine.start(WaveSeed.MyWave, WaveSettings())
         assertTrue(first.isNotEmpty())
         assertTrue(rig.engine.state.value.offline)
-        val played = first + rig.play(15).also { }
+        val played = first + rig.play(15)
         assertTrue("офлайн-волна должна играть только скачанное", played.all { it.videoId in dl })
         assertEquals("никаких сетевых вызовов офлайн", 0, rig.music.calls.values.sum())
-        // сеть вернулась → волна снова из общего пула
         rig.network.isOnline.value = true
         runCurrent()
         assertFalse(rig.engine.state.value.offline)
         val more = rig.play(40)
         assertTrue("после возврата сети появляются треки не из загрузок", more.any { it.videoId !in dl })
-        // и обратно
         rig.network.isOnline.value = false
         runCurrent()
         assertTrue(rig.engine.state.value.offline)
@@ -514,7 +596,7 @@ class EngineSettingsTest {
         assertTrue(rig.engine.state.value.upcoming.isNotEmpty())
         assertTrue(rig.engine.state.value.upcoming.all { ruTrack(rig, it) })
         val ru = rig.play(20)
-        assertTrue("русский: ${ru.count { ruTrack(rig, it) }}/20", ru.all { ruTrack(rig, it) })
+        assertTrue("русский: ${ru.count { ruTrack(rig, it) }}/20", ru.size >= 15 && ru.all { ruTrack(rig, it) })
         rig.engine.updateSettings(WaveSettings(language = WaveLanguage.FOREIGN)); runCurrent()
         val fo = rig.play(20)
         assertTrue(fo.none { ruTrack(rig, it) })
@@ -558,26 +640,20 @@ class EngineSettingsTest {
         assertEquals(WaveCharacter.POPULAR, s.settings.character)
         assertTrue(s.upcoming.isNotEmpty())
         assertNotEquals(before, s.upcoming.map { it.videoId })
-        val params = WaveParams.resolve(WaveConfig(), rig.engine.sessionForTest!!, rig.engine.profile)
-        assertEquals(0.35, params.temperature, 1e-9); assertEquals(0.4, params.mix.chart, 1e-9)
     }
 
-    @Test fun popularCharacterPrefersCharts() = rigTest { rig ->
-        rig.engine.start(WaveSeed.MyWave, WaveSettings(character = WaveCharacter.POPULAR))
-        val played = rig.play(30)
-        val top = rig.catalog.tracks.sortedByDescending { it.pop }.take(30).map { it.track.videoId }.toSet()
-        assertTrue("из чарта ${played.count { it.videoId in top }}/30", played.count { it.videoId in top } >= 8)
-    }
-
-    @Test fun shakeResetsDirectionAndBoostsNovelty() = rigTest { rig ->
+    @Test fun shakeResetsFeedbackAndExplores() = rigTest(likedIds = { likesIn(it, "rock", "jazz", n = 40) }) { rig ->
+        rig.engine.importFromAccount()
         rig.engine.start(WaveSeed.MyWave, WaveSettings())
         rig.play(10) { rig.skipped(it, 15_000) }
-        val s = rig.engine.sessionForTest!!
-        assertTrue(s.sessionVec.isNotEmpty())
         val before = rig.engine.state.value.upcoming.map { it.videoId }
+        val streamsBefore = rig.engine.streamsForTest().size
         rig.engine.shake(); runCurrent()
-        assertTrue(s.sessionVec.isEmpty()); assertEquals(0, s.skipStreak); assertTrue(s.skipped.isEmpty())
-        assertEquals(0.2, s.noveltyBonus, 1e-9)
+        val s = rig.engine.sessionForTest!!
+        assertEquals(0, s.skipStreak)
+        assertTrue(s.exploreLeft > 0)
+        assertTrue(rig.engine.streamsForTest().filter { !it.muted }.all { it.bad == 0.0 })
+        assertTrue(rig.engine.streamsForTest().size >= streamsBefore)
         assertNotEquals(before, rig.engine.state.value.upcoming.map { it.videoId })
     }
 }

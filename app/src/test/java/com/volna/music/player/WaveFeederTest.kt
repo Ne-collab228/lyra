@@ -28,6 +28,9 @@ class WaveFeederTest {
         var failNext: Throwable? = null
         var emptyNextTimes = 0
         var gate: CompletableDeferred<Unit>? = null
+        /** Треки, которые движок запретил (дизлайк после выдачи). */
+        val blocked = HashSet<String>()
+        override suspend fun filterAllowed(tracks: List<Track>): List<Track> = tracks.filter { it.videoId !in blocked }
         override val state: StateFlow<WaveState> = MutableStateFlow(WaveState())
         override suspend fun start(seed: WaveSeed, settings: WaveSettings): List<Track> { startCalls++; return startResult }
         override suspend fun next(count: Int): List<Track> {
@@ -74,6 +77,18 @@ class WaveFeederTest {
         // буфер пуст: дозапрос идёт в движок
         queue.advance(); feeder.refill(); advanceUntilIdle()
         assertEquals(listOf(1), engine.nextCalls)
+    }
+
+    @Test fun `track disliked while waiting in the buffer never reaches the player`() = runTest {
+        val engine = FakeEngine(List(6) { t(it) })
+        val queue = FakeQueue()
+        val feeder = WaveFeeder(engine, this, queue)
+        queue.append(feeder.start(WaveSeed.MyWave, WaveSettings()))
+        // t3 ждёт в буфере питателя — пользователь его дизлайкнул (в другом месте / статус пришёл из YouTube)
+        engine.blocked += "t3"
+        repeat(3) { queue.advance(); feeder.refill(); advanceUntilIdle() }
+        assertFalse("дизлайкнутый из буфера попал в очередь плеера: ${queue.items.map { it.videoId }}", queue.items.any { it.videoId == "t3" })
+        assertTrue(queue.items.any { it.videoId == "t4" })
     }
 
     @Test fun `never more than two ahead`() = runTest {

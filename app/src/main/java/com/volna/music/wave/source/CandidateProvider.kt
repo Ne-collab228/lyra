@@ -75,6 +75,30 @@ class CandidateProvider(
         return build(page.items.filter { it.videoId != videoId }, source, seedKey, anchor = anchor, propagate = true)
     }
 
+    /** Страница радио-потока: (кандидаты в порядке выдачи, продолжение). */
+    data class RadioPage(val cands: List<Candidate>, val continuation: String?)
+
+    /** Радио трека (RDAMVM<videoId>) с продолжением. */
+    suspend fun trackRadioPage(videoId: String, source: CandSource, anchor: TrackMeta?, seedKey: String): RadioPage {
+        val page = music.radio(videoId = videoId, playlistId = "RDAMVM$videoId")
+        return RadioPage(build(page.items.filter { it.videoId != videoId }, source, seedKey, anchor = anchor, propagate = true), page.continuation)
+    }
+
+    /**
+     * Радио плейлиста «Мне нравится» (RDAMPLLM): коллаборативная выдача YouTube по всем лайкам — то, что играет
+     * «волна по плейлисту лайков». Требует входа (для гостя YouTube вернёт пусто/ошибку).
+     */
+    suspend fun likedMixPage(): RadioPage {
+        val page = music.radio(playlistId = LIKED_MIX_PLAYLIST)
+        return RadioPage(build(page.items, CandSource.R_TRK, LIKED_MIX_KEY), page.continuation)
+    }
+
+    /** Продолжение радио-потока. */
+    suspend fun continuation(token: String, source: CandSource, seedKey: String, anchor: TrackMeta?): RadioPage {
+        val page = music.radio(continuation = token)
+        return RadioPage(build(page.items, source, seedKey, anchor = anchor, propagate = anchor != null), page.continuation)
+    }
+
     /** Треки артиста и его радио. */
     suspend fun artistTracks(artistId: String, source: CandSource, seedKey: String = "art:$artistId"): List<Candidate> {
         val artist = music.artist(artistId)
@@ -165,6 +189,12 @@ class CandidateProvider(
             out += build(pl.tracks.take(40), CandSource.MOOD, "mood:${category.params}", listOf(TagLabel("${category.title} ${p.title}", TagSource.MOOD_PL)))
         }
         return out.distinctBy { it.videoId }
+    }
+
+    companion object {
+        /** Радио плейлиста «Мне нравится» (LM) — как «Включить радио» у плейлиста в YouTube Music. */
+        const val LIKED_MIX_PLAYLIST = "RDAMPLLM"
+        const val LIKED_MIX_KEY = "lmx"
     }
 
     // ───── seed волны ─────
