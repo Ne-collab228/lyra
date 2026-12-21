@@ -3,6 +3,7 @@ package com.volna.music.player
 import android.os.Looper
 import android.util.Log
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.Clock
 import androidx.media3.exoplayer.ExoPlayer
@@ -37,6 +38,8 @@ internal class CrossfadeCoordinator(
     private val onGhostTail: (Long) -> Unit = {},
     /** Позиция основного плеера; в тестах подменяется, чтобы воспроизвести «скачки» часов на реальном устройстве. */
     private val mainPosition: () -> Long = { main.currentPosition },
+    /** Ручной кроссфейд: призраку для текущего трека понадобилась бы сеть (стрим при «Экономии трафика» на мобильной сети). */
+    private val ghostMayNeedNetwork: (MediaItem) -> Boolean = { false },
 ) {
     private val engine = CrossfadeEngine(ExoVoices(ghost, main))
     private val handler = clock.createHandler(looper, null)
@@ -66,19 +69,188 @@ internal class CrossfadeCoordinator(
     private val fadeTick = object : Runnable {
         override fun run() {
             tickCount++
+            if (manual && engine.phase == CrossfadeEngine.Phase.WAITING) checkManualIncomingAudible()
             // На паузе время перехода не идёт: тик не планируем, возобновит onPlayWhenReadyChanged(true).
             if (engine.tick(clock.elapsedRealtime(), incomingReady = main.playbackState == Player.STATE_READY)) {
                 if (!engine.paused) handler.postDelayed(this, FADE_TICK_MS)
             } else {
-                DiagLog.d(CF_TAG, "переход завершён: ${engine.endReason} (призрак pos=${ghost.positionMs}мс, основной pos=${mainPosition()}мс)")
+                DiagLog.d(CF_TAG, "${if (manual) "ручной переход" else "переход"} завершён: ${engine.endReason} (призрак pos=${ghost.positionMs}мс, основной pos=${mainPosition()}мс)")
                 reportTail()
+                manual = false
             }
+        }
+    }
+
+    // ───── ручной кроссфейд (next/previous/свайп/выбор в очереди) ─────
+    private var manual = false
+    private var manualIncomingFrom = -1L
+    /** Действия-переключения, ждущие призрака (или конца короткого затухания прошлого призрака); выполняются по порядку. */
+    private val manualQueue = ArrayList<() -> Unit>()
+    private var manualItem: MediaItem? = null
+    private var manualPos = 0L
+    private var manualFade = 0L
+    private var manualWarmSince = 0L
+    private var cutStart = -1L
+    private var cutMainFrom = 1f
+    private var cutGhostFrom = 0f
+
+    /** Идёт подготовка ручного перехода (отсечка прошлого призрака/прогрев нового), основной ещё на старом треке. */
+    val isManualPending get() = manualItem != null || cutStart >= 0
+
+    /**
+     * Ручное переключение трека. [action] — само переключение (seekToNext/seekTo(index)/...), координатор гарантированно
+     * вызовет его: сразу (кроссфейд невозможен/выключен/пауза) либо через доли секунды, когда призрак подхватит звук
+     * уходящего трека. Звук: призрак играет хвост текущего трека, основной сразу переходит на новый на громкости 0,
+     * затем короткий equal-power переход.
+     */
+    fun manualSwitch(action: () -> Unit) {
+        if (starting) { action(); return }
+        // Идёт подготовка — просто добавляем в очередь (быстрые повторные нажатия не плодят призраков).
+        if (isManualPending) { manualQueue += action; return }
+        val sec = seconds()
+        val item = main.currentMediaItem
+        val pos = mainPosition()
+        val remaining = main.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { it - pos } ?: Long.MAX_VALUE
+        val fade = minOf(sec * 1000L, MANUAL_MAX_FADE_MS, remaining)
+        val reason = when {
+            sec <= 0 -> "кроссфейд выключен"
+            item == null -> "нет текущего трека"
+            !main.playWhenReady -> "пауза"
+            !main.isPlaying -> "основной не играет (буферизация)"
+            fade < CrossfadePlanner.MIN_FADE_MS -> "до конца трека ${remaining}мс"
+            ghostMayNeedNetwork(item) && main.bufferedPosition - pos < fade + MANUAL_NET_MARGIN_MS ->
+                "экономия трафика: призраку нужна сеть (буфер впереди ${main.bufferedPosition - pos}мс)"
+            else -> null
+        }
+        if (reason != null) {
+            if (engine.isActive || pending) cancel("ручной переход: $reason")
+            DiagLog.d(CF_TAG, "ручной переход без кроссфейда: $reason")
+            action()
+            return
+        }
+        manualQueue += action
+        manualItem = item
+        manualFade = fade
+        if (engine.isActive) {
+            // Уже идёт переход (ручной или естественный): прошлый призрак гасим за ~100 мс, звук основного поднимаем до 1.
+            cutStart = clock.elapsedRealtime()
+            cutMainFrom = main.volume
+            cutGhostFrom = ghost.volumeNow()
+            handler.removeCallbacks(fadeTick)
+            DiagLog.d(CF_TAG, "ручной переход: новый пропуск во время перехода — гасим призрак за ${CUT_MS}мс (громкости: основной=$cutMainFrom, призрак=$cutGhostFrom)")
+            handler.removeCallbacks(manualTick)
+            handler.post(manualTick)
+        } else {
+            if (pending) cancel("ручной переход во время фазы 1")
+            beginManualWarm()
+        }
+    }
+
+    private fun beginManualWarm() {
+        val item = manualItem ?: return
+        manualPos = mainPosition()
+        ghost.stop() // возможный прогрев для естественного перехода устарел: позиция другая
+        warmedFor = null
+        manualWarmSince = clock.elapsedRealtime()
+        DiagLog.d(CF_TAG, "ручной переход: старт, прогрев призрака ${item.mediaId} с ${manualPos}мс, fade=${manualFade}мс")
+        ghost.warm(item, manualPos + MANUAL_WARM_LEAD_MS)
+        handler.removeCallbacks(manualTick)
+        handler.post(manualTick)
+    }
+
+    private val manualTick = object : Runnable {
+        override fun run() {
+            val now = clock.elapsedRealtime()
+            if (cutStart >= 0) {
+                val t = ((now - cutStart).toFloat() / CUT_MS).coerceIn(0f, 1f)
+                main.volume = cutMainFrom + (1f - cutMainFrom) * t
+                ghost.setVolume(cutGhostFrom * (1f - t))
+                if (t < 1f) { handler.postDelayed(this, PENDING_TICK_MS); return }
+                cutStart = -1
+                engine.cancel("ручной переход: призрак погашен")
+                reportTail()
+                manual = false
+                ghost.stop()
+                main.volume = 1f
+                if (manualQueue.isEmpty()) { manualItem = null; return }
+                // основной звучит сам — теперь он снова «уходящий»: фиксируем его текущий трек/позицию
+                val item = main.currentMediaItem
+                val sec = seconds()
+                val remaining = main.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { it - mainPosition() } ?: Long.MAX_VALUE
+                val fade = minOf(sec * 1000L, MANUAL_MAX_FADE_MS, remaining)
+                if (item == null || sec <= 0 || !main.isPlaying || fade < CrossfadePlanner.MIN_FADE_MS) {
+                    manualFallback("после отсечки призрака кроссфейд невозможен (fade=${fade}мс)"); return
+                }
+                manualItem = item
+                manualFade = fade
+                beginManualWarm()
+                return
+            }
+            val item = manualItem ?: return
+            when {
+                ghost.error != null -> manualFallback("ошибка призрака ${ghost.error?.errorCodeName}")
+                ghost.isWarm(item.mediaId) -> commitManual(item)
+                now - manualWarmSince > MANUAL_READY_TIMEOUT_MS -> manualFallback("призрак не готов за ${MANUAL_READY_TIMEOUT_MS}мс")
+                else -> handler.postDelayed(this, PENDING_TICK_MS)
+            }
+        }
+    }
+
+    /** Мгновенный переключатель: призрак не получился — выполнить действия как есть (прежнее поведение). */
+    private fun manualFallback(reason: String) {
+        DiagLog.w(CF_TAG, "ручной кроссфейд отменён: $reason — мгновенное переключение")
+        handler.removeCallbacks(manualTick)
+        val actions = ArrayList(manualQueue)
+        manualQueue.clear()
+        manualItem = null
+        cutStart = -1
+        ghost.stop()
+        main.volume = 1f
+        runActions(actions)
+    }
+
+    private fun runActions(actions: List<() -> Unit>) {
+        starting = true
+        try { actions.forEach { it() } } finally { starting = false }
+    }
+
+    private fun commitManual(item: MediaItem) {
+        val actions = ArrayList(manualQueue)
+        manualQueue.clear()
+        manualItem = null
+        val pos = mainPosition()
+        val dur = main.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        val fade = if (dur != null) minOf(manualFade, dur - pos) else manualFade
+        if (fade < CrossfadePlanner.MIN_FADE_MS || !main.isPlaying) { runActions(actions); main.volume = 1f; ghost.stop(); return }
+        tailMs = (dur ?: 0L) - pos
+        DiagLog.d(CF_TAG, "ручной переход: призрак готов, основной pos=${pos}мс → новый трек на громкости 0, fade=${fade}мс (действий: ${actions.size})")
+        manual = true
+        manualIncomingFrom = -1
+        main.volume = 0f
+        starting = true
+        try {
+            // призрак стартует прямо с громкостью 1 с позиции основного (+упреждение): уходящий звук не прерывается
+            engine.begin(fade, pos + GHOST_LEAD_MS, clock.elapsedRealtime(), paused = false)
+            actions.forEach { it() }
+        } finally { starting = false }
+        handler.removeCallbacks(fadeTick)
+        handler.postDelayed(fadeTick, FADE_TICK_MS)
+    }
+
+    /** Входящий звучит, когда играет и по своим часам продвинулся ≥ [AUDIBLE_ADVANCE_MS] (то же правило, что у призрака). */
+    private fun checkManualIncomingAudible() {
+        if (!main.isPlaying) { manualIncomingFrom = -1; return }
+        val p = main.currentPosition
+        if (manualIncomingFrom < 0) { manualIncomingFrom = p; return }
+        if (p - manualIncomingFrom >= AUDIBLE_ADVANCE_MS) {
+            DiagLog.d(CF_TAG, "ручной переход: входящий звучит (pos=${p}мс) — затухание призрака")
+            engine.onIncomingPlaying(clock.elapsedRealtime())
         }
     }
 
     /** Вызывается тикером (~250 мс) во время воспроизведения. */
     fun maybeStart() {
-        if (engine.isActive || pending) return
+        if (engine.isActive || pending || isManualPending) return
         if (noCrossfadeFor != null && noCrossfadeFor == main.currentMediaItem?.mediaId) return
         val sec = seconds()
         if (sec <= 0 || !main.isPlaying) return
@@ -210,7 +382,17 @@ internal class CrossfadeCoordinator(
         pending = false
         handoverStart = -1
         handler.removeCallbacks(pendingTick)
-        if (wasActive || wasPending) DiagLog.d(CF_TAG, "отмена перехода: $reason (фаза=${if (wasActive) engine.phase.name else "1"}, призрак pos=${ghost.positionMs}мс, основной pos=${mainPosition()}мс)")
+        val wasManual = isManualPending || manual
+        if (isManualPending) {
+            handler.removeCallbacks(manualTick)
+            val actions = ArrayList(manualQueue)
+            manualQueue.clear(); manualItem = null; cutStart = -1
+            DiagLog.d(CF_TAG, "отмена ручного перехода (до переключения): $reason — действий выполняем сразу: ${actions.size}")
+            ghost.stop(); main.volume = 1f
+            runActions(actions)
+        }
+        manual = false
+        if (wasActive || wasPending || wasManual) DiagLog.d(CF_TAG, "отмена перехода: $reason (фаза=${if (wasActive) engine.phase.name else "1"}, призрак pos=${ghost.positionMs}мс, основной pos=${mainPosition()}мс)")
         noCrossfadeFor = null
         engine.cancel(reason)
         if (wasActive) reportTail()
@@ -222,13 +404,14 @@ internal class CrossfadeCoordinator(
     }
 
     fun onIncomingPlaying() {
+        if (manual) return // ручной переход ждёт ≥${AUDIBLE_ADVANCE_MS}мс собственной позиции: checkManualIncomingAudible
         if (engine.phase == CrossfadeEngine.Phase.WAITING) DiagLog.d(CF_TAG, "входящий зазвучал — затухание")
         engine.onIncomingPlaying(clock.elapsedRealtime())
     }
 
     fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
         val now = clock.elapsedRealtime()
-        if (!playWhenReady && pending) cancel("пауза до старта перехода")
+        if (!playWhenReady && (pending || isManualPending)) cancel("пауза до старта перехода")
         if (playWhenReady) {
             engine.resume(now)
             if (engine.isActive) { handler.removeCallbacks(fadeTick); handler.postDelayed(fadeTick, FADE_TICK_MS) }
@@ -250,7 +433,7 @@ internal class CrossfadeCoordinator(
      * «вырубался за 6 с до конца», следующий начинался сразу. Поэтому реагируем только на реальные причины.
      */
     fun onDiscontinuity(reason: Int) {
-        if (starting || !(engine.isActive || pending)) return
+        if (starting || !(engine.isActive || pending || isManualPending)) return
         when (reason) {
             Player.DISCONTINUITY_REASON_SEEK, Player.DISCONTINUITY_REASON_SKIP, Player.DISCONTINUITY_REASON_REMOVE ->
                 cancel("перемотка/разрыв позиции (reason=$reason)")
@@ -262,6 +445,7 @@ internal class CrossfadeCoordinator(
     fun onMainError() { if (engine.isActive) cancel("ошибка основного плеера") }
 
     fun release() {
+        handler.removeCallbacks(manualTick)
         handler.removeCallbacks(fadeTick)
         handler.removeCallbacks(pendingTick)
         ghost.release()
@@ -279,5 +463,14 @@ internal class CrossfadeCoordinator(
         const val MAX_HANDOVER_MISMATCH_MS = 300L
         /** Упреждение позиции призрака на запуск и задержку вывода. */
         const val GHOST_LEAD_MS = 60L
+        /** Ручной переход короче естественного. */
+        const val MANUAL_MAX_FADE_MS = 2_500L
+        /** Погасить прошлый призрак при повторном пропуске. */
+        const val CUT_MS = 100L
+        /** Призрак не READY за это время — мгновенное переключение. */
+        const val MANUAL_READY_TIMEOUT_MS = 300L
+        /** Призрак прогревается с упреждением: пока он готовится, основной уйдёт вперёд. */
+        const val MANUAL_WARM_LEAD_MS = 120L
+        const val MANUAL_NET_MARGIN_MS = 500L
     }
 }

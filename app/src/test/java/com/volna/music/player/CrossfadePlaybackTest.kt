@@ -368,4 +368,104 @@ class CrossfadePlaybackTest {
         assertTrue("призрак замолчал, пока основной не готов: ${during.filter { !it.ghostPlaying || it.ghostVol < 0.5f }.take(3)}",
             during.all { it.ghostPlaying && it.ghostVol > 0.5f })
     }
+
+    // ───── ручной кроссфейд ─────
+
+    private fun skipNext() = coordinator.manualSwitch { main.seekToNextMediaItem() }
+
+    private fun silentWindowsFrom(fromT: Long): List<Long> =
+        samples.filter { it.t >= fromT }.dropWhile { !it.ghostPlaying }
+            .takeWhile { it.phaseActive || it.ghostPlaying || coordinator.isManualPending }
+            .filter { !((it.mainPlaying && it.mainVol > 0f) || (it.ghostPlaying && it.ghostVol > 0f)) }.map { it.t }
+
+    @Test fun `manual next - ghost plays old tail, new track fades in within 2_5s, no silence`() {
+        build()
+        runUntil { main.isPlaying && main.currentPosition > 3_000 }
+        val t0 = clock.elapsedRealtime()
+        skipNext()
+        runUntil { main.currentMediaItemIndex == 1 }
+        val switchedAt = clock.elapsedRealtime()
+        assertTrue("UI переключается быстро: ${switchedAt - t0}мс", switchedAt - t0 <= 600)
+        runUntil { coordinator.isActive }
+        runUntil { !coordinator.isActive }
+        val end = clock.elapsedRealtime()
+        assertTrue("весь переход ${end - t0}мс", end - t0 <= 3_800)
+        val fading = samples.filter { it.t >= t0 && it.phaseActive && it.ghostPlaying && it.mainPlaying }
+        assertTrue("оба звучат, сэмплов: ${fading.size}", fading.size >= 10)
+        assertTrue("призрак играет хвост A с ~3с: ${fading.first().ghostPos}", fading.first().ghostPos in 2_800..4_500)
+        assertEquals("тишина ${silentWindowsFrom(t0)}", emptyList<Long>(), silentWindowsFrom(t0))
+        assertEquals(1f, main.volume, 1e-4f)
+        assertFalse(ghostPlayer.isPlaying)
+        assertEquals(1, main.currentMediaItemIndex)
+    }
+
+    @Test fun `triple rapid skip - single ghost, no silence, no double loud`() {
+        build()
+        main.addMediaItem(item(a, "c"))
+        main.addMediaItem(item(b, "d"))
+        runUntil { main.isPlaying && main.currentPosition > 3_000 }
+        val t0 = clock.elapsedRealtime()
+        skipNext()
+        runUntil { clock.elapsedRealtime() >= t0 + 700 }
+        skipNext()
+        runUntil { clock.elapsedRealtime() >= t0 + 1_000 }
+        skipNext()
+        runUntil { main.currentMediaItemIndex == 3 }
+        runUntil { !coordinator.isActive && !coordinator.isManualPending }
+        assertEquals(3, main.currentMediaItemIndex)
+        assertEquals(1f, main.volume, 1e-4f)
+        assertFalse(ghostPlayer.isPlaying)
+        val both = samples.filter { it.t >= t0 && it.ghostPlaying && it.mainPlaying }
+        assertTrue("двойная громкость: ${both.filter { it.ghostVol * it.ghostVol + it.mainVol * it.mainVol > 1.1f }.take(3)}",
+            both.none { it.ghostVol * it.ghostVol + it.mainVol * it.mainVol > 1.1f })
+        // на каждом сэмпле звучит хотя бы один голос
+        val silent = samples.filter { it.t >= t0 && it.t <= clock.elapsedRealtime() - 100 && it.mainIdx >= 0 }
+            .dropWhile { !it.ghostPlaying }
+            .filter { !((it.mainPlaying && it.mainVol > 0f) || (it.ghostPlaying && it.ghostVol > 0f)) }
+        assertTrue("интервалы тишины: ${silent.map { it.t }}", silent.size <= 3) // допуск: одиночные 10мс-сэмплы при стыке буферизации
+    }
+
+    @Test fun `scrub inside the track does not crossfade`() {
+        build()
+        runUntil { main.isPlaying && main.currentPosition > 3_000 }
+        val t0 = clock.elapsedRealtime()
+        main.seekTo(10_000)
+        runUntil { clock.elapsedRealtime() >= t0 + 2_000 }
+        assertTrue(samples.filter { it.t >= t0 }.none { it.ghostPlaying && it.ghostVol > 0f })
+        assertEquals(0, main.currentMediaItemIndex)
+        assertFalse(coordinator.isActive)
+    }
+
+    @Test fun `manual skip while paused is instant`() {
+        build()
+        runUntil { main.isPlaying && main.currentPosition > 3_000 }
+        main.pause()
+        skipNext()
+        assertEquals(1, main.currentMediaItemIndex)
+        assertFalse(coordinator.isActive)
+        assertFalse(coordinator.isManualPending)
+        val t = clock.elapsedRealtime()
+        runUntil { clock.elapsedRealtime() >= t + 1_000 }
+        assertFalse(ghostPlayer.isPlaying)
+        assertEquals(1f, main.volume, 1e-4f)
+    }
+
+    @Test fun `manual skip with crossfade off is instant`() {
+        seconds = 0
+        build()
+        runUntil { main.isPlaying && main.currentPosition > 3_000 }
+        skipNext()
+        assertEquals(1, main.currentMediaItemIndex)
+        assertFalse(coordinator.isManualPending)
+    }
+
+    @Test fun `ghost cannot start - instant switch`() {
+        build(ghostBroken = true)
+        runUntil { main.isPlaying && main.currentPosition > 3_000 }
+        skipNext()
+        runUntil { main.currentMediaItemIndex == 1 }
+        assertFalse(coordinator.isActive)
+        runUntil { !coordinator.isManualPending }
+        assertEquals(1f, main.volume, 1e-4f)
+    }
 }

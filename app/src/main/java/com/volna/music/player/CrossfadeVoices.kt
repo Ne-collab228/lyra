@@ -113,6 +113,7 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
         return started && playingFromPos >= 0 && pl.isPlaying && pl.currentPosition - playingFromPos >= AUDIBLE_ADVANCE_MS
     }
 
+    fun volumeNow(): Float = player?.volume ?: 0f
     fun setVolume(v: Float) { player?.volume = v }
     fun pause() { player?.pause() }
     fun resume() { player?.play() }

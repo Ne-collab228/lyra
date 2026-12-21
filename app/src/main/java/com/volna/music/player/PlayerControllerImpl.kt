@@ -133,6 +133,7 @@ class PlayerControllerImpl @Inject constructor(
         nextTrack = ::nextTrackInfo,
         advanceMain = { leaving(LeaveKind.ENDED) { player.seekToNextMediaItem() } }, // дослушано, а не пропуск
         onGhostTail = { ms -> tracker.addTail(ms) },
+        ghostMayNeedNetwork = { item -> item.mediaId !in downloadedIds && dataSourceFactory.trafficMode()().constrained },
     )
     @Volatile private var nextReadyId: String? = null
     private val headPrefetchedId = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -291,7 +292,7 @@ class PlayerControllerImpl @Inject constructor(
         if (player.currentPosition > PREVIOUS_RESTART_THRESHOLD_MS || !player.hasPreviousMediaItem()) {
             player.seekTo(0)
         } else {
-            leaving(LeaveKind.SILENT) { player.seekToPreviousMediaItem() }
+            switchTrack(LeaveKind.SILENT) { player.seekToPreviousMediaItem() }
         }
         player.play()
     }
@@ -302,7 +303,8 @@ class PlayerControllerImpl @Inject constructor(
         if (index !in tracks.indices) return@onMain
         userTouched = true
         errorMessage = null
-        leaving(LeaveKind.SKIPPED) { player.seekTo(index, 0) }
+        if (index == player.currentMediaItemIndex) leaving(LeaveKind.SKIPPED) { player.seekTo(index, 0) } // рестарт того же трека — не кроссфейд
+        else switchTrack(LeaveKind.SKIPPED) { player.seekTo(index, 0) }
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
     }
@@ -494,7 +496,7 @@ class PlayerControllerImpl @Inject constructor(
         errorMessage = null
         val hasNext = if (waveMode) player.currentMediaItemIndex < tracks.size - 1 else player.hasNextMediaItem()
         if (hasNext) {
-            leaving(kind) { player.seekToNextMediaItem() }
+            switchTrack(kind) { player.seekToNextMediaItem() }
             player.play()
             if (waveMode) feeder.refill()
         } else if (waveMode) {
@@ -505,12 +507,17 @@ class PlayerControllerImpl @Inject constructor(
                 publish()
                 val ok = try { feeder.ensureNext() } finally { waveLoading = false }
                 if (ok) {
-                    leaving(kind) { player.seekToNextMediaItem() }
+                    switchTrack(kind) { player.seekToNextMediaItem() }
                     player.play()
                 }
                 publish()
             }
         }
+    }
+
+    /** Ручная смена трека: с кроссфейдом (если включён и возможен) или мгновенно; [block] вызовется в любом случае. */
+    private inline fun switchTrack(kind: LeaveKind, crossinline block: () -> Unit) {
+        crossfade.manualSwitch { leaving(kind) { block() } }
     }
 
     /** Намерение «как мы покидаем трек» живёт ровно на время вызова плеера (слушатели вызываются синхронно). */
