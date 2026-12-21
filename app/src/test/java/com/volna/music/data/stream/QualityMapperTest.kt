@@ -15,9 +15,24 @@ class QualityMapperTest {
 
     @Test fun tableForGuestFormats() {
         assertEquals(249, pick(AudioQuality.LOW))
-        assertEquals(140, pick(AudioQuality.NORMAL))
+        assertEquals(251, pick(AudioQuality.NORMAL))
         assertEquals(251, pick(AudioQuality.HIGH))
         assertEquals(251, pick(AudioQuality.MAX)) // 774/141 нет → 251
+    }
+
+    @Test fun aacOnlyFormatListsStillWork() {
+        val aac = listOf(f(139, 49_000), f(140, 130_000))
+        assertEquals(139, pick(AudioQuality.LOW, aac))
+        assertEquals(140, pick(AudioQuality.NORMAL, aac))
+        assertEquals(140, pick(AudioQuality.HIGH, aac))
+        assertEquals(140, pick(AudioQuality.MAX, aac))
+    }
+
+    @Test fun opusIsPreferredWhenPresent() {
+        for (q in AudioQuality.entries) {
+            val itag = pick(q)!!
+            assertEquals("quality $q", true, itag in setOf(249, 250, 251))
+        }
     }
 
     @Test fun maxPrefersPremiumItags() {

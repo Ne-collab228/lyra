@@ -47,4 +47,21 @@ class AudioRouteMonitorTest {
         assertEquals(AudioOutputKind.BLUETOOTH, monitor.current().kind)
         assertTrue("onChanged должен сработать при смене маршрута", changes > before)
     }
+
+    @Test fun `headphones already connected at start are detected, and removal updates while idle`() {
+        val speaker = device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val wired = device(AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
+        shadow.setAudioDevicesForAttributes(attrs, ImmutableList.of(wired, speaker))
+        var changes = 0
+        shadow.addOutputDevice(wired, false)
+        val monitor = AudioRouteMonitor(context, onChanged = { changes++ })
+        monitor.start()
+        assertEquals(AudioOutputKind.WIRED, monitor.current().kind)
+
+        shadow.setAudioDevicesForAttributes(attrs, ImmutableList.of(speaker))
+        shadow.removeOutputDevice(wired, true)
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+        assertEquals(AudioOutputKind.SPEAKER, monitor.current().kind)
+        assertTrue(changes > 0)
+    }
 }

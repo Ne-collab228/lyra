@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.volna.music.domain.AudioOutput
@@ -14,10 +15,10 @@ import com.volna.music.domain.AudioOutputKind
 
 val AudioOutput?.icon: ImageVector
     get() = when (this?.kind) {
-        AudioOutputKind.BLUETOOTH -> Icons.Rounded.Headphones
+        AudioOutputKind.BLUETOOTH -> Icons.Rounded.Bluetooth
         AudioOutputKind.WIRED -> Icons.Rounded.Headphones
         AudioOutputKind.USB -> Icons.Rounded.Usb
-        AudioOutputKind.OTHER -> Icons.Rounded.Bluetooth
+        AudioOutputKind.OTHER -> Icons.Rounded.Speaker
         AudioOutputKind.SPEAKER, null -> Icons.Rounded.PhoneAndroid
     }
 

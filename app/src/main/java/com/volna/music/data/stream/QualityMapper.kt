@@ -6,8 +6,9 @@ import kotlin.math.abs
 /** AudioQuality → itag (таблица в docs/research/youtube.md, §7) с фолбэком. */
 object QualityMapper {
     fun priority(q: AudioQuality): List<Int> = when (q) {
-        AudioQuality.LOW -> listOf(249, 139, 250, 140)
-        AudioQuality.NORMAL -> listOf(140, 251, 250)
+        // Opus (WebM) предпочтительнее AAC при том же размере (251 ≈ 129 кбит/с VBR ≈ 140); AAC — запасной вариант
+        AudioQuality.LOW -> listOf(249, 250, 139, 140)
+        AudioQuality.NORMAL -> listOf(251, 140, 250, 139)
         AudioQuality.HIGH -> listOf(251, 140, 774, 141)
         AudioQuality.MAX -> listOf(774, 141, 251, 140)
     }
