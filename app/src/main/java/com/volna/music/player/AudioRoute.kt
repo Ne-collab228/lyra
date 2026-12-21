@@ -49,21 +49,67 @@ internal fun codecName(mime: String?, codecs: String?): String? {
     }
 }
 
-/** Следит за активным устройством вывода звука. Вызывать с главного потока. */
-internal class AudioRouteMonitor(context: Context, private val onChanged: () -> Unit) {
+/**
+ * Следит за активным устройством вывода звука. Вызывать с главного потока.
+ *
+ * Android добавляет Bluetooth-устройство в список раньше, чем реально переключает на него медиа-маршрут, поэтому
+ * мгновенный опрос после onAudioDevicesAdded даёт «Динамик телефона», который потом залипал в кеше. Теперь после
+ * каждого события устройств (и старта воспроизведения) маршрут перепроверяется с задержками [RECHECK_DELAYS_MS],
+ * а кеш живёт не дольше [CACHE_TTL_MS]. При изменении вызывается [onChanged].
+ */
+internal class AudioRouteMonitor(
+    context: Context,
+    private val handler: Handler = Handler(Looper.getMainLooper()),
+    private val uptimeMs: () -> Long = android.os.SystemClock::uptimeMillis,
+    private val onChanged: () -> Unit,
+) {
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private var cached: AudioOutput? = null
+    private var cachedAt = 0L
+    private var rechecks = emptyList<Runnable>()
 
-    fun current(): AudioOutput =
-        cached ?: runCatching { resolve() }.getOrDefault(AudioOutput("Динамик телефона")).also { cached = it }
+    fun current(): AudioOutput {
+        val c = cached
+        if (c != null && uptimeMs() - cachedAt <= CACHE_TTL_MS) return c
+        val fresh = resolveSafe()
+        store(fresh)
+        // кеш протух и маршрут за это время сменился — сообщаем (асинхронно: current() зовут из publish())
+        if (c != null && c != fresh) handler.post { onChanged() }
+        return fresh
+    }
 
     fun start() {
         audio.registerAudioDeviceCallback(object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) { cached = null; onChanged() }
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) { cached = null; onChanged() }
-        }, Handler(Looper.getMainLooper()))
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = deviceEvent()
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = deviceEvent()
+        }, handler)
     }
+
+    /** Начало воспроизведения: именно тут Android обычно окончательно выбирает A2DP — перепроверить маршрут. */
+    fun onPlaybackStarted() = scheduleRechecks()
+
+    private fun deviceEvent() {
+        cached = null
+        onChanged()
+        scheduleRechecks()
+    }
+
+    private fun scheduleRechecks() {
+        rechecks.forEach(handler::removeCallbacks)
+        rechecks = RECHECK_DELAYS_MS.map { delay -> Runnable { recheck() }.also { handler.postDelayed(it, delay) } }
+    }
+
+    private fun recheck() {
+        val before = cached
+        val fresh = resolveSafe()
+        store(fresh)
+        if (fresh != before) onChanged()
+    }
+
+    private fun store(o: AudioOutput) { cached = o; cachedAt = uptimeMs() }
+
+    private fun resolveSafe(): AudioOutput = runCatching { resolve() }.getOrDefault(AudioOutput("Динамик телефона"))
 
     private fun resolve(): AudioOutput {
         val devices: List<AudioDeviceInfo> = if (Build.VERSION.SDK_INT >= 33) {
@@ -106,5 +152,10 @@ internal class AudioRouteMonitor(context: Context, private val onChanged: () -> 
             AudioOutputKind.WIRED -> "Проводные наушники"
             else -> product.ifBlank { "Внешнее устройство" }
         }
+    }
+
+    companion object {
+        val RECHECK_DELAYS_MS = listOf(500L, 1_500L, 3_000L)
+        const val CACHE_TTL_MS = 5_000L
     }
 }

@@ -122,6 +122,32 @@ class CrossfadeTest {
         assertTrue(abs(v.out - 1f) < 1f)
     }
 
+    @Test fun `waiting is not abandoned while incoming is not ready - ghost keeps sounding`() {
+        engine.begin(4_000, 0, now = 0)
+        assertTrue(engine.tick(3_000, incomingReady = false)) // таймаут 2,5 с прошёл, но основной ещё не READY
+        assertTrue(engine.tick(10_000, incomingReady = false))
+        assertEquals(1f, v.out, 0f)
+        assertEquals(0, v.stopped)
+        assertFalse(engine.tick(10_100, incomingReady = true)) // готов, но так и не зазвучал → отмена с причиной
+        assertTrue(engine.endReason.isNotBlank())
+    }
+
+    @Test fun `hard wait limit ends the transition even if incoming never becomes ready`() {
+        engine.begin(4_000, 0, now = 0)
+        assertFalse(engine.tick(25_000, incomingReady = false))
+        assertEquals(1, v.stopped)
+    }
+
+    @Test fun `fade continues seamlessly from the handover volumes`() {
+        // после мини-перехода основной на 0, призрак на 1 — begin не должен «перезапускать» громкости скачком вниз у призрака
+        engine.begin(4_000, 0, now = 0)
+        assertEquals(1f, v.out, 0f)
+        assertEquals(0f, v.inc, 0f)
+        engine.onIncomingPlaying(100)
+        assertEquals(1f, v.out, 1e-3f)
+        assertEquals(0f, v.inc, 1e-3f)
+    }
+
     // ── учёт прослушивания: переход по кроссфейду — дослушано, ручной — пропуск ──
 
     private class FakeBus : PlaybackEventBus {

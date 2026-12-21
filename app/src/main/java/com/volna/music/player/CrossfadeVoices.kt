@@ -8,6 +8,8 @@ import androidx.media3.exoplayer.ExoPlayer
 
 internal const val CF_TAG = "Crossfade"
 internal const val SYNC_TOLERANCE_MS = 100L
+/** На сколько призрак должен продвинуться по своим часам после старта, чтобы считать его звучащим. */
+internal const val AUDIBLE_ADVANCE_MS = 180L
 
 /**
  * Уходящий голос кроссфейда: второй ExoPlayer («призрак»). Заранее прогревается на тот же трек и позицию,
@@ -19,6 +21,12 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
     private var warmedId: String? = null
     /** Трек, на котором прогрев провалился: до смены трека (или [stop]) заново не пробуем — иначе setMediaItem/prepare каждые 250 мс. */
     private var failedId: String? = null
+
+    /** [start] уже вызывался для текущего прогрева: повторно такого призрака не перематываем никогда. */
+    var started = false
+        private set
+    /** Позиция призрака, когда он впервые реально заиграл после [start] (isPlaying), -1 — ещё нет. */
+    private var playingFromPos = -1L
 
     /** Последняя ошибка призрака (после неё он не считается прогретым до следующего [warm]). */
     var error: PlaybackException? = null
@@ -34,6 +42,15 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             DiagLog.d(CF_TAG, "ghost: состояние=${stateName(playbackState)} pos=${player?.currentPosition}")
         }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val pl = player ?: return
+            // Точка отсчёта «звучит»: позиция призрака в момент, когда он ПЕРВЫЙ раз реально заиграл после старта.
+            if (isPlaying && started && playingFromPos < 0) {
+                playingFromPos = pl.currentPosition
+                DiagLog.d(CF_TAG, "ghost: заиграл с ${playingFromPos}мс")
+            }
+        }
     }
 
     private fun p(): ExoPlayer = player ?: create().also { it.addListener(listener); DiagLog.attach(it, "ghost"); player = it }
@@ -44,6 +61,8 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
         if (failedId == item.mediaId) return
         warmedId = item.mediaId
         error = null
+        started = false
+        playingFromPos = -1
         DiagLog.d(CF_TAG, "ghost: warm ${item.mediaId} с ${positionMs}мс")
         p().apply {
             volume = 0f
@@ -61,22 +80,38 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
     val isPlaying: Boolean get() = player?.isPlaying == true
 
     /**
-     * Запуск уходящего голоса. Если он уже играет (запущен заранее, пока основной ещё звучал) — не трогаем:
-     * повторный seek дал бы паузу. Перемотка только при расхождении > [SYNC_TOLERANCE_MS].
+     * Запуск уходящего голоса с громкостью [volume]. Первый запуск после прогрева: при расхождении > [SYNC_TOLERANCE_MS]
+     * позиция подгоняется одной перемоткой (причина — в журнале). Уже запущенный призрак НЕ перематывается и
+     * громкость ему не трогается (проверяем [started]/playWhenReady, а не isPlaying: тот false во время буферизации,
+     * и повторная перемотка дала бы новую загрузку и тишину).
      */
-    fun start(positionMs: Long) {
+    fun start(positionMs: Long, volume: Float = 1f) {
         val pl = p()
         val target = positionMs.coerceAtLeast(0)
-        DiagLog.d(CF_TAG, "ghost: start с ${target}мс (сейчас ${pl.currentPosition}мс, играет=${pl.isPlaying})")
-        if (!pl.isPlaying || kotlin.math.abs(pl.currentPosition - target) > SYNC_TOLERANCE_MS) pl.seekTo(target)
-        pl.volume = 1f
+        if (started) {
+            DiagLog.d(CF_TAG, "ghost: уже запущен (pos=${pl.currentPosition}мс, playWhenReady=${pl.playWhenReady}, играет=${pl.isPlaying}) — без перемотки")
+            if (!pl.playWhenReady) pl.play()
+            return
+        }
+        started = true
+        playingFromPos = -1
+        val diff = kotlin.math.abs(pl.currentPosition - target)
+        if (diff > SYNC_TOLERANCE_MS) {
+            DiagLog.d(CF_TAG, "ghost: SEEK при первом старте: причина=расхождение с целью ${diff}мс > ${SYNC_TOLERANCE_MS}мс, ${pl.currentPosition}→${target}мс")
+            pl.seekTo(target)
+        } else DiagLog.d(CF_TAG, "ghost: старт с ${pl.currentPosition}мс без перемотки (цель ${target}мс)")
+        pl.volume = volume
         pl.play()
     }
 
-    /** Реально звучит и позиция сдвинулась с [fromMs] (не застрял на буферизации после seek). */
-    fun isAudible(fromMs: Long): Boolean = isPlaying && positionMs > fromMs
-
-    fun seekTo(positionMs: Long) { player?.seekTo(positionMs.coerceAtLeast(0)) }
+    /**
+     * Призрак реально звучит: играет и по СОБСТВЕННЫМ часам продвинулся ≥ [AUDIBLE_ADVANCE_MS] с момента, когда заиграл
+     * (позиция, а не isPlaying: тот бывает true сразу после READY, до реального вывода звука).
+     */
+    fun isAudible(): Boolean {
+        val pl = player ?: return false
+        return started && playingFromPos >= 0 && pl.isPlaying && pl.currentPosition - playingFromPos >= AUDIBLE_ADVANCE_MS
+    }
 
     fun setVolume(v: Float) { player?.volume = v }
     fun pause() { player?.pause() }
@@ -84,12 +119,15 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
 
     /** Остановить и освободить буферы (плеер остаётся для следующего перехода). */
     fun stop() {
+        started = false
+        playingFromPos = -1
         warmedId = null
         failedId = null
         player?.apply { stop(); clearMediaItems() }
     }
 
     fun release() {
+        started = false
         warmedId = null
         player?.run { removeListener(listener); release() }
         player = null
