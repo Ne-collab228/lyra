@@ -84,6 +84,12 @@ class WaveScreenShotsTest {
     @Test fun dislike() = frame("wave_5_dislike", playing.copy(like = LikeStatus.DISLIKE), warm, rx = WaveReaction.Dislike to 0.8f)
     @Test fun reducedMotion() = frame("wave_6_reduced_motion", playing, warm, bandsAt = null, frozen = null, motion = false)
 
+    @Test @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+    fun smallPhone() = frame("wave_7_small_phone", playing.copy(like = LikeStatus.LIKE), warm)
+
+    @Test @Config(sdk = [35], qualifiers = "w411dp-h915dp-xxhdpi")
+    fun largePhone() = frame("wave_8_large_phone", playing, cold)
+
     @Test fun syntheticBeatIsPeriodicAndBounded() {
         val kickOn = syntheticBands(0.0f).bass
         val kickOff = syntheticBands(0.25f).bass

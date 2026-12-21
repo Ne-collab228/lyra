@@ -27,6 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbDown as ThumbDownOutline
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -166,9 +170,12 @@ fun WaveScreenContent(
     val rx = reactionFrame?.first ?: reaction
     val rv = { reactionFrame?.second ?: pulse.value }
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    // центр обложки (доля высоты экрана): логотип рисуется строго вокруг неё
+    var coverCenter by remember { mutableFloatStateOf(0.4f) }
+    var rootH by remember { mutableFloatStateOf(0f) }
+    Box(modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { rootH = it.size.height.toFloat() }) {
         WaveLogoBackground(
-            accent, ui.isPlaying, phase, levels, Modifier.fillMaxSize(),
+            accent, ui.isPlaying, phase, levels, Modifier.fillMaxSize(), centerY = { coverCenter },
             boost = { if (rx == WaveReaction.Like) rv() else 0f },
             starHide = { if (rx == null) 0f else reactionAlpha(rv()) },
         )
@@ -179,9 +186,10 @@ fun WaveScreenContent(
 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             TopBar(cb, style)
-            Spacer(Modifier.weight(0.6f))
+            Spacer(Modifier.weight(1f))
             Box(
-                Modifier.padding(horizontal = 32.dp).fillMaxWidth().aspectRatio(1f)
+                Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(0.62f).aspectRatio(1f)
+                    .onGloballyPositioned { if (rootH > 0f) coverCenter = (it.positionInRoot().y + it.size.height / 2f) / rootH }
                     .shadow(28.dp, RoundedCornerShape(28.dp), ambientColor = accent.primary, spotColor = accent.primary)
                     .clip(RoundedCornerShape(28.dp))
                     .clickable(onClick = cb.openPlayer),
@@ -194,7 +202,7 @@ fun WaveScreenContent(
                 }
                 ThumbReaction(rx, rv, Modifier.align(Alignment.Center))
             }
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
             val title = ui.track?.title ?: "Запускаем волну…"
             val artist = ui.track?.artistsDisplay?.ifBlank { null } ?: " "
             Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp).clickable(onClick = cb.openPlayer), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -212,7 +220,7 @@ fun WaveScreenContent(
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.weight(1.1f))
             Controls(ui, cb)
             Spacer(Modifier.height(36.dp))
         }
@@ -242,19 +250,28 @@ private fun TopBar(cb: WaveCallbacks, style: String) {
 }
 
 @Composable
-private fun RoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit, size: Int, iconSize: Int) {
+private fun RoundButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit, size: Int, iconSize: Int,
+    tint: Color = Color.White,
+) {
     Box(
         Modifier.size(size.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
             .semantics { contentDescription = desc }.clickableScale(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(iconSize.dp)) }
+    ) { Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize.dp)) }
 }
 
 @Composable
 private fun Controls(ui: PlayerUi, cb: WaveCallbacks) {
     val haptic = LocalHapticFeedback.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 36.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        RoundButton(Icons.Rounded.ThumbDown, "Не нравится", { haptic.performHapticFeedback(HapticFeedbackType.LongPress); cb.dislike() }, 60, 26)
+        val disliked = ui.like == LikeStatus.DISLIKE
+        // как в полном плеере: неактивный — контур нейтрального цвета, активный — залитый акцентный (ошибка)
+        RoundButton(
+            if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDownOutline, "Не нравится",
+            { haptic.performHapticFeedback(HapticFeedbackType.LongPress); cb.dislike() }, 60, 26,
+            tint = if (disliked) MaterialTheme.colorScheme.error else Color.White.copy(alpha = 0.85f),
+        )
         Box(contentAlignment = Alignment.Center) {
             Box(Modifier.size(92.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)))
             Box(

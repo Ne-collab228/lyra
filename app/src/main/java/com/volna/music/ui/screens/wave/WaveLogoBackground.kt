@@ -119,7 +119,7 @@ fun WaveLogoBackground(
     /** Насколько спрятать звезду (1 — полностью): на её месте показывается палец вверх/вниз. */
     starHide: () -> Float = { 0f },
     /** Центр логотипа по вертикали, доля высоты. */
-    centerY: Float = 0.38f,
+    centerY: () -> Float = { 0.4f },
 ) {
     val energy by animateFloatAsState(if (playing) 1f else 0f, tween(1200), label = "waveBgEnergy")
     val painter = painterResource(R.drawable.ic_launcher_monochrome)
@@ -140,13 +140,14 @@ fun WaveLogoBackground(
             val treble = s.treble * e
             val mid = s.mid * e
             val bst = boost()
-            val c = Offset(w * 0.5f, h * centerY)
+            val cy = centerY()
+            val c = Offset(w * 0.5f, h * cy)
             val swell = 1f + 0.20f * bass + 0.18f * bst + 0.03f * sin(p * 3f)
 
             // кисть единичного радиуса в начале координат; позицию и размер задаёт трансформация — без аллокаций на кадр
             fun blob(brush: Brush, fx: Int, fy: Int, px: Float, py: Float, rx: Float, ry: Float, r: Float, a: Float) {
                 val ox = w * (0.5f + rx * sin(p * fx + px))
-                val oy = h * (centerY + ry * cos(p * fy + py))
+                val oy = h * (cy + ry * cos(p * fy + py))
                 val rad = w * r * swell
                 withTransform({ translate(ox, oy); scale(rad, rad, Offset.Zero) }) {
                     drawCircle(brush, 1f, Offset.Zero, alpha = a.coerceIn(0f, 1f))
@@ -159,19 +160,19 @@ fun WaveLogoBackground(
             blob(brushes.b4, 3, 1, 4.4f, 5.0f, 0.30f, 0.14f, 0.46f, a * 0.55f)
 
             // мягкий белый ореол под звездой
-            val glowR = w * 0.50f * swell
+            val glowR = w * 0.62f * swell
             withTransform({ translate(c.x, c.y); scale(glowR, glowR, Offset.Zero) }) {
-                drawCircle(brushes.glow, 1f, Offset.Zero, alpha = (0.16f + 0.14f * bass).coerceIn(0f, 1f))
+                drawCircle(brushes.glow, 1f, Offset.Zero, alpha = (0.20f + 0.16f * bass).coerceIn(0f, 1f))
             }
             // лучи: мерцают от верхних частот; у каждого свой сдвиг фазы
-            val inner = w * 0.43f * (1f + 0.08f * bass)
-            val stroke = 2.dp.toPx()
+            val inner = w * 0.40f * (1f + 0.08f * bass)
+            val stroke = 2.5f.dp.toPx()
             val shimmerMul = (0.20f + 0.80f * treble)
             for (i in 0 until RAYS) {
                 val ang = TWO_PI * i / RAYS + p * 0.05f
                 val sh = 0.5f + 0.5f * sin(p * 6f + i * 2.399f)
-                val len = w * (0.04f + 0.11f * shimmerMul * sh) * (if (i % 2 == 0) 1f else 0.6f)
-                val alpha = ((0.07f + 0.55f * treble * sh) * (0.5f + 0.5f * e)) * (1f - 0.6f * starHide())
+                val len = w * (0.07f + 0.17f * shimmerMul * sh) * (if (i % 2 == 0) 1f else 0.6f)
+                val alpha = ((0.16f + 0.60f * treble * sh) * (0.5f + 0.5f * e)) * (1f - 0.6f * starHide())
                 val dx = cos(ang)
                 val dy = sin(ang)
                 drawLine(
@@ -181,15 +182,15 @@ fun WaveLogoBackground(
                 )
             }
             // звезда Lyra
-            val sz = w * 1.12f * (1f + 0.10f * bass + 0.08f * bst)
-            val starA = (0.22f + 0.08f * e + 0.14f * bass) * (1f - starHide())
+            val sz = w * 1.6f * (1f + 0.10f * bass + 0.08f * bst)
+            val starA = (0.30f + 0.08f * e + 0.18f * bass) * (1f - starHide())
             if (starA > 0.01f) {
                 translate(c.x - sz / 2f, c.y - sz / 2f) {
                     with(painter) { draw(Size(sz, sz), alpha = starA.coerceIn(0f, 1f), colorFilter = ColorFilter.tint(Color.White)) }
                 }
             }
             // затемнение: фон не должен перетягивать внимание с обложки
-            drawRect(Color.Black.copy(alpha = 0.26f))
+            drawRect(Color.Black.copy(alpha = 0.20f))
         },
     )
 }
