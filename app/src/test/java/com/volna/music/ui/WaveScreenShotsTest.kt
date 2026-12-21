@@ -67,7 +67,7 @@ class WaveScreenShotsTest {
                     // VolnaTheme сам задаёт LocalMotionEnabled по системной настройке — переопределяем внутри него
                     CompositionLocalProvider(LocalMotionEnabled provides motion) {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                            WaveScreenContent(ui, accent, { bands }, WaveCallbacks(), reactionFrame = rx)
+                            WaveScreenContent(ui, accent, { bands }, WaveCallbacks(), style = "В дороге · Спокойное · Любимое", reactionFrame = rx)
                         }
                     }
                 }

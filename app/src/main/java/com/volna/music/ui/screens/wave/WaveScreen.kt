@@ -71,6 +71,7 @@ import com.volna.music.ui.navigation.LocalNavigator
 import com.volna.music.ui.screens.home.WaveReaction
 import com.volna.music.ui.screens.home.WaveSettingsSheet
 import com.volna.music.ui.screens.home.WaveViewModel
+import com.volna.music.ui.screens.home.activeLabels
 import com.volna.music.ui.screens.home.playWaveReaction
 import com.volna.music.ui.screens.home.reactionAlpha
 import com.volna.music.ui.screens.home.waveReaction
@@ -117,6 +118,7 @@ fun WaveScreen(
 
     WaveScreenContent(
         ui = ui, accent = palette.toAccent(), levels = { levels.value },
+        style = wave.settings.activeLabels().joinToString(" · ").ifBlank { "Обычная волна" },
         cb = WaveCallbacks(
             back = nav.back, openPlayer = nav.openPlayer, openSettings = { sheet = true },
             playPause = playerVm::playPause, like = playerVm::toggleLike, dislike = playerVm::dislike,
@@ -141,6 +143,8 @@ fun WaveScreenContent(
     levels: () -> Bands,
     cb: WaveCallbacks,
     modifier: Modifier = Modifier,
+    /** Выбранный стиль волны (настройки из шторки), строка под заголовком. */
+    style: String = "Обычная волна",
     /** Только для кадров-скриншотов: зафиксировать реакцию и её прогресс (1 — начало, 0 — конец). */
     reactionFrame: Pair<WaveReaction, Float>? = null,
 ) {
@@ -174,7 +178,7 @@ fun WaveScreenContent(
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            TopBar(cb)
+            TopBar(cb, style)
             Spacer(Modifier.weight(0.6f))
             Box(
                 Modifier.padding(horizontal = 32.dp).fillMaxWidth().aspectRatio(1f)
@@ -216,14 +220,22 @@ fun WaveScreenContent(
 }
 
 @Composable
-private fun TopBar(cb: WaveCallbacks) {
+private fun TopBar(cb: WaveCallbacks, style: String) {
     val c = MaterialTheme.volna
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundButton(Icons.Rounded.KeyboardArrowDown, "Назад", cb.back, 44, 28)
         Spacer(Modifier.weight(1f))
-        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF2EE6C5)))
-        Spacer(Modifier.width(8.dp))
-        Text("Моя волна", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.onMedia)
+        Column(Modifier.weight(4f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF2EE6C5)))
+                Spacer(Modifier.width(8.dp))
+                Text("Моя волна", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.onMedia)
+            }
+            Text(
+                style, style = MaterialTheme.typography.labelMedium, color = c.onMediaVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            )
+        }
         Spacer(Modifier.weight(1f))
         RoundButton(Icons.Rounded.Tune, "Настроить волну", cb.openSettings, 44, 22)
     }
