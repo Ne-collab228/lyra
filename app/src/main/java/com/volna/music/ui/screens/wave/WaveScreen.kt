@@ -1,0 +1,282 @@
+package com.volna.music.ui.screens.wave
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.volna.music.domain.Bands
+import com.volna.music.domain.model.LikeStatus
+import com.volna.music.ui.components.Cover
+import com.volna.music.ui.components.CoverAccent
+import com.volna.music.ui.components.LikeButton
+import com.volna.music.ui.components.PlayPauseIcon
+import com.volna.music.ui.components.clickableScale
+import com.volna.music.ui.components.rememberAppStarted
+import com.volna.music.ui.components.rememberCoverPalette
+import com.volna.music.ui.components.toAccent
+import com.volna.music.ui.navigation.LocalNavigator
+import com.volna.music.ui.screens.home.WaveReaction
+import com.volna.music.ui.screens.home.WaveSettingsSheet
+import com.volna.music.ui.screens.home.WaveViewModel
+import com.volna.music.ui.screens.home.playWaveReaction
+import com.volna.music.ui.screens.home.reactionAlpha
+import com.volna.music.ui.screens.home.waveReaction
+import com.volna.music.ui.screens.player.CoverPager
+import com.volna.music.ui.screens.player.PlayerUi
+import com.volna.music.ui.screens.player.PlayerViewModel
+import com.volna.music.ui.theme.LocalMotionEnabled
+import com.volna.music.ui.theme.volna
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+/** Действия экрана «Волна». */
+class WaveCallbacks(
+    val back: () -> Unit = {},
+    val openPlayer: () -> Unit = {},
+    val openSettings: () -> Unit = {},
+    val playPause: () -> Unit = {},
+    val like: () -> Unit = {},
+    val dislike: () -> Unit = {},
+    val skipTo: (Int) -> Unit = {},
+    val next: () -> Unit = {},
+)
+
+/** Экран «Волна»: данные из плеера и волны, цвета — из обложки, уровни звука — из [WaveScreenViewModel]. */
+@Composable
+fun WaveScreen(
+    playerVm: PlayerViewModel = hiltViewModel(),
+    waveVm: WaveViewModel = hiltViewModel(),
+    vm: WaveScreenViewModel = hiltViewModel(),
+) {
+    // позиция/буфер обновляются каждые 500 мс — для экрана они не нужны, поэтому обнуляем и режем повторы
+    val ui by remember(playerVm) {
+        playerVm.ui.map { it.copy(positionMs = 0, bufferedMs = 0, durationMs = 0, streamTech = null, audioOutput = null) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(PlayerUi())
+    val wave by waveVm.ui.collectAsStateWithLifecycle()
+    val nav = LocalNavigator.current
+    val palette = rememberCoverPalette(ui.track?.thumbnailUrl, ui.track?.title ?: "lyra")
+    val motion = LocalMotionEnabled.current
+    val started = rememberAppStarted()
+    // подписка на уровни — только пока играет музыка, экран виден и анимации разрешены (иначе поток останавливается)
+    val silent = remember { mutableStateOf(Bands.Silent) }
+    val levels: State<Bands> = if (ui.isPlaying && started && motion) vm.levels.collectAsStateWithLifecycle() else silent
+    var sheet by remember { mutableStateOf(false) }
+
+    WaveScreenContent(
+        ui = ui, accent = palette.toAccent(), levels = { levels.value },
+        cb = WaveCallbacks(
+            back = nav.back, openPlayer = nav.openPlayer, openSettings = { sheet = true },
+            playPause = playerVm::playPause, like = playerVm::toggleLike, dislike = playerVm::dislike,
+            skipTo = playerVm::skipToIndex, next = playerVm::next,
+        ),
+    )
+    if (sheet) {
+        WaveSettingsSheet(
+            settings = wave.settings,
+            onChange = waveVm::update,
+            onReset = waveVm::reset,
+            onApply = { waveVm.applyAndListen(); sheet = false },
+            onDismiss = { sheet = false },
+        )
+    }
+}
+
+@Composable
+fun WaveScreenContent(
+    ui: PlayerUi,
+    accent: CoverAccent,
+    levels: () -> Bands,
+    cb: WaveCallbacks,
+    modifier: Modifier = Modifier,
+    /** Только для кадров-скриншотов: зафиксировать реакцию и её прогресс (1 — начало, 0 — конец). */
+    reactionFrame: Pair<WaveReaction, Float>? = null,
+) {
+    val c = MaterialTheme.volna
+    val motion = LocalMotionEnabled.current
+    val phase = rememberWavePhase(ui.isPlaying)
+
+    // реакция на лайк/дизлайк ТЕКУЩЕГО трека — как на карточке на главной
+    val pulse = remember { Animatable(0f) }
+    var reaction by remember { mutableStateOf<WaveReaction?>(null) }
+    val prev = remember { arrayOfNulls<Pair<String?, LikeStatus>>(1) }
+    val trackId = ui.track?.videoId
+    LaunchedEffect(trackId, ui.like) {
+        val r = waveReaction(prev[0], trackId, ui.like)
+        prev[0] = trackId to ui.like
+        if (r != null && motion) playWaveReaction(pulse, r) { reaction = it }
+        else { pulse.snapTo(0f); reaction = null }
+    }
+    val rx = reactionFrame?.first ?: reaction
+    val rv = { reactionFrame?.second ?: pulse.value }
+
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        WaveLogoBackground(
+            accent, ui.isPlaying, phase, levels, Modifier.fillMaxSize(),
+            boost = { if (rx == WaveReaction.Like) rv() else 0f },
+            starHide = { if (rx == null) 0f else reactionAlpha(rv()) },
+        )
+        // дизлайк: экран на миг «гаснет»
+        if (rx == WaveReaction.Dislike) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.55f * rv() }.background(Color.Black))
+        }
+
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            TopBar(cb)
+            Spacer(Modifier.weight(0.6f))
+            Box(
+                Modifier.padding(horizontal = 32.dp).fillMaxWidth().aspectRatio(1f)
+                    .shadow(28.dp, RoundedCornerShape(28.dp), ambientColor = accent.primary, spotColor = accent.primary)
+                    .clip(RoundedCornerShape(28.dp))
+                    .clickable(onClick = cb.openPlayer),
+            ) {
+                if (ui.track == null) {
+                    Cover(null, "lyra", Modifier.fillMaxSize(), androidx.compose.ui.graphics.RectangleShape)
+                    CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 3.dp)
+                } else {
+                    CoverPager(ui = ui, onSkipTo = cb.skipTo, onNext = cb.next, onDoubleTap = { if (ui.like != LikeStatus.LIKE) cb.like() })
+                }
+                ThumbReaction(rx, rv, Modifier.align(Alignment.Center))
+            }
+            Spacer(Modifier.height(26.dp))
+            val title = ui.track?.title ?: "Запускаем волну…"
+            val artist = ui.track?.artistsDisplay?.ifBlank { null } ?: " "
+            Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp).clickable(onClick = cb.openPlayer), horizontalAlignment = Alignment.CenterHorizontally) {
+                AnimatedContent(title, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "waveTitle") { t ->
+                    Text(
+                        t, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, lineHeight = 30.sp),
+                        color = c.onMedia, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                AnimatedContent(artist, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "waveArtist") { a ->
+                    Text(
+                        a, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                        color = c.onMediaVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Controls(ui, cb)
+            Spacer(Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+private fun TopBar(cb: WaveCallbacks) {
+    val c = MaterialTheme.volna
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        RoundButton(Icons.Rounded.KeyboardArrowDown, "Назад", cb.back, 44, 28)
+        Spacer(Modifier.weight(1f))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF2EE6C5)))
+        Spacer(Modifier.width(8.dp))
+        Text("Моя волна", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.onMedia)
+        Spacer(Modifier.weight(1f))
+        RoundButton(Icons.Rounded.Tune, "Настроить волну", cb.openSettings, 44, 22)
+    }
+}
+
+@Composable
+private fun RoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit, size: Int, iconSize: Int) {
+    Box(
+        Modifier.size(size.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))
+            .semantics { contentDescription = desc }.clickableScale(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(iconSize.dp)) }
+}
+
+@Composable
+private fun Controls(ui: PlayerUi, cb: WaveCallbacks) {
+    val haptic = LocalHapticFeedback.current
+    Row(Modifier.fillMaxWidth().padding(horizontal = 36.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        RoundButton(Icons.Rounded.ThumbDown, "Не нравится", { haptic.performHapticFeedback(HapticFeedbackType.LongPress); cb.dislike() }, 60, 26)
+        Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.size(92.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)))
+            Box(
+                Modifier.size(76.dp).clip(CircleShape).background(Color.White)
+                    .semantics { contentDescription = if (ui.isPlaying) "Пауза" else "Играть" }
+                    .clickableScale(onClick = cb.playPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (ui.isBuffering && !ui.isPlaying) CircularProgressIndicator(Modifier.size(32.dp), color = Color(0xFF0A0A0C), strokeWidth = 3.dp)
+                else PlayPauseIcon(ui.isPlaying, Color(0xFF0A0A0C), size = 42.dp)
+            }
+        }
+        Box(Modifier.size(60.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+            LikeButton(liked = ui.like == LikeStatus.LIKE, onClick = cb.like, size = 60.dp, iconSize = 28.dp, idleTint = Color.White)
+        }
+    }
+}
+
+/** Крупный палец вверх/вниз поверх обложки: быстро «выскакивает», держится и тает. Звезда фона в этот момент прячется. */
+@Composable
+private fun ThumbReaction(reaction: WaveReaction?, progress: () -> Float, modifier: Modifier = Modifier) {
+    if (reaction == null) return
+    val up = reaction == WaveReaction.Like
+    Box(modifier.size(150.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.55f * reactionAlpha(progress()) }.clip(CircleShape).background(Color.Black))
+        Icon(
+            if (up) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbDown, null, tint = Color.White,
+            modifier = Modifier.size(84.dp).graphicsLayer {
+                val left = progress()
+                val v = 1f - left
+                val scale = if (v < 0.2f) 0.4f + v / 0.2f * 0.9f else 1.3f - (v - 0.2f) * 0.25f
+                scaleX = scale; scaleY = scale
+                alpha = reactionAlpha(left)
+            },
+        )
+    }
+}
