@@ -340,9 +340,9 @@ fun StreamTech.label(): String? {
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
-/** «С YouTube: opus · 160 кбит/с · 48 кГц» / «Из загрузок: …» — откуда звук и в каком формате (это не Bluetooth-кодек). */
+/** «opus · 160 кбит/с · 48 кГц» / «Из загрузок: …» (формат потока, это не Bluetooth-кодек). */
 fun StreamTech.sourceLabel(fromDownload: Boolean): String? =
-    label()?.let { (if (fromDownload) "Из загрузок: " else "С YouTube: ") + it }
+    label()?.let { if (fromDownload) "Из загрузок: $it" else it }
 
 @Composable
 internal fun CoverPager(
