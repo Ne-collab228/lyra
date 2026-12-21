@@ -22,5 +22,7 @@ sealed interface Route {
     @Serializable data object StorageDownloads : Route
     @Serializable data object Stats : Route
     @Serializable data object Login : Route { override val hidesChrome get() = true }
+    /** Отдельный полноэкранный экран «Волна» (нижнее меню и мини-плеер скрыты). */
+    @Serializable data object Wave : Route { override val hidesChrome get() = true }
     @Serializable data object Diagnostics : Route { override val hidesChrome get() = true }
 }

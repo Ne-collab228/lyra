@@ -292,7 +292,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
                 ) {
                     VolnaNavigationBar(
                         nav.tab, nav::select,
-                        onWave = { if (wave.active) expand() else waveVm.playPause() },
+                        onWave = { if (!wave.active) waveVm.playPause(); nav.push(Route.Wave) },
                         waveActive = wave.active,
                     )
                 }
@@ -406,6 +406,7 @@ private fun Screen(k: ScreenKey, nav: AppNavState) {
         Route.Storage -> com.volna.music.ui.screens.storage.StorageScreen()
         Route.StorageDownloads -> com.volna.music.ui.screens.storage.StorageDownloadsScreen()
         Route.Stats -> com.volna.music.ui.screens.stats.StatsScreen()
+        Route.Wave -> com.volna.music.ui.screens.wave.WaveScreen()
         Route.Login -> Box(Modifier.fillMaxSize().systemBarsPadding()) { LoginScreen(onDone = { nav.back() }) }
         Route.Diagnostics -> Box(Modifier.fillMaxSize().systemBarsPadding()) { DiagnosticsScreen(onBack = { nav.back() }) }
     }
