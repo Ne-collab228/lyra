@@ -468,4 +468,32 @@ class CrossfadePlaybackTest {
         runUntil { !coordinator.isManualPending }
         assertEquals(1f, main.volume, 1e-4f)
     }
+
+    @Test fun `manual skip during phase 1 of natural crossfade stays a crossfade - not a hard cut`() {
+        build()
+        runUntil { ghostPlayer.isPlaying && !coordinator.isActive && main.currentMediaItemIndex == 0 } // фаза 1: призрак запущен, основной звучит
+        skipNext()
+        // раньше cancel() сразу выполнял поставленное действие: основной мгновенно уходил на B и молчал
+        assertEquals("переключение не должно быть мгновенным", 0, main.currentMediaItemIndex)
+        assertTrue(coordinator.isManualPending || coordinator.isActive)
+        val t0 = clock.elapsedRealtime()
+        runUntil { main.currentMediaItemIndex == 1 }
+        runUntil { !coordinator.isActive && !coordinator.isManualPending }
+        assertEquals("тишина ${silentWindowsFrom(t0)}", emptyList<Long>(), silentWindowsFrom(t0))
+        assertEquals(1f, main.volume, 1e-4f)
+    }
+
+    @Test fun `manual skip on slow network - old track does not play at full volume for long`() {
+        mainSlowMs = 500 // B грузится заметно дольше 3 с
+        build(slow = true)
+        runUntil { main.isPlaying && main.currentPosition > 3_000 }
+        skipNext()
+        runUntil { main.currentMediaItemIndex == 1 }
+        val switchedAt = clock.elapsedRealtime()
+        runUntil { clock.elapsedRealtime() >= switchedAt + 4_000 }
+        val late = samples.filter { it.t >= switchedAt + 3_600 && it.t <= switchedAt + 4_000 && it.ghostPlaying }
+        assertTrue("призрак уже должен быть погашен: ${late.take(3)}", late.none { it.ghostVol > 0.1f })
+        val early = samples.filter { it.t in (switchedAt + 500)..(switchedAt + 2_000) && it.ghostPlaying }
+        assertTrue("в первые секунды призрак ещё звучит", early.isNotEmpty() && early.any { it.ghostVol > 0.9f })
+    }
 }

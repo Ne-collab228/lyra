@@ -35,7 +35,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -87,6 +90,8 @@ class WaveEngineImpl internal constructor(
     private val likeProbe: (String) -> Unit = {},
     /** Где считать (в приложении — Dispatchers.Default, чтобы не грузить главный поток; в тестах — текущий). */
     private val compute: CoroutineContext = EmptyCoroutineContext,
+    /** Смена сети применяется, только если держится столько мс: кратковременный обрыв не сбрасывает очередь и потоки. */
+    private val netDebounceMs: Long = NET_DEBOUNCE_MS,
 ) : WaveEngine {
 
     @Inject constructor(
@@ -165,10 +170,12 @@ class WaveEngineImpl internal constructor(
         scope.launch { likeStatuses.collect { map -> ready.await(); guarded("статусы оценок") { lock.withLock { onLikeStatuses(map) } } } }
         scope.launch {
             var first = true
-            network.isOnline.collect { online ->
+            network.isOnline.collectLatest { online ->
                 ready.await()
-                if (first) { first = false; return@collect }
-                guarded("смена сети") { onNetworkChange(online) }
+                if (first) { first = false; return@collectLatest }
+                // дребезг сети (онлайн→офлайн→онлайн за пару секунд) не должен пересобирать волну: ждём устойчивого состояния
+                delay(netDebounceMs)
+                withContext(NonCancellable) { guarded("смена сети") { onNetworkChange(online) } }
             }
         }
     }
@@ -1574,6 +1581,7 @@ class WaveEngineImpl internal constructor(
     }
 
     companion object {
+        const val NET_DEBOUNCE_MS = 4_000L
         const val KV_FAVORITES = "favorite_artists"
         const val KV_HISTORY_HEAD = "import_history_head"
         const val KV_LIKED_ORDER = "liked_order"

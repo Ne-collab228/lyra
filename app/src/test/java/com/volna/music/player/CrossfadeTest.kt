@@ -138,6 +138,18 @@ class CrossfadeTest {
         assertEquals(1, v.stopped)
     }
 
+    @Test fun `manual hard wait limit fades the outgoing out instead of cutting it`() {
+        engine.begin(2_500, 0, now = 0, hardWaitMs = 3_000, hardWaitFadeMs = 300)
+        assertTrue(engine.tick(2_900, incomingReady = false))
+        assertEquals(1f, v.out, 0f)
+        assertTrue(engine.tick(3_000, incomingReady = false)) // предел: начинается затухание, а не обрыв
+        assertEquals(0, v.stopped)
+        assertTrue(engine.tick(3_150, incomingReady = false))
+        assertTrue("уходящий затухает: ${v.out}", v.out in 0.01f..0.95f)
+        assertFalse(engine.tick(3_300, incomingReady = false))
+        assertEquals(1, v.stopped)
+    }
+
     @Test fun `fade continues seamlessly from the handover volumes`() {
         // после мини-перехода основной на 0, призрак на 1 — begin не должен «перезапускать» громкости скачком вниз у призрака
         engine.begin(4_000, 0, now = 0)

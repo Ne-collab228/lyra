@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.volna.music.R
@@ -61,20 +62,44 @@ fun rememberWavePhase(playing: Boolean): State<Float> {
     return phase
 }
 
-/** Сглаживание уровней: быстрая атака, медленный спад (делается в draw, без рекомпозиций). */
-private class BandSmoother {
+/**
+ * Сглаживание уровней: быстрая атака, медленный спад (делается в draw, без рекомпозиций).
+ * Коэффициенты заданы «на кадр 60 Гц» и пересчитываются по реально прошедшему времени, поэтому спад одинаков
+ * на 60/90/120 Гц дисплеях.
+ */
+internal class BandSmoother {
     private var b = Float.NaN
     private var m = 0f
     private var t = 0f
-    fun update(raw: Bands): Bands {
+
+    /** [dtMs] — время с прошлого вызова (мс). dt = 0 (повторная отрисовка того же кадра) уровни не меняет. */
+    fun update(raw: Bands, dtMs: Float): Bands {
         if (b.isNaN()) { b = raw.bass; m = raw.mid; t = raw.treble }
         else {
-            b += (raw.bass - b) * (if (raw.bass > b) 0.55f else 0.10f)
-            m += (raw.mid - m) * (if (raw.mid > m) 0.35f else 0.08f)
-            t += (raw.treble - t) * (if (raw.treble > t) 0.6f else 0.18f)
+            val frames = (dtMs.coerceIn(0f, MAX_DT_MS)) / REF_FRAME_MS
+            b += (raw.bass - b) * gain(if (raw.bass > b) 0.55f else 0.10f, frames)
+            m += (raw.mid - m) * gain(if (raw.mid > m) 0.35f else 0.08f, frames)
+            t += (raw.treble - t) * gain(if (raw.treble > t) 0.6f else 0.18f, frames)
         }
         return Bands(b, m, t)
     }
+
+    companion object {
+        const val REF_FRAME_MS = 1000f / 60f
+        const val MAX_DT_MS = 100f
+        /** Доля пути к цели за [frames] опорных кадров: 1 − (1 − k)^frames. */
+        fun gain(perFrame: Float, frames: Float): Float = 1f - Math.pow((1f - perFrame).toDouble(), frames.toDouble()).toFloat()
+    }
+}
+
+/** Заранее собранные кисти фона: цвета обложки меняются редко, а позиция/радиус — каждый кадр (их даёт трансформация). */
+private class WaveBrushes(accent: CoverAccent) {
+    private fun unit(c: Color) = Brush.radialGradient(listOf(c, Color.Transparent), Offset.Zero, 1f)
+    val b1 = unit(accent.primary)
+    val b2 = unit(accent.secondary)
+    val b3 = unit(lerp(accent.primary, accent.secondary, 0.5f))
+    val b4 = unit(lerp(accent.secondary, Color.White, 0.25f))
+    val glow = unit(Color.White)
 }
 
 /**
@@ -99,13 +124,18 @@ fun WaveLogoBackground(
     val energy by animateFloatAsState(if (playing) 1f else 0f, tween(1200), label = "waveBgEnergy")
     val painter = painterResource(R.drawable.ic_launcher_monochrome)
     val smoother = remember { BandSmoother() }
+    val brushes = remember(accent.primary, accent.secondary) { WaveBrushes(accent) }
+    val lastNs = remember { longArrayOf(0L) }
     Box(
         modifier.drawBehind {
             val w = size.width
             val h = size.height
             val p = phase.value
             val e = energy
-            val s = smoother.update(if (e > 0.01f) levels() else Bands.Silent)
+            val nowNs = System.nanoTime()
+            val dtMs = if (lastNs[0] == 0L) 0f else (nowNs - lastNs[0]) / 1e6f
+            lastNs[0] = nowNs
+            val s = smoother.update(if (e > 0.01f) levels() else Bands.Silent, dtMs)
             val bass = s.bass * e
             val treble = s.treble * e
             val mid = s.mid * e
@@ -113,23 +143,26 @@ fun WaveLogoBackground(
             val c = Offset(w * 0.5f, h * centerY)
             val swell = 1f + 0.20f * bass + 0.18f * bst + 0.03f * sin(p * 3f)
 
-            fun blob(color: Color, fx: Int, fy: Int, px: Float, py: Float, rx: Float, ry: Float, r: Float, a: Float) {
-                val o = Offset(w * (0.5f + rx * sin(p * fx + px)), h * (centerY + ry * cos(p * fy + py)))
+            // кисть единичного радиуса в начале координат; позицию и размер задаёт трансформация — без аллокаций на кадр
+            fun blob(brush: Brush, fx: Int, fy: Int, px: Float, py: Float, rx: Float, ry: Float, r: Float, a: Float) {
+                val ox = w * (0.5f + rx * sin(p * fx + px))
+                val oy = h * (centerY + ry * cos(p * fy + py))
                 val rad = w * r * swell
-                drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a), Color.Transparent), o, rad), rad, o)
+                withTransform({ translate(ox, oy); scale(rad, rad, Offset.Zero) }) {
+                    drawCircle(brush, 1f, Offset.Zero, alpha = a.coerceIn(0f, 1f))
+                }
             }
             val a = 0.52f + 0.10f * mid + 0.10f * e
-            blob(accent.primary, 1, 2, 0f, 0.4f, 0.30f, 0.14f, 0.62f, a)
-            blob(accent.secondary, 2, 1, 1.7f, 2.2f, 0.32f, 0.16f, 0.58f, a * 0.9f)
-            blob(lerp(accent.primary, accent.secondary, 0.5f), 1, 3, 3.1f, 0.9f, 0.26f, 0.12f, 0.50f, a * 0.7f)
-            blob(lerp(accent.secondary, Color.White, 0.25f), 3, 1, 4.4f, 5.0f, 0.30f, 0.14f, 0.46f, a * 0.55f)
+            blob(brushes.b1, 1, 2, 0f, 0.4f, 0.30f, 0.14f, 0.62f, a)
+            blob(brushes.b2, 2, 1, 1.7f, 2.2f, 0.32f, 0.16f, 0.58f, a * 0.9f)
+            blob(brushes.b3, 1, 3, 3.1f, 0.9f, 0.26f, 0.12f, 0.50f, a * 0.7f)
+            blob(brushes.b4, 3, 1, 4.4f, 5.0f, 0.30f, 0.14f, 0.46f, a * 0.55f)
 
             // мягкий белый ореол под звездой
             val glowR = w * 0.50f * swell
-            drawCircle(
-                Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f + 0.14f * bass), Color.Transparent), c, glowR),
-                glowR, c,
-            )
+            withTransform({ translate(c.x, c.y); scale(glowR, glowR, Offset.Zero) }) {
+                drawCircle(brushes.glow, 1f, Offset.Zero, alpha = (0.16f + 0.14f * bass).coerceIn(0f, 1f))
+            }
             // лучи: мерцают от верхних частот; у каждого свой сдвиг фазы
             val inner = w * 0.43f * (1f + 0.08f * bass)
             val stroke = 2.dp.toPx()

@@ -45,7 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -111,7 +110,7 @@ class PlayerControllerImpl @Inject constructor(
 
     // ───── кроссфейд: основной плеер = входящий трек, «призрак» доигрывает хвост предыдущего ─────
     private val ghost = GhostVoice {
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(context, androidx.media3.exoplayer.DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setLooper(Looper.getMainLooper())
             // ТЕ ЖЕ источники и кэш, что у основного плеера (volna:// → файл/URL, Range-куски, заголовки, кэш стриминга)
             .setMediaSourceFactory(dataSourceFactory.createMediaSourceFactory())
@@ -162,6 +161,11 @@ class PlayerControllerImpl @Inject constructor(
     private var downloadedIds: Set<String> = emptySet()
     private var likeEnsuredFor: String? = null
     private var userTouched = false
+    /** Трек, который уже перезапускали с AAC после сбоя Opus-декодера (один повтор на трек). */
+    private var opusRetriedFor: String? = null
+    /** Нажатия «следующий», пришедшие, пока волна ещё догружает трек (выполним по очереди). */
+    private var extraWaveSkips = 0
+    private var lastCurrentId: String? = null
 
     private var waveStartJob: Job? = null
     private var nextJob: Job? = null
@@ -225,7 +229,17 @@ class PlayerControllerImpl @Inject constructor(
         } } }
         scope.launch { bus.events.collect { e -> safely(TAG) { onBusEvent(e) } } }
         // синк с аккаунтом/ответ next/оценки из других мест меняют хранилище → обновляем состояние и кнопки уведомления
-        scope.launch { likeStore.statuses.drop(1).collect { safely(TAG) { publish() } } }
+        // дизлайк (оптимистичный или узнанный из YouTube) убирает трек из очереди волны сразу, не дожидаясь ответа сервера
+        scope.launch {
+            var prev = emptyMap<String, LikeStatus>()
+            likeStore.statuses.collect { map ->
+                safely(TAG) {
+                    for ((id, st) in map) if (st == LikeStatus.DISLIKE && prev[id] != LikeStatus.DISLIKE) dropUpcomingWave(id)
+                    prev = map
+                    publish()
+                }
+            }
+        }
         scope.launch { network.isOnline.collect { online -> safely(TAG) { DiagLog.d("Net", "онлайн=$online"); if (online) feeder.refill() } } }
         scope.launch { sleepTimer.fired.collect { safely(TAG) { player.pause() } } }
         scope.launch { sleepTimer.state.map { it is SleepTimerState.EndOfTrack }.distinctUntilChanged()
@@ -304,7 +318,13 @@ class PlayerControllerImpl @Inject constructor(
         userTouched = true
         errorMessage = null
         if (index == player.currentMediaItemIndex) leaving(LeaveKind.SKIPPED) { player.seekTo(index, 0) } // рестарт того же трека — не кроссфейд
-        else switchTrack(LeaveKind.SKIPPED) { player.seekTo(index, 0) }
+        else {
+            // действие может выполниться через ~300 мс, когда очередь уже сдвинулась: цель ищем по videoId в момент выполнения
+            val id = tracks[index].videoId
+            switchTrack(LeaveKind.SKIPPED) {
+                QueueLogic.resolveIndex(tracks.map { it.videoId }, id, index)?.let { player.seekTo(it, 0) }
+            }
+        }
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
     }
@@ -374,7 +394,7 @@ class PlayerControllerImpl @Inject constructor(
             rate(t, LikeStatus.NONE)
         } else {
             rate(t, LikeStatus.DISLIKE)
-            skipForward(LeaveKind.SILENT)
+            skipForward(LeaveKind.SILENT, instant = true) // дизлайк: без 2,5-секундного кроссфейда
         }
     }
 
@@ -414,6 +434,8 @@ class PlayerControllerImpl @Inject constructor(
         tracker.left(LeaveKind.SKIPPED, player.currentPosition, effectiveDuration())
         cancelCrossfade()
         nextJob?.cancel()
+        extraWaveSkips = 0
+        waveLoading = false // отменённый playWave/«следующий» не должен оставить вечную буферизацию
         if (!keepFeeder) {
             waveStartJob?.cancel()
             feeder.stop()
@@ -491,27 +513,49 @@ class PlayerControllerImpl @Inject constructor(
         }
     }
 
-    private fun skipForward(kind: LeaveKind) {
+    private fun hasNextNow(): Boolean = if (waveMode) player.currentMediaItemIndex < tracks.size - 1 else player.hasNextMediaItem()
+
+    /**
+     * [instant] — без кроссфейда (дизлайк): уходящий трек сразу заменяется следующим.
+     * Следующий трек проверяется ПОВТОРНО в момент выполнения действия: при быстрых нажатиях действия копятся и
+     * выполняются пачкой, лишний seekToNext стал бы пустым — тогда ждём/запрашиваем трек у волны.
+     */
+    private fun skipForward(kind: LeaveKind, instant: Boolean = false) {
         if (tracks.isEmpty()) return
         errorMessage = null
-        val hasNext = if (waveMode) player.currentMediaItemIndex < tracks.size - 1 else player.hasNextMediaItem()
-        if (hasNext) {
-            switchTrack(kind) { player.seekToNextMediaItem() }
+        if (hasNextNow()) {
+            if (instant) {
+                crossfade.cancel("быстрый пропуск")
+                leaving(kind) { stepNext(kind) }
+            } else switchTrack(kind) { stepNext(kind) }
+        } else if (waveMode) {
+            waitForNext(kind, instant) // в волне «следующий» всегда возможен
+        }
+    }
+
+    private fun stepNext(kind: LeaveKind) {
+        if (hasNextNow()) {
+            player.seekToNextMediaItem()
             player.play()
             if (waveMode) feeder.refill()
-        } else if (waveMode) {
-            // В волне «следующий» всегда возможен: ждём (или запрашиваем) трек у движка.
-            if (nextJob?.isActive == true) return
-            nextJob = scope.launch {
-                waveLoading = true
-                publish()
-                val ok = try { feeder.ensureNext() } finally { waveLoading = false }
-                if (ok) {
-                    switchTrack(kind) { player.seekToNextMediaItem() }
-                    player.play()
-                }
-                publish()
-            }
+        } else if (waveMode) waitForNext(kind, false)
+    }
+
+    private fun waitForNext(kind: LeaveKind, instant: Boolean) {
+        if (nextJob?.isActive == true) { if (extraWaveSkips < MAX_QUEUED_SKIPS) extraWaveSkips++; return }
+        nextJob = scope.launch {
+            waveLoading = true
+            publish()
+            try {
+                do {
+                    if (!feeder.ensureNext()) { extraWaveSkips = 0; break }
+                    if (instant) { crossfade.cancel("быстрый пропуск"); leaving(kind) { stepNext(kind) } }
+                    else switchTrack(kind) { stepNext(kind) }
+                    val more = extraWaveSkips > 0
+                    if (more) extraWaveSkips--
+                } while (more)
+            } finally { waveLoading = false }
+            publish()
         }
     }
 
@@ -533,7 +577,24 @@ class PlayerControllerImpl @Inject constructor(
 
     // ───────────── Ошибки ─────────────
 
+    /** Сбой декодера на Opus: помечаем Opus неподдерживаемым на сессию и повторяем ЭТОТ трек с AAC (один раз на трек). */
+    private fun retryWithAac(error: PlaybackException): Boolean {
+        val track = currentTrack() ?: return false
+        val rendererMime = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType
+        if (!QueueLogic.isOpusDecoderFailure(error.errorCode, rendererMime, readStreamTech(player)?.codec)) return false
+        if (opusRetriedFor == track.videoId) return false
+        opusRetriedFor = track.videoId
+        com.volna.music.data.stream.QualityMapper.opusEnabled = false
+        resolver.forget(track.videoId)
+        DiagLog.w(TAG, "Opus не воспроизвёлся (${error.errorCodeName}): повтор трека ${track.videoId} с AAC, Opus отключён до перезапуска")
+        player.seekTo(player.currentMediaItemIndex, player.currentPosition.coerceAtLeast(0))
+        player.prepare()
+        player.play()
+        return true
+    }
+
     private fun handlePlayerError(error: PlaybackException) {
+        if (retryWithAac(error)) return
         val cause = generateSequence<Throwable>(error) { it.cause }
         val message = when {
             cause.any { it is NoStreamException } -> "Нет сети, а этот трек не скачан"
@@ -597,9 +658,18 @@ class PlayerControllerImpl @Inject constructor(
                 tracker.trackSelected(t, source)
                 if (player.isPlaying) tracker.playing()
             }
+            val prevIdx = lastCurrentId?.let { id -> tracks.indexOfFirst { it.videoId == id } } ?: -1
+            val forward = prevIdx < 0 || player.currentMediaItemIndex > prevIdx
+            lastCurrentId = currentTrack()?.videoId
             if (waveMode) {
                 feeder.refill()
                 trimWaveHistory()
+                // дизлайкнутый трек не должен играть (мог попасть в очередь до дизлайка): идём вперёд; «Назад» в историю не трогаем
+                val cur = currentTrack()
+                if (forward && cur != null && likeStore.resolve(cur) == LikeStatus.DISLIKE) {
+                    val id = cur.videoId
+                    mainHandler.post { if (currentTrack()?.videoId == id && waveMode) skipForward(LeaveKind.SILENT, instant = true) }
+                }
             }
             prefetchNext()
             persist()
@@ -654,7 +724,7 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     override fun skipDisliked(videoId: String) = onMain {
-        if (currentTrack()?.videoId == videoId) skipForward(LeaveKind.SILENT)
+        if (currentTrack()?.videoId == videoId) skipForward(LeaveKind.SILENT, instant = true)
     }
 
     private fun onBusEvent(e: PlaybackEvent) {
@@ -672,8 +742,8 @@ class PlayerControllerImpl @Inject constructor(
         if (!waveMode) return
         val cur = player.currentMediaItemIndex
         var removed = false
-        for (i in tracks.indices.reversed()) {
-            if (i > cur && tracks[i].videoId == videoId) { tracks.removeAt(i); player.removeMediaItem(i); removed = true }
+        for (i in QueueLogic.upcomingIndices(tracks.map { it.videoId }, cur, videoId).reversed()) {
+            tracks.removeAt(i); player.removeMediaItem(i); removed = true
         }
         if (removed) { feeder.refill(); persist() }
     }
@@ -718,7 +788,11 @@ class PlayerControllerImpl @Inject constructor(
             source = source,
             isOffline = raw != null && raw.videoId in downloadedIds,
             error = errorMessage,
-            streamTech = readStreamTech(player),
+            streamTech = readStreamTech(player)?.let { tech ->
+                // у webm/opus ExoPlayer часто не знает битрейт — берём из разрешённого потока (itag/averageBitrate)
+                if (tech.bitrateKbps != null || raw == null) tech
+                else resolver.knownBitrate(raw.videoId)?.let { tech.copy(bitrateKbps = (it + 500) / 1000) } ?: tech
+            },
             audioOutput = audioRoute.current(),
         )
         updateButtons()
@@ -762,7 +836,8 @@ class PlayerControllerImpl @Inject constructor(
         val all = snap.toTracks()
         val src = snap.toSource()
         // волна: дизлайкнутые (в приложении или YouTube) из сохранённой очереди не восстанавливаем
-        val allowed = if (src is QueueSource.Wave) waveEngine.filterAllowed(all).mapTo(HashSet()) { it.videoId } else null
+        // Только быстрое хранилище оценок: тяжёлый filterAllowed движка ждёт его полной загрузки и задерживал бы очередь и resume по гарнитуре.
+        val allowed = if (src is QueueSource.Wave) all.filter { likeStore.resolve(it) != LikeStatus.DISLIKE }.mapTo(HashSet()) { it.videoId } else null
         val restored = if (allowed == null) all else all.filterIndexed { i, t -> i < snap.index || t.videoId in allowed }
         if (restored.isEmpty() || userTouched || tracks.isNotEmpty()) return
         val index = snap.index.coerceIn(0, restored.size - 1)
@@ -778,7 +853,7 @@ class PlayerControllerImpl @Inject constructor(
         // Без prepare(): после запуска приложения не качаем аудио, пока пользователь не нажмёт play.
         val curGone = allowed != null && all.getOrNull(snap.index)?.videoId?.let { it !in allowed } == true
         player.setMediaItems(restored.map(TrackMapper::toMediaItem), index, if (curGone) 0L else snap.positionMs)
-        (source as? QueueSource.Wave)?.let { feeder.resume(it.seed, waveSettings ?: WaveSettings()) }
+        (source as? QueueSource.Wave)?.let { feeder.resume(it.seed, waveSettings ?: WaveSettings()); feeder.refill() }
         tracker.trackSelected(restored[index], source)
         publish()
     }
@@ -866,6 +941,7 @@ class PlayerControllerImpl @Inject constructor(
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
         private const val WAVE_HISTORY_LIMIT = 30
         private const val MAX_CONSECUTIVE_ERRORS = 5
+        private const val MAX_QUEUED_SKIPS = 5
     }
 }
 
@@ -873,6 +949,8 @@ class PlayerControllerImpl @Inject constructor(
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun levelsRenderersFactory(context: Context, processor: LevelsAudioProcessor) =
     object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
+        init { setEnableDecoderFallback(true) } // первый декодер не поднялся → пробуем следующий (в т.ч. программный для Opus)
+
         override fun buildAudioSink(
             context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,
         ): androidx.media3.exoplayer.audio.AudioSink =

@@ -153,6 +153,16 @@ class StreamResolverImpl(
         throw StreamUnavailableException(attempts)
     }
 
+    override fun forget(videoId: String) {
+        val prefix = "$videoId|"
+        cache.keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
+    }
+
+    override fun knownBitrate(videoId: String): Int? {
+        val prefix = "$videoId|"
+        return cache.entries.firstOrNull { it.key.startsWith(prefix) }?.value?.bitrate?.takeIf { it > 0 }
+    }
+
     override fun invalidate(videoId: String) {
         val prefix = "$videoId|"
         for (k in cache.keys.filter { it.startsWith(prefix) }) {

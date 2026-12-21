@@ -151,6 +151,10 @@ interface StreamResolver {
     suspend fun prefetch(videoId: String, quality: AudioQuality) {}
     /** Альтернативный videoId, который реально играет вместо заблокированного в регионе [videoId]. */
     fun alternativeOf(videoId: String): String? = null
+    /** Убрать трек из кэша резолва БЕЗ штрафа клиенту (смена выбора формата, не ошибка ссылки). */
+    fun forget(videoId: String) {}
+    /** Битрейт (бит/с) уже разрешённого потока трека, если он в кэше: для подписи кодека, когда Format плеера его не знает. */
+    fun knownBitrate(videoId: String): Int? = null
 }
 
 /** Отправка прослушиваний в историю YouTube (videostatsPlaybackUrl). Владелец: auth/stream. */

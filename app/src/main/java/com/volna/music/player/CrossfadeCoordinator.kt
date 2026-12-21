@@ -55,6 +55,7 @@ internal class CrossfadeCoordinator(
     private var handoverStart = -1L
     // Трек, на котором кроссфейд отменён (расхождение/таймаут): до смены трека заново не пробуем.
     private var noCrossfadeFor: String? = null
+    private var lateLoggedFor: String? = null
 
     /** Переход идёт (ожидание входящего или затухание). */
     val isActive get() = engine.isActive
@@ -128,6 +129,9 @@ internal class CrossfadeCoordinator(
             action()
             return
         }
+        // Фаза 1 естественного перехода: сначала отмена (она выполняет накопленные действия), только потом ставим своё —
+        // иначе cancel() сразу выполнит и наше действие, и ручной переход превратится в жёсткий обрыв.
+        if (!engine.isActive && pending) cancel("ручной переход во время фазы 1")
         manualQueue += action
         manualItem = item
         manualFade = fade
@@ -141,7 +145,6 @@ internal class CrossfadeCoordinator(
             handler.removeCallbacks(manualTick)
             handler.post(manualTick)
         } else {
-            if (pending) cancel("ручной переход во время фазы 1")
             beginManualWarm()
         }
     }
@@ -214,27 +217,18 @@ internal class CrossfadeCoordinator(
         try { actions.forEach { it() } } finally { starting = false }
     }
 
+    /**
+     * Призрак прогрет. Как и в естественном переходе: запускаем его с громкостью 0, пока основной ЕЩЁ звучит, и только когда
+     * призрак подтверждённо зазвучал — мини-переход ([HANDOVER_MS]) и само переключение ([commit]). Момента, когда молчат оба, нет.
+     */
     private fun commitManual(item: MediaItem) {
-        val actions = ArrayList(manualQueue)
-        manualQueue.clear()
-        manualItem = null
         val pos = mainPosition()
         val dur = main.duration.takeIf { it != C.TIME_UNSET && it > 0 }
         val fade = if (dur != null) minOf(manualFade, dur - pos) else manualFade
-        if (fade < CrossfadePlanner.MIN_FADE_MS || !main.isPlaying) { runActions(actions); main.volume = 1f; ghost.stop(); return }
-        tailMs = (dur ?: 0L) - pos
-        DiagLog.d(CF_TAG, "ручной переход: призрак готов, основной pos=${pos}мс → новый трек на громкости 0, fade=${fade}мс (действий: ${actions.size})")
-        manual = true
-        manualIncomingFrom = -1
-        main.volume = 0f
-        starting = true
-        try {
-            // призрак стартует прямо с громкостью 1 с позиции основного (+упреждение): уходящий звук не прерывается
-            engine.begin(fade, pos + GHOST_LEAD_MS, clock.elapsedRealtime(), paused = false)
-            actions.forEach { it() }
-        } finally { starting = false }
-        handler.removeCallbacks(fadeTick)
-        handler.postDelayed(fadeTick, FADE_TICK_MS)
+        if (fade < CrossfadePlanner.MIN_FADE_MS || !main.isPlaying) { manualFallback("перед стартом нельзя: fade=${fade}мс"); return }
+        DiagLog.d(CF_TAG, "ручной переход: призрак готов, основной pos=${pos}мс — запуск призрака (громкость 0), fade=${fade}мс (действий: ${manualQueue.size})")
+        handler.removeCallbacks(manualTick)
+        start(fade, pos)
     }
 
     /** Входящий звучит, когда играет и по своим часам продвинулся ≥ [AUDIBLE_ADVANCE_MS] (то же правило, что у призрака). */
@@ -277,7 +271,11 @@ internal class CrossfadeCoordinator(
         if (pos < startAt) return
         if (pos > startAt + lateStartToleranceMs || dur - pos < CrossfadePlanner.MIN_FADE_MS) {
             // Призрак не успел: НЕ стартуем с опозданием — обычный gapless в конце трека, хвост не теряется.
-            DiagLog.w(CF_TAG, "призрак не готов к ${startAt}мс (pos=$pos, error=${ghost.error?.errorCodeName}) — обычный переход в конце трека")
+            // maybeStart зовут каждые 250 мс: в журнал — один раз на трек
+            if (lateLoggedFor != item.mediaId) {
+                lateLoggedFor = item.mediaId
+                DiagLog.w(CF_TAG, "призрак не готов к ${startAt}мс (pos=$pos, error=${ghost.error?.errorCodeName}) — обычный переход в конце трека")
+            }
             return
         }
         if (!ghost.isWarm(item.mediaId)) return // ждём готовности; пока позиция в допуске — повторим на следующем тике
@@ -301,7 +299,8 @@ internal class CrossfadeCoordinator(
         val target = pos + GHOST_LEAD_MS
         DiagLog.d(CF_TAG, "старт фазы 1: призрак с ${target}мс (громкость 0), основной пока звучит (pos=${pos}мс, fade=${fade}мс)")
         pending = true
-        ghost.start(target, volume = 0f)
+        // ручной: основной ещё звучит, перемотка призрака на громкости 0 неслышна, но лишней она быть не должна — допуск шире
+        ghost.start(target, volume = 0f, toleranceMs = if (manualItem != null) MANUAL_SYNC_TOLERANCE_MS else SYNC_TOLERANCE_MS)
         handler.removeCallbacks(pendingTick)
         handler.postDelayed(pendingTick, PENDING_TICK_MS)
     }
@@ -312,10 +311,11 @@ internal class CrossfadeCoordinator(
         pending = false
         handoverStart = -1
         handler.removeCallbacks(pendingTick)
-        noCrossfadeFor = main.currentMediaItem?.mediaId
+        if (manualItem == null) noCrossfadeFor = main.currentMediaItem?.mediaId
         ghost.stop()
         warmedFor = null
         main.volume = 1f
+        if (manualItem != null) manualFallback(reason)
     }
 
     private val pendingTick = object : Runnable {
@@ -328,8 +328,8 @@ internal class CrossfadeCoordinator(
             when {
                 ghost.error != null -> abortPending("ошибка призрака ${ghost.error?.errorCodeName}")
                 left < 300 -> abortPending("до конца трека ${left}мс")
-                handoverStart < 0 && now - pendingSince > PENDING_TIMEOUT_MS ->
-                    abortPending("призрак не зазвучал за ${PENDING_TIMEOUT_MS}мс (pos=${ghostPos}мс)")
+                handoverStart < 0 && now - pendingSince > (if (manualItem != null) MANUAL_PENDING_TIMEOUT_MS else PENDING_TIMEOUT_MS) ->
+                    abortPending("призрак не зазвучал вовремя (pos=${ghostPos}мс)")
                 handoverStart < 0 -> {
                     if (ghost.isAudible() && main.isPlaying) {
                         val diff = kotlin.math.abs(ghostPos - mainPos)
@@ -362,15 +362,24 @@ internal class CrossfadeCoordinator(
         pending = false
         handoverStart = -1
         val pos = mainPosition()
+        val manualCommit = manualItem != null
         val fade = minOf(pendingFade, main.duration - pos).coerceAtLeast(CrossfadePlanner.MIN_FADE_MS)
         tailMs = (main.duration - pos).coerceAtLeast(0)
-        DiagLog.d(CF_TAG, "старт: призрак звучит (${ghost.positionMs}мс, расхождение с основным ${ghost.positionMs - pos}мс), основной pos=${pos}мс → следующий, громкость 0")
+        DiagLog.d(CF_TAG, "${if (manualCommit) "ручной переход: " else ""}старт: призрак звучит (${ghost.positionMs}мс, расхождение с основным ${ghost.positionMs - pos}мс), основной pos=${pos}мс → следующий, громкость 0")
         main.volume = 0f
         starting = true
         try {
-            advanceMain()
+            if (manualCommit) {
+                val actions = ArrayList(manualQueue)
+                manualQueue.clear()
+                manualItem = null
+                manual = true
+                manualIncomingFrom = -1
+                actions.forEach { it() }
+            } else advanceMain()
         } finally { starting = false }
-        engine.begin(fade, pos, clock.elapsedRealtime(), paused = !main.playWhenReady)
+        if (manualCommit) engine.begin(fade, pos, clock.elapsedRealtime(), paused = !main.playWhenReady, hardWaitMs = MANUAL_HARD_WAIT_MS, hardWaitFadeMs = MANUAL_HARD_WAIT_FADE_MS)
+        else engine.begin(fade, pos, clock.elapsedRealtime(), paused = !main.playWhenReady)
         main.preloadConfiguration = ExoPlayer.PreloadConfiguration.DEFAULT
         handler.removeCallbacks(fadeTick)
         handler.postDelayed(fadeTick, FADE_TICK_MS)
@@ -472,5 +481,12 @@ internal class CrossfadeCoordinator(
         /** Призрак прогревается с упреждением: пока он готовится, основной уйдёт вперёд. */
         const val MANUAL_WARM_LEAD_MS = 120L
         const val MANUAL_NET_MARGIN_MS = 500L
+        /** Ручной переход: допуск рассинхрона призрака при старте (шире естественного, без перемотки). */
+        const val MANUAL_SYNC_TOLERANCE_MS = 300L
+        /** Ручной переход: призрак должен зазвучать за это время, иначе мгновенное переключение. */
+        const val MANUAL_PENDING_TIMEOUT_MS = 1_000L
+        /** Ручной переход: сколько ждём входящий (медленная сеть), потом гасим уходящий за [MANUAL_HARD_WAIT_FADE_MS]. */
+        const val MANUAL_HARD_WAIT_MS = 3_000L
+        const val MANUAL_HARD_WAIT_FADE_MS = 300L
     }
 }

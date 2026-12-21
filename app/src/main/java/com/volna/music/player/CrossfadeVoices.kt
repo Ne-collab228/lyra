@@ -85,7 +85,7 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
      * громкость ему не трогается (проверяем [started]/playWhenReady, а не isPlaying: тот false во время буферизации,
      * и повторная перемотка дала бы новую загрузку и тишину).
      */
-    fun start(positionMs: Long, volume: Float = 1f) {
+    fun start(positionMs: Long, volume: Float = 1f, toleranceMs: Long = SYNC_TOLERANCE_MS) {
         val pl = p()
         val target = positionMs.coerceAtLeast(0)
         if (started) {
@@ -96,8 +96,8 @@ internal class GhostVoice(private val create: () -> ExoPlayer) {
         started = true
         playingFromPos = -1
         val diff = kotlin.math.abs(pl.currentPosition - target)
-        if (diff > SYNC_TOLERANCE_MS) {
-            DiagLog.d(CF_TAG, "ghost: SEEK при первом старте: причина=расхождение с целью ${diff}мс > ${SYNC_TOLERANCE_MS}мс, ${pl.currentPosition}→${target}мс")
+        if (diff > toleranceMs) {
+            DiagLog.d(CF_TAG, "ghost: SEEK при первом старте: причина=расхождение с целью ${diff}мс > ${toleranceMs}мс, ${pl.currentPosition}→${target}мс")
             pl.seekTo(target)
         } else DiagLog.d(CF_TAG, "ghost: старт с ${pl.currentPosition}мс без перемотки (цель ${target}мс)")
         pl.volume = volume

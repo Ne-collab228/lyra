@@ -32,7 +32,7 @@ class PlayerResponseParserTest {
     @Test fun realResponseQualityMapping() {
         val p = PlayerResponseParser.parse(res("player_visionos_ok.json"))
         assertEquals(249, QualityMapper.pick(p.formats, AudioQuality.LOW)!!.itag)
-        assertEquals(140, QualityMapper.pick(p.formats, AudioQuality.NORMAL)!!.itag)
+        assertEquals(251, QualityMapper.pick(p.formats, AudioQuality.NORMAL)!!.itag)
         assertEquals(251, QualityMapper.pick(p.formats, AudioQuality.HIGH)!!.itag)
         assertEquals(251, QualityMapper.pick(p.formats, AudioQuality.MAX)!!.itag)
     }

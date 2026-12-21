@@ -563,14 +563,28 @@ class EngineOfflineTest {
         assertTrue("офлайн-волна должна играть только скачанное", played.all { it.videoId in dl })
         assertEquals("никаких сетевых вызовов офлайн", 0, rig.music.calls.values.sum())
         rig.network.isOnline.value = true
-        runCurrent()
+        runCurrent(); rig.scheduler.advanceTimeBy(WaveEngineImpl.NET_DEBOUNCE_MS + 100); runCurrent()
         assertFalse(rig.engine.state.value.offline)
         val more = rig.play(40)
         assertTrue("после возврата сети появляются треки не из загрузок", more.any { it.videoId !in dl })
         rig.network.isOnline.value = false
-        runCurrent()
+        runCurrent(); rig.scheduler.advanceTimeBy(WaveEngineImpl.NET_DEBOUNCE_MS + 100); runCurrent()
         assertTrue(rig.engine.state.value.offline)
         assertTrue(rig.engine.state.value.upcoming.all { it.videoId in dl })
+    }
+
+    @Test fun briefNetworkFlipDoesNotResetWave() = rigTest { rig ->
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        runCurrent()
+        val streamsBefore = rig.engine.streamsForTest().map { it.key }
+        val callsBefore = rig.music.calls.values.sum()
+        rig.network.isOnline.value = false
+        runCurrent(); rig.scheduler.advanceTimeBy(1_500); runCurrent()
+        rig.network.isOnline.value = true
+        runCurrent(); rig.scheduler.advanceTimeBy(WaveEngineImpl.NET_DEBOUNCE_MS + 100); runCurrent()
+        assertFalse(rig.engine.state.value.offline)
+        assertEquals("потоки не сброшены", streamsBefore, rig.engine.streamsForTest().map { it.key })
+        assertEquals("лишних запросов нет", callsBefore, rig.music.calls.values.sum())
     }
 
     @Test fun offlineWithNothingDownloadedReportsError() = rigTest(online = false) { rig ->

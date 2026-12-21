@@ -71,6 +71,8 @@ class CrossfadeEngine(
         private set
 
     private var fadeMs = 0L
+    private var hardLimitMs = hardMaxWaitMs
+    private var hardLimitFadeMs = 0L
     private var elapsedMs = 0L
     private var lastAt = 0L
 
@@ -79,9 +81,18 @@ class CrossfadeEngine(
         private set
 
     /** Уходящий уже играет с volume 1; затухание начнётся, когда входящий реально зазвучит ([onIncomingPlaying]). */
-    fun begin(fadeMs: Long, ghostPositionMs: Long, now: Long, paused: Boolean = false) {
+    /**
+     * @param hardWaitMs предел ожидания входящего для этого перехода (ручной переход ждёт недолго, а не [hardMaxWaitMs]).
+     * @param hardWaitFadeMs если > 0, по пределу ожидания уходящий не обрывается, а плавно затухает за это время.
+     */
+    fun begin(
+        fadeMs: Long, ghostPositionMs: Long, now: Long, paused: Boolean = false,
+        hardWaitMs: Long = hardMaxWaitMs, hardWaitFadeMs: Long = 0L,
+    ) {
         if (isActive) cancel("новый переход")
         this.fadeMs = fadeMs
+        hardLimitMs = hardWaitMs
+        hardLimitFadeMs = hardWaitFadeMs
         elapsedMs = 0
         ghostPlayedMs = 0
         lastAt = now
@@ -125,7 +136,15 @@ class CrossfadeEngine(
         advance(now)
         when (phase) {
             Phase.WAITING -> when {
-                elapsedMs >= hardMaxWaitMs -> { finish("входящий не зазвучал за ${hardMaxWaitMs}мс"); return false }
+                elapsedMs >= hardLimitMs && hardLimitFadeMs > 0 -> {
+                    // входящий так и не зазвучал (медленная сеть): не оставляем старый трек на полной громкости — гасим его
+                    fadeMs = hardLimitFadeMs
+                    phase = Phase.FADING
+                    elapsedMs = 0
+                    endReason = "входящий не зазвучал за ${hardLimitMs}мс: затухание уходящего"
+                    apply()
+                }
+                elapsedMs >= hardLimitMs -> { finish("входящий не зазвучал за ${hardLimitMs}мс"); return false }
                 elapsedMs >= maxWaitMs && incomingReady -> { finish("входящий готов, но не зазвучал за ${maxWaitMs}мс"); return false }
             }
             Phase.FADING -> { apply(); if (elapsedMs >= fadeMs) { finish("затухание завершено"); return false } }
