@@ -42,7 +42,12 @@ object CrossfadePlanner {
  * «призрак»: второй плеер доигрывает хвост предыдущего трека с затухающей громкостью.
  * Время подаёт вызывающий ([tick]) — тесты управляют им вручную; пауза не тратит время перехода.
  */
-class CrossfadeEngine(private val voices: Voices, private val maxWaitMs: Long = 2_500L) {
+class CrossfadeEngine(
+    private val voices: Voices,
+    private val maxWaitMs: Long = 2_500L,
+    /** Абсолютный предел ожидания входящего, даже если он всё ещё не READY (иначе призрак доиграет трек до конца). */
+    private val hardMaxWaitMs: Long = 20_000L,
+) {
 
     interface Voices {
         fun startOutgoing(positionMs: Long)
@@ -61,6 +66,10 @@ class CrossfadeEngine(private val voices: Voices, private val maxWaitMs: Long = 
     var paused = false
         private set
 
+    /** Почему последний переход закончился/отменился (для журнала; engine без зависимостей от Android). */
+    var endReason: String = ""
+        private set
+
     private var fadeMs = 0L
     private var elapsedMs = 0L
     private var lastAt = 0L
@@ -71,7 +80,7 @@ class CrossfadeEngine(private val voices: Voices, private val maxWaitMs: Long = 
 
     /** Уходящий уже играет с volume 1; затухание начнётся, когда входящий реально зазвучит ([onIncomingPlaying]). */
     fun begin(fadeMs: Long, ghostPositionMs: Long, now: Long, paused: Boolean = false) {
-        if (isActive) cancel()
+        if (isActive) cancel("новый переход")
         this.fadeMs = fadeMs
         elapsedMs = 0
         ghostPlayedMs = 0
@@ -106,22 +115,29 @@ class CrossfadeEngine(private val voices: Voices, private val maxWaitMs: Long = 
         voices.resumeOutgoing()
     }
 
-    /** @return true, пока переход продолжается и нужны новые тики. */
-    fun tick(now: Long): Boolean {
+    /**
+     * @param incomingReady основной плеер готов играть (READY). Пока он не готов (буферизация нового трека),
+     *  WAITING не обрывается по таймауту — призрак продолжает звучать, а не глохнет в тишину; только по [hardMaxWaitMs].
+     * @return true, пока переход продолжается и нужны новые тики.
+     */
+    fun tick(now: Long, incomingReady: Boolean = true): Boolean {
         if (!isActive) return false
         advance(now)
         when (phase) {
-            Phase.WAITING -> if (elapsedMs >= maxWaitMs) { cancel(); return false }
-            Phase.FADING -> { apply(); if (elapsedMs >= fadeMs) { finish(); return false } }
+            Phase.WAITING -> when {
+                elapsedMs >= hardMaxWaitMs -> { finish("входящий не зазвучал за ${hardMaxWaitMs}мс"); return false }
+                elapsedMs >= maxWaitMs && incomingReady -> { finish("входящий готов, но не зазвучал за ${maxWaitMs}мс"); return false }
+            }
+            Phase.FADING -> { apply(); if (elapsedMs >= fadeMs) { finish("затухание завершено"); return false } }
             Phase.IDLE -> return false
         }
         return true
     }
 
     /** Перемотка/ручной переход/смена очереди: уходящий глушится, входящий — на полную громкость. */
-    fun cancel() {
+    fun cancel(reason: String = "отмена") {
         if (!isActive) return
-        finish()
+        finish(reason)
     }
 
     private fun advance(now: Long) {
@@ -135,7 +151,8 @@ class CrossfadeEngine(private val voices: Voices, private val maxWaitMs: Long = 
         voices.setIncomingVolume(CrossfadeCurve.fadeIn(t))
     }
 
-    private fun finish() {
+    private fun finish(reason: String) {
+        endReason = reason
         phase = Phase.IDLE
         paused = false
         voices.stopOutgoing()

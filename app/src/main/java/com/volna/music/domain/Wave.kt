@@ -146,6 +146,8 @@ interface PlayerController {
     fun next()
     fun previous()
     fun seekTo(positionMs: Long)
+    /** Метка «прервалось» в диагностический журнал (с контекстом за последние секунды). */
+    fun markDropout() {}
     fun skipToIndex(index: Int)
     fun playNext(track: Track)
     fun addToQueue(tracks: List<Track>)

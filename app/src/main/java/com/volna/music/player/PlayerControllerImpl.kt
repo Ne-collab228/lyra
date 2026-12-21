@@ -139,10 +139,10 @@ class PlayerControllerImpl @Inject constructor(
     /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
     val sessionPlayer: Player = SessionPlayer(player)
 
-    private val audioRoute: AudioRouteMonitor = AudioRouteMonitor(context) {
+    private val audioRoute: AudioRouteMonitor = AudioRouteMonitor(context, onChanged = {
         DiagLog.d("Route", "маршрут звука изменился: ${audioRoute.current()}")
         publish()
-    }
+    })
 
     private val _state = MutableStateFlow(PlayerState())
     override val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -232,6 +232,8 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     // ───────────── PlayerController ─────────────
+
+    override fun markDropout() { DiagLog.markDropout() }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int, source: QueueSource) = onMain {
         if (tracks.isEmpty()) return@onMain
@@ -567,6 +569,7 @@ class PlayerControllerImpl @Inject constructor(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 crossfade.onIncomingPlaying()
+                audioRoute.onPlaybackStarted()
                 consecutiveErrors = 0
                 errorMessage = null
                 tracker.playing()

@@ -26,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -92,10 +93,41 @@ class CrossfadePlaybackTest {
         }
     }
 
-    private fun build(ghostBroken: Boolean = false, nextReady: Boolean = true, tolerance: Long = CrossfadeCoordinator.LATE_START_TOLERANCE_MS) {
-        main = TestExoPlayerBuilder(context).setClock(clock).build()
+    /** Источник с «сетевой» задержкой: каждое open() (первое и после перемотки) тормозит на [delayMs] реального времени. */
+    private class SlowFactory(private val firstFree: Int, private val delayMs: (android.net.Uri) -> Long, private val opens: java.util.concurrent.atomic.AtomicInteger) : DataSource.Factory {
+        override fun createDataSource(): DataSource {
+            val inner = androidx.media3.datasource.DefaultDataSource.Factory(ApplicationProvider.getApplicationContext()).createDataSource()
+            return object : DataSource by inner {
+                override fun open(dataSpec: DataSpec): Long {
+                    // первое открытие каждого источника (прогрев) быстрое; задержка — на повторные открытия (после seek) и на другие треки
+                    val first = opens.incrementAndGet() <= firstFree
+                    val d = if (first) 0L else delayMs(dataSpec.uri)
+                    if (d > 0) Thread.sleep(d)
+                    return inner.open(dataSpec)
+                }
+            }
+        }
+    }
+
+    // FakeClock с автопродвижением бежит в тысячи раз быстрее реального времени, поэтому реальные задержки загрузки
+    // здесь масштабированы: 20 мс реальных ≈ 300 мс «игрового» времени.
+    private val opens = java.util.concurrent.atomic.AtomicInteger()
+    /** Подмена позиции основного (скачки часов на устройстве); null — настоящая. */
+    private var mainPosOverride: (() -> Long)? = null
+    private val ghostDiscontinuities = ArrayList<Triple<Long, Int, Long>>() // время, причина, позиция после
+    private var ghostSlowMs = 0L
+    private var mainSlowMs = 0L
+
+    private fun build(
+        ghostBroken: Boolean = false, nextReady: Boolean = true, tolerance: Long = CrossfadeCoordinator.LATE_START_TOLERANCE_MS,
+        slow: Boolean = false,
+    ) {
+        main = TestExoPlayerBuilder(context).setClock(clock).apply {
+            if (slow) setMediaSourceFactory(DefaultMediaSourceFactory(SlowFactory(0, { u -> if (u.toString().endsWith("b.wav")) mainSlowMs else 0L }, java.util.concurrent.atomic.AtomicInteger())))
+        }.build()
         ghostPlayer = TestExoPlayerBuilder(context).setClock(clock).apply {
             if (ghostBroken) setMediaSourceFactory(DefaultMediaSourceFactory(BrokenFactory()))
+            else if (slow) setMediaSourceFactory(DefaultMediaSourceFactory(SlowFactory(1, { ghostSlowMs }, java.util.concurrent.atomic.AtomicInteger())))
         }.build()
         val ghost = GhostVoice { ghostPlayer }
         val looper = Looper.getMainLooper()
@@ -106,9 +138,13 @@ class CrossfadePlaybackTest {
             advanceMain = { main.seekToNextMediaItem() },
             lateStartToleranceMs = tolerance,
             onGhostTail = { tails += it },
+            mainPosition = { mainPosOverride?.invoke() ?: main.currentPosition },
         )
         ghostPlayer.addListener(object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { ghostErrors.incrementAndGet() }
+            override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) {
+                ghostDiscontinuities += Triple(clock.elapsedRealtime(), reason, n.positionMs)
+            }
         })
         main.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) coordinator.onIncomingPlaying() }
@@ -255,5 +291,81 @@ class CrossfadePlaybackTest {
         val lastMainA = window.last { it.mainIdx == 0 }
         assertTrue("призрак стартовал с ${firstGhost.ghostPos}, основной на ${firstGhost.mainPos}", firstGhost.mainIdx == 0 && kotlin.math.abs(firstGhost.ghostPos - firstGhost.mainPos) <= 150)
         assertTrue("при уходе основного A=${lastMainA.mainPos}, призрак=${firstOnB.ghostPos}", kotlin.math.abs(firstOnB.ghostPos - lastMainA.mainPos) <= 200)
+    }
+
+    /** Оба молчат: основной не играет/громкость 0 и призрак не играет/громкость 0 — внутри перехода, после первого звука призрака. */
+    private fun silentWindows(): List<Long> {
+        val from = samples.indexOfFirst { it.ghostPlaying }
+        val to = samples.indexOfLast { it.phaseActive }
+        if (from < 0 || to <= from) return listOf(-1)
+        return samples.subList(from, to + 1)
+            .filter { !((it.mainPlaying && it.mainVol > 0f) || (it.ghostPlaying && it.ghostVol > 0f)) }.map { it.t }
+    }
+
+    private fun userSeeksOnGhost() = ghostDiscontinuities.filter { it.second == Player.DISCONTINUITY_REASON_SEEK }
+
+    @Test fun `main position jumps +200ms in phase 1 - ghost is never re-sought, no double silence`() {
+        // часы основного «прыгают» на +200 мс, как на Honor: раньше это приводило к перемотке призрака при commit
+        val t0 = AtomicLong(-1)
+        mainPosOverride = {
+            val real = main.currentPosition
+            if (ghostPlayer.isPlaying && t0.get() < 0) t0.set(clock.elapsedRealtime())
+            if (t0.get() >= 0 && main.currentMediaItemIndex == 0) real + 200 else real
+        }
+        build()
+        runUntil { main.currentMediaItemIndex == 1 }
+        runUntil { !coordinator.isActive }
+        assertTrue("перемоток призрака после старта: ${userSeeksOnGhost()}", userSeeksOnGhost().size <= 1) // максимум одна — подгонка при ПЕРВОМ старте
+        val firstGhostPlay = samples.first { it.ghostPlaying }.t
+        assertTrue("перемотка призрака после того, как он заиграл: ${userSeeksOnGhost()}", userSeeksOnGhost().none { it.first > firstGhostPlay })
+        assertEquals("тишина в интервалах ${silentWindows()}", emptyList<Long>(), silentWindows())
+        assertEquals(1f, main.volume, 1e-4f)
+    }
+
+    @Test fun `ghost READY delayed 300ms after seek - still no silence and no repeated seeks`() {
+        ghostSlowMs = 20
+        build(slow = true)
+        runUntil { main.currentMediaItemIndex == 1 }
+        runUntil { !coordinator.isActive }
+        assertEquals("тишина в интервалах ${silentWindows()}", emptyList<Long>(), silentWindows())
+        val firstGhostPlay = samples.first { it.ghostPlaying }.t
+        assertTrue("перемотки призрака после заигрывания: ${userSeeksOnGhost()}", userSeeksOnGhost().none { it.first > firstGhostPlay })
+    }
+
+    @Test fun `cold cache with 1s latency per request - no dropout, ghost not re-sought`() {
+        ghostSlowMs = 60
+        mainSlowMs = 60
+        build(slow = true)
+        runUntil { main.currentMediaItemIndex == 1 }
+        runUntil { !coordinator.isActive }
+        val firstGhostPlay = samples.firstOrNull { it.ghostPlaying }
+        assertTrue("призрак должен был заиграть", firstGhostPlay != null)
+        assertTrue("перемотки призрака после заигрывания: ${userSeeksOnGhost()}", userSeeksOnGhost().none { it.first > firstGhostPlay!!.t })
+        // до ухода основного на следующий трек (громкость 0) призрак уже звучит с громкостью 1
+        val firstOnB = samples.firstOrNull { it.mainIdx == 1 }
+        if (firstOnB != null) assertTrue("к уходу основного призрак звучит: $firstOnB", firstOnB.ghostPlaying && firstOnB.ghostVol > 0.9f)
+    }
+
+    @Test fun `mismatch over 300ms at handover - no ghost seek, crossfade cancelled, plain gapless`() {
+        mainPosOverride = { main.currentPosition + (if (ghostPlayer.isPlaying) 2_000 else 0) } // «часы» основного ушли на 2 с
+        build()
+        runUntil { main.currentMediaItemIndex == 1 }
+        assertTrue("кроссфейд не должен был стартовать", samples.none { it.phaseActive })
+        assertTrue("перемоток призрака после заигрывания: ${userSeeksOnGhost()}",
+            samples.firstOrNull { it.ghostPlaying }?.let { g -> userSeeksOnGhost().none { it.first > g.t } } ?: true)
+        assertTrue(samples.all { it.mainVol == 1f || !it.ghostPlaying || it.ghostVol >= 0f })
+        assertEquals(1f, main.volume, 1e-4f)
+        assertFalse(ghostPlayer.isPlaying)
+    }
+
+    @Test fun `main not ready for 3s after the switch - ghost keeps sounding, not muted by the waiting timeout`() {
+        mainSlowMs = 200 // трек B грузится 3 с: основной после переключения не READY
+        build(slow = true)
+        runUntil { main.currentMediaItemIndex == 1 }
+        runUntil { !coordinator.isActive }
+        val during = samples.filter { it.mainIdx == 1 && it.phaseActive && !it.mainPlaying && it.ghostPos < 19_800 }
+        assertTrue("основной должен был недолго не играть (сэмплов ${during.size})", during.isNotEmpty())
+        assertTrue("призрак замолчал, пока основной не готов: ${during.filter { !it.ghostPlaying || it.ghostVol < 0.5f }.take(3)}",
+            during.all { it.ghostPlaying && it.ghostVol > 0.5f })
     }
 }

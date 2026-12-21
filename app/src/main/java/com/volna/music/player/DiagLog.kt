@@ -8,6 +8,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import java.io.File
@@ -40,9 +41,36 @@ object DiagLog {
         write("W", tag, if (t != null) "$msg [${t.javaClass.simpleName}: ${t.message}]" else msg)
     }
 
+    /** Последние строки журнала в памяти (с временем): контекст для [markDropout] — работает и до [init], и в тестах. */
+    private const val RECENT_MAX = 600
+    private val recent = ArrayDeque<Pair<Long, String>>()
+    @Volatile internal var nowMs: () -> Long = System::currentTimeMillis
+
+    /**
+     * Метка «пользователь услышал обрыв»: заметная строка + последние [CONTEXT_MS] мс журнала (в т.ч. «Beat»-пульс),
+     * чтобы при разборе не искать момент по времени. Возвращает записанные строки (для тестов).
+     */
+    fun markDropout(): List<String> {
+        val now = nowMs()
+        val context = synchronized(recent) { recent.filter { it.first >= now - CONTEXT_MS }.map { it.second } }
+        val out = ArrayList<String>()
+        out += "=== ПОЛЬЗОВАТЕЛЬ: ПРЕРВАЛОСЬ ==="
+        out += "--- контекст за последние ${CONTEXT_MS / 1000} с (${context.size} строк) ---"
+        out += context
+        out += "--- конец контекста ---"
+        out.forEach { w("Mark", it) }
+        return out
+    }
+
+    private const val CONTEXT_MS = 3_000L
+
     private fun write(level: String, tag: String, msg: String) {
-        val f = file ?: return
         val line = "${fmt.get()!!.format(Date())} $level/$tag: $msg\n"
+        if (tag != "Mark") synchronized(recent) {
+            recent.addLast(nowMs() to line.trimEnd())
+            while (recent.size > RECENT_MAX) recent.removeFirst()
+        }
+        val f = file ?: return
         io.execute {
             runCatching {
                 if (f.length() > MAX_BYTES) {
@@ -114,6 +142,15 @@ object DiagLog {
 
         override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) =
             w("Player", "${eventTime.at()} ошибка аудиокодека", audioCodecError)
+
+        override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) =
+            log(eventTime, "звук пошёл (onAudioPositionAdvancing), старт вывода=${playoutStartSystemTimeMs}")
+
+        override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) =
+            log(eventTime, "AudioTrack создан: ${audioTrackConfig.sampleRate}Гц enc=${audioTrackConfig.encoding} offload=${audioTrackConfig.offload} tunneling=${audioTrackConfig.tunneling} буфер=${audioTrackConfig.bufferSize}")
+
+        override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) =
+            log(eventTime, "AudioTrack освобождён: ${audioTrackConfig.sampleRate}Гц")
 
         override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) =
             log(eventTime, "audioSessionId=$audioSessionId")
