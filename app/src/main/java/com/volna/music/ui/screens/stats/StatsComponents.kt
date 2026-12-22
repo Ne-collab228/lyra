@@ -73,7 +73,7 @@ import com.volna.music.ui.theme.Motion
 private val Sun = Color(0xFFFFC045)
 private val Pink = Color(0xFFFF5FA2)
 private val CardShape = RoundedCornerShape(28.dp)
-private val TnumStyle = TextStyle(fontFeatureSettings = "tnum")
+private val TnumStyle = TextStyle(fontFamily = com.volna.music.ui.theme.Manrope, fontFeatureSettings = "tnum")
 
 // ───────────── Переключатель периода ─────────────
 
@@ -191,7 +191,7 @@ fun ActivityChart(
     val maxMs = (buckets.maxOfOrNull { it.playedMs } ?: 0L).coerceAtLeast(1L)
     val n = buckets.size
     val labelStep = when { n <= 12 -> 1; n <= 16 -> 2; else -> 5 }
-    val labelStyle = remember(labelColor) { TextStyle(color = labelColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+    val labelStyle = remember(labelColor) { TextStyle(fontFamily = com.volna.music.ui.theme.Manrope, color = labelColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
     val sel = animateFloatAsState(selected?.toFloat() ?: -1f, tween(Motion.Short), label = "chartSel")
     Canvas(
         modifier.fillMaxWidth().height(height)

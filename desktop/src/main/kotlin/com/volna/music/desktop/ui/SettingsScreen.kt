@@ -113,6 +113,13 @@ fun DesktopSettingsScreen() {
             }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
+                if (com.volna.music.desktop.RenderMode.safeMode) {
+                    var reset by remember { mutableStateOf(false) }
+                    Divider()
+                    Row2("Эффекты выключены", if (reset) "Размытие и анимированный фон включатся при следующем запуске" else "Прошлый запуск закончился сбоем в графике. Можно попробовать снова.") {
+                        OutlinedButton(enabled = !reset, onClick = { com.volna.music.desktop.RenderMode.resetSafeMode(); reset = true }) { Text("Включить снова") }
+                    }
+                }
             }
             Group("Данные") {
                 Row2("«Моя волна»", "Сбросить всё, что Lyra узнала о ваших вкусах") { OutlinedButton(onClick = { dialog = "resetWave" }) { Text("Сбросить") } }

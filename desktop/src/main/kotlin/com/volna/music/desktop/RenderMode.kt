@@ -9,12 +9,24 @@ import java.nio.file.Path
  *  - Windows с видеокартой: SDK_INT = 33 (всё включено).
  *  - Программное рисование, не Windows или прошлый запуск закончился падением на старте: SDK_INT = 30 (эффекты выключены).
  * Защита от падений: перед первым кадром пишем файл render.pending и удаляем его через 8 секунд работы.
- * Если файл остался с прошлого раза, значит JVM упала в графике, и дальше эффекты отключены навсегда (render.safe).
+ * Если файл остался с прошлого раза, значит JVM упала в графике, и эффекты отключаются (render.safe, внутри версия приложения).
+ * Обычный выход (даже в первые секунды) файл render.pending убирает. Безопасный режим повторно пробуется после обновления
+ * приложения и по кнопке в настройках.
  * Принудительно: -Dlyra.effects=on|off.
  */
 object RenderMode {
     private val pending: Path get() = AppPaths.dataDir.resolve("render.pending")
     private val safe: Path get() = AppPaths.dataDir.resolve("render.safe")
+    private val VERSION: String get() = com.volna.music.BuildConfig.VERSION_NAME
+
+    /** Эффекты выключены из-за сбоя графики на прошлом запуске. */
+    val safeMode: Boolean get() = Files.exists(safe)
+
+    /** Из настроек: снять безопасный режим, эффекты будут пробоваться при следующем запуске. */
+    fun resetSafeMode() { runCatching { Files.deleteIfExists(safe) } }
+
+    /** Нормальный выход: сбоя графики не было, даже если приложение проработало меньше 8 секунд. */
+    fun onExit() { runCatching { Files.deleteIfExists(pending) } }
 
     fun choose() {
         val forced = System.getProperty("lyra.effects")
@@ -23,7 +35,11 @@ object RenderMode {
         var crashed = false
         runCatching {
             Files.createDirectories(AppPaths.dataDir)
-            if (Files.exists(pending)) { Files.deleteIfExists(pending); Files.createFile(safe); crashed = true }
+            if (Files.exists(pending)) { Files.deleteIfExists(pending); Files.writeString(safe, VERSION); crashed = true }
+            // обновление приложения: даём эффектам ещё одну попытку
+            else if (Files.exists(safe) && runCatching { Files.readString(safe).trim() }.getOrDefault("") != VERSION) {
+                Files.deleteIfExists(safe); AppLog.i("Lyra", "Версия изменилась: безопасный режим графики сброшен, пробуем эффекты снова")
+            }
         }
         val effects = when (forced) {
             "on" -> true

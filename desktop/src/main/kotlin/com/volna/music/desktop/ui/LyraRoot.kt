@@ -89,6 +89,7 @@ import com.volna.music.ui.theme.Motion
 import com.volna.music.ui.theme.VolnaTheme
 import com.volna.music.ui.theme.volna
 import kotlinx.coroutines.flow.StateFlow
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -113,6 +114,19 @@ private class WindowLifecycleOwner : androidx.lifecycle.LifecycleOwner {
     fun setActive(active: Boolean) {
         registry.currentState = if (active) androidx.lifecycle.Lifecycle.State.RESUMED else androidx.lifecycle.Lifecycle.State.CREATED
     }
+}
+
+private class ScreenStoreOwner : ViewModelStoreOwner {
+    override val viewModelStore = ViewModelStore()
+}
+
+/** Хранилища ViewModel экранов стека: свой на каждый экран, очищается, когда экран вышел из стека «назад». */
+private class ScreenStores {
+    private val owners = HashMap<String, ScreenStoreOwner>()
+    fun ownerFor(id: String): ViewModelStoreOwner = owners.getOrPut(id) { ScreenStoreOwner() }
+    fun retain(alive: Set<String>): List<String> = owners.keys.filter { it !in alive }
+    fun clear(id: String) { owners.remove(id)?.viewModelStore?.clear() }
+    fun has(id: String) = id in owners
 }
 
 private class WindowViewModelStoreOwner : ViewModelStoreOwner {
@@ -312,6 +326,19 @@ private fun OfflineBanner() {
 private fun NavContent(nav: AppNavState, modifier: Modifier = Modifier) {
     val holder = rememberSaveableStateHolder()
     val key = ScreenKey(nav.tab, nav.depth, nav.top)
+    val stores = remember { ScreenStores() }
+    // ViewModel экрана (artist:<id> и т.п.) очищаются, когда экран ушёл из стека; пауза даёт доиграть анимацию ухода
+    LaunchedEffect(nav) {
+        snapshotFlow { Tab.entries.flatMap { t -> nav.stack(t).mapIndexed { i, r -> ScreenKey(t, i + 1, r).id } }.toSet() }
+            .collect { alive ->
+                val stale = stores.retain(alive).filter { it.split("/").getOrNull(2) != "root" }
+                if (stale.isNotEmpty()) launch {
+                    kotlinx.coroutines.delay(800)
+                    val nowAlive = Tab.entries.flatMap { t -> nav.stack(t).mapIndexed { i, r -> ScreenKey(t, i + 1, r).id } }.toSet() + key.id
+                    stale.filter { it !in nowAlive }.forEach { stores.clear(it) }
+                }
+            }
+    }
     AnimatedContent(
         targetState = key, modifier = modifier,
         transitionSpec = {
@@ -322,7 +349,11 @@ private fun NavContent(nav: AppNavState, modifier: Modifier = Modifier) {
         },
         label = "nav",
     ) { k ->
-        holder.SaveableStateProvider(k.id) { Box(Modifier.fillMaxSize()) { Screen(k, nav) } }
+        holder.SaveableStateProvider(k.id) {
+            Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(androidx.hilt.lifecycle.viewmodel.compose.LocalScreenViewModelStoreOwner provides (if (k.route != null) stores.ownerFor(k.id) else null)) { Screen(k, nav) }
+            }
+        }
     }
 }
 
