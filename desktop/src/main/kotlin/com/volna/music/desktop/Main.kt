@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.platform.interceptPlatformTextInput
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.platform.PlatformTextInputSession
 import androidx.compose.ui.window.Tray
 import com.volna.music.desktop.ui.DesktopShortcuts
 import androidx.compose.runtime.snapshotFlow
@@ -33,6 +36,14 @@ import kotlinx.coroutines.flow.debounce
 import java.awt.Dimension
 import kotlin.system.exitProcess
 
+/** Считает активные сессии ввода текста (поле с фокусом), чтобы горячие клавиши не мешали набору. */
+private val textInputCounter = object : PlatformTextInputInterceptor {
+    override suspend fun interceptStartInputMethod(request: PlatformTextInputMethodRequest, nextHandler: PlatformTextInputSession): Nothing {
+        DesktopShortcuts.textInputs.incrementAndGet()
+        try { nextHandler.startInputMethod(request) } finally { DesktopShortcuts.textInputs.decrementAndGet() }
+    }
+}
+
 /** Страховка выхода: если сохранение или закрытие зависло, процесс всё равно завершается. */
 private fun startExitWatchdog() {
     Thread({
@@ -43,7 +54,11 @@ private fun startExitWatchdog() {
 }
 
 @OptIn(FlowPreview::class, ExperimentalComposeUiApi::class)
-fun main() {
+fun main(args: Array<String>) {
+    // проверка установленной копии без окна: см. SelfTest; вызывается установочным тестом на CI
+    if ("--self-test" in args) exitProcess(SelfTest.run())
+    // просьба завершить работающую копию (установщик перед обновлением): до захвата блокировки единственного экземпляра
+    if ("--quit" in args) { com.volna.music.desktop.platform.requestRunningInstanceExit(AppPaths.dataDir); exitProcess(0) }
     AppLog.init(AppPaths.logsDir)
     // распаковка нативных библиотек FFmpeg — в папку данных приложения, а не в %TEMP%
     System.setProperty("org.bytedeco.javacpp.cachedir", java.io.File(AppPaths.dataDir.toFile(), "natives").absolutePath)
@@ -55,6 +70,8 @@ fun main() {
         AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
         exitProcess(0)
     }
+    // остатки прошлого входа (папка профиля Edge и т.п.) убираются при старте
+    com.volna.music.desktop.platform.cleanupLoginLeftovers(AppPaths.dataDir, AppLog.logger)
     com.volna.music.ui.Features.downloads = false
     RenderMode.choose()
     AppLog.i("Lyra", "Создаю контейнер")
@@ -77,6 +94,8 @@ fun main() {
         // выход: окно закрывается сразу, данные сохраняются после, а процесс завершается не позже чем через ~3 с
         val quit = remember { { WindowPrefs.save(WindowPrefs.of(state)); startExitWatchdog(); exiting = true } }
         if (exiting) { LaunchedEffect(Unit) { exitApplication() }; return@application }
+        // просьба завершить копию (Lyra.exe --quit, установщик): сохранить и выйти, даже если окно спрятано в трее
+        LaunchedEffect(Unit) { instance.onExitRequest { quit() } }
         val windowActive = visible && !state.isMinimized && !com.volna.music.desktop.debug.AutoDriver.forceInactive
         DesktopShortcuts.closeToTray = remember { com.volna.music.desktop.di.DesktopPrefs(container.context).closeToTray }
         val trayOk = remember { androidx.compose.ui.window.isTraySupported }
@@ -122,10 +141,7 @@ fun main() {
                 }
             }
             // пока в поле ввода идёт набор текста, пробел и Ctrl+стрелки/Ctrl+L остаются обычными клавишами текста
-            Box(Modifier.fillMaxSize().interceptPlatformTextInput { request, next ->
-                DesktopShortcuts.textInputs.incrementAndGet()
-                try { next.startInputMethod(request) } finally { DesktopShortcuts.textInputs.decrementAndGet() }
-            }) { LyraRoot(container, back, windowActive) }
+            InterceptPlatformTextInput(textInputCounter) { LyraRoot(container, back, windowActive) }
         }
     }
     container.close()

@@ -112,6 +112,48 @@ class SingleInstanceTest {
         } finally { dir.toFile().deleteRecursively() }
     }
 
+    @Test fun exitRequestReachesRunningInstance_andNoInstanceMeansFalse() {
+        val dir = Files.createTempDirectory("lyra-inst")
+        try {
+            assertFalse("копии нет", requestRunningInstanceExit(dir))
+            val first = acquireSingleInstance(dir)
+            val latch = CountDownLatch(1); first.onExitRequest { latch.countDown() }
+            assertTrue(requestRunningInstanceExit(dir))
+            assertTrue("запрос выхода должен дойти", latch.await(5, TimeUnit.SECONDS)); first.close()
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun exitRequestBeforeHandlerIsNotLost() {
+        val dir = Files.createTempDirectory("lyra-inst")
+        try {
+            val first = acquireSingleInstance(dir)
+            assertTrue(requestRunningInstanceExit(dir)); Thread.sleep(300)
+            val latch = CountDownLatch(1); first.onExitRequest { latch.countDown() }
+            assertTrue(latch.await(3, TimeUnit.SECONDS)); first.close()
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun wrongTokenExitIsIgnored() {
+        val dir = Files.createTempDirectory("lyra-inst")
+        try {
+            val first = acquireSingleInstance(dir)
+            val latch = CountDownLatch(1); first.onExitRequest { latch.countDown() }
+            val port = Files.readAllLines(dir.resolve("instance.port"))[0].trim().toInt()
+            java.net.Socket("127.0.0.1", port).use { it.getOutputStream().apply { write("EXIT wrong\n".toByteArray()); flush() } }
+            assertFalse(latch.await(1, TimeUnit.SECONDS)); first.close()
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun cleanupLoginLeftoversRemovesProfile() {
+        val dir = Files.createTempDirectory("lyra-clean")
+        try {
+            val p = dir.resolve("login-profile/Default"); Files.createDirectories(p); Files.writeString(p.resolve("Cookies"), "x")
+            cleanupLoginLeftovers(dir) {}
+            assertFalse(Files.exists(dir.resolve("login-profile")))
+            cleanupLoginLeftovers(dir) {} // повторный вызов без профиля безопасен
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
     @Test fun wrongTokenIsIgnored() {
         val dir = Files.createTempDirectory("lyra-inst")
         try {

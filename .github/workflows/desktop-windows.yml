@@ -14,6 +14,7 @@ on:
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
       - 'scripts/build-desktop.ps1'
+      - 'scripts/patch-launcher-manifest.ps1'
       - '.github/workflows/desktop-windows.yml'
   workflow_dispatch:
 
@@ -60,17 +61,40 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Установщик
+        id: installer
         shell: pwsh
         run: ./scripts/build-desktop.ps1 -Stage Installer
 
       # windows-latest — Windows Server, не Windows 11: ключ -AllowOldWindows передаёт установщику /ALLOWOLDWINDOWS=1
       # (только для CI, у пользователей проверка «нужна Windows 11» остаётся включённой).
-      - name: Проверка установки
+      - name: Проверка установки, обычная папка
+        id: smoke_ascii
         shell: pwsh
-        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Ascii
+
+      # установка, обновление и удаление не должны трогать чужие файлы в выбранной папке
+      - name: Проверка установки, чужие файлы в папке
+        id: smoke_foreign
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Foreign
+
+      # символы вне ASCII, но в системной кодовой странице: доказывает, что дело именно в непредставимых символах
+      - name: Проверка установки, символы кодовой страницы 1252
+        id: smoke_latin1
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Latin1
+
+      # отдельным шагом, чтобы провал с кириллицей в пути не скрывал результат обычной установки и наоборот
+      - name: Проверка установки, кириллица и пробелы в путях
+        id: smoke_cyrillic
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Cyrillic
 
       - name: Артефакт — установщик
-        if: success()
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Lyra-Setup

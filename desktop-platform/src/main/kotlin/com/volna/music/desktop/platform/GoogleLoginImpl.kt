@@ -74,7 +74,13 @@ private val SIGNING = listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"
 internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Unit, private val cfg: LoginConfig) : GoogleLogin {
     private val profileDir: Path = dataDir.resolve("login-profile")
 
-    override suspend fun login(onStatus: (LoginStatus) -> Unit): LoginResult {
+    /**
+     * Безопасно вызывать из потока интерфейса: вся работа (запуск браузера, ожидание, закрытие, удаление профиля) идёт на Dispatchers.IO.
+     * [onStatus] вызывается из потока IO.
+     */
+    override suspend fun login(onStatus: (LoginStatus) -> Unit): LoginResult = withContext(Dispatchers.IO) { loginOnIo(onStatus) }
+
+    private suspend fun loginOnIo(onStatus: (LoginStatus) -> Unit): LoginResult {
         onStatus(LoginStatus.OpeningBrowser)
         val browser = cfg.browsers().firstOrNull { Files.isRegularFile(it) }
             ?: return LoginResult.Failed("no_browser", "Не найден Microsoft Edge или Google Chrome. Установите один из них или вставьте cookie вручную.")

@@ -32,11 +32,34 @@ enum class MediaCommand { PLAY, PAUSE, TOGGLE, NEXT, PREVIOUS, STOP }
 interface MediaControls : AutoCloseable { val commands: SharedFlow<MediaCommand>; fun update(now: NowPlaying?) }
 
 /** Second start brings the first window to front. */
-interface SingleInstance : AutoCloseable { val isPrimary: Boolean; fun onActivate(block: () -> Unit) }
+interface SingleInstance : AutoCloseable {
+    val isPrimary: Boolean
+    fun onActivate(block: () -> Unit)
+    /** Вызывается, когда другой процесс (`Lyra.exe --quit`, установщик) просит завершить работающую копию с проверкой токена. Поток слушателя, не UI. */
+    fun onExitRequest(block: () -> Unit)
+}
 
 fun createGoogleLogin(dataDir: Path, log: (String) -> Unit): GoogleLogin = BrowserGoogleLogin(dataDir, log, LoginConfig.production())
 fun createSecretStore(dataDir: Path, log: (String) -> Unit): SecretStore = createSecretStoreImpl(dataDir, log)
 fun createMediaControls(log: (String) -> Unit): MediaControls = createMediaControlsImpl(log)
 fun acquireSingleInstance(dataDir: Path): SingleInstance = FileSocketSingleInstance(dataDir)
+
+/** Просит работающую копию завершиться (для `Lyra.exe --quit` и установщика). true — запрос доставлен; копии может не быть. */
+fun requestRunningInstanceExit(dataDir: Path): Boolean = FileSocketSingleInstance.sendCommand(dataDir, "EXIT")
+
+/**
+ * Удаляет остатки прошлого входа (одноразовый профиль браузера с сессией), если процесс был убит посреди входа.
+ * Вызывать при старте приложения, до любого входа. Журнал без секретов.
+ */
+fun cleanupLoginLeftovers(dataDir: Path, log: (String) -> Unit) {
+    val dir = dataDir.resolve("login-profile")
+    if (!java.nio.file.Files.exists(dir)) return
+    repeat(5) {
+        runCatching { dir.toFile().deleteRecursively() }
+        if (!java.nio.file.Files.exists(dir)) { log("удалён остаток профиля входа от прошлого запуска"); return }
+        Thread.sleep(300)
+    }
+    log("остаток профиля входа удалить не удалось (занят процессом браузера?)")
+}
 
 internal fun isWindows(): Boolean = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)

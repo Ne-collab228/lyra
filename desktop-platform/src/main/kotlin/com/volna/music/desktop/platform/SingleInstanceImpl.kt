@@ -25,7 +25,9 @@ internal class FileSocketSingleInstance(dataDir: Path) : SingleInstance {
     private val token = HexFormat.of().formatHex(ByteArray(16).also { SecureRandom().nextBytes(it) })
     private val portFile = dataDir.resolve("instance.port")
     @Volatile private var handler: (() -> Unit)? = null
+    @Volatile private var exitHandler: (() -> Unit)? = null
     @Volatile private var pendingActivation = false
+    @Volatile private var pendingExit = false
     override val isPrimary: Boolean
 
     init {
@@ -56,7 +58,10 @@ internal class FileSocketSingleInstance(dataDir: Path) : SingleInstance {
                     s.accept().use { c ->
                         c.soTimeout = 2000
                         val got = c.getInputStream().bufferedReader().readLine()
-                        if (got == "ACTIVATE $token") fire()
+                        when (got) {
+                            "ACTIVATE $token" -> fire()
+                            "EXIT $token" -> fireExit()
+                        }
                     }
                 } catch (_: IOException) { /* сокет закрыт или клиент оборвал связь */ } catch (_: RuntimeException) { }
             }
@@ -69,27 +74,22 @@ internal class FileSocketSingleInstance(dataDir: Path) : SingleInstance {
         runCatching(h)
     }
 
-    private fun notifyPrimary(dataDir: Path) {
-        // первый экземпляр мог ещё не записать порт: ждём до ~3 с
-        repeat(30) {
-            val lines = runCatching { Files.readAllLines(portFile) }.getOrNull()
-            val port = lines?.getOrNull(0)?.trim()?.toIntOrNull()
-            val tok = lines?.getOrNull(1)?.trim()
-            if (port != null && tok != null) {
-                try {
-                    Socket(InetAddress.getLoopbackAddress(), port).use { c ->
-                        c.getOutputStream().apply { write("ACTIVATE $tok\n".toByteArray()); flush() }
-                    }
-                    return
-                } catch (_: IOException) { /* старый файл от завершившегося процесса */ }
-            }
-            Thread.sleep(100)
-        }
+    private fun fireExit() {
+        val h = exitHandler
+        if (h == null) { pendingExit = true; return }
+        runCatching(h)
     }
+
+    private fun notifyPrimary(dataDir: Path) { sendCommand(dataDir, "ACTIVATE") }
 
     override fun onActivate(block: () -> Unit) {
         handler = block
         if (pendingActivation) { pendingActivation = false; runCatching(block) }
+    }
+
+    override fun onExitRequest(block: () -> Unit) {
+        exitHandler = block
+        if (pendingExit) { pendingExit = false; runCatching(block) }
     }
 
     override fun close() {
@@ -97,5 +97,28 @@ internal class FileSocketSingleInstance(dataDir: Path) : SingleInstance {
         runCatching { if (isPrimary) Files.deleteIfExists(portFile) }
         runCatching { fileLock?.release() }
         runCatching { channel?.close() }
+    }
+
+    companion object {
+        /** Отправляет команду работающей копии; токен берётся из instance.port (файл доступен только пользователю). */
+        fun sendCommand(dataDir: Path, command: String): Boolean {
+            val portFile = dataDir.resolve("instance.port")
+            // первый экземпляр мог ещё не записать порт: ждём до ~3 с
+            repeat(30) {
+                val lines = runCatching { Files.readAllLines(portFile) }.getOrNull()
+                val port = lines?.getOrNull(0)?.trim()?.toIntOrNull()
+                val tok = lines?.getOrNull(1)?.trim()
+                if (port != null && tok != null) {
+                    try {
+                        Socket(InetAddress.getLoopbackAddress(), port).use { c ->
+                            c.getOutputStream().apply { write("$command $tok\n".toByteArray()); flush() }
+                        }
+                        return true
+                    } catch (_: IOException) { /* старый файл от завершившегося процесса */ }
+                } else if (!Files.exists(portFile) && command != "ACTIVATE") return false // копии нет: для EXIT не ждём
+                Thread.sleep(100)
+            }
+            return false
+        }
     }
 }
