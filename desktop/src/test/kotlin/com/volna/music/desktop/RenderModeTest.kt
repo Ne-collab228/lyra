@@ -69,6 +69,14 @@ class RenderModeTest {
         assertEquals(0, RenderMode.warmupFrames("SOFTWARE_FAST"))
     }
 
+    @Test fun warmupLastsBothEnoughFramesAndEnoughTime() {
+        assertTrue(RenderMode.warmupDone(frames = 0, shownMs = 0, minFrames = 0))
+        assertFalse(RenderMode.warmupDone(frames = 1440, shownMs = 9_999, minFrames = 600)) // 144 Гц: кадров хватает, времени нет
+        assertTrue(RenderMode.warmupDone(frames = 600, shownMs = 10_000, minFrames = 600))
+        assertFalse(RenderMode.warmupDone(frames = 240, shownMs = 12_000, minFrames = 600)) // медленный ПК
+        assertTrue(RenderMode.warmupDone(frames = 300, shownMs = 15_000, minFrames = 600))
+    }
+
     private fun withDir(test: (java.nio.file.Path) -> Unit) {
         val dir = Files.createTempDirectory("lyra-render")
         try { test(dir) } finally { dir.toFile().deleteRecursively() }

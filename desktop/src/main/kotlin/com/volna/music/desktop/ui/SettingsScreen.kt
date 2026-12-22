@@ -113,7 +113,9 @@ fun DesktopSettingsScreen() {
             }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
-                if (com.volna.music.desktop.RenderMode.safeMode) {
+                // запоминаем на время показа экрана: иначе после «Включить снова» строка исчезает вместе с новым пояснением
+                val showSafe = remember { com.volna.music.desktop.RenderMode.safeMode }
+                if (showSafe) {
                     var reset by remember { mutableStateOf(false) }
                     val probeFailed = remember { com.volna.music.desktop.RenderMode.probeFailed }
                     val hint = when {

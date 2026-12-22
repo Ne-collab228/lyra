@@ -220,14 +220,23 @@ object RenderMode {
     }
 
     /**
-     * Сколько кадров подряд вывести после показа окна. Замеры на AMD Radeon (Ryzen) с Direct3D 12: после запуска поток драйвера
+     * Наименьшее число кадров прогрева после показа окна (0 — прогрев не нужен), когда он заканчивается — см. [warmupDone]. Замеры на AMD Radeon (Ryzen) с Direct3D 12: после запуска поток драйвера
      * amdxc64 занимает целое ядро, пока окно не вывело достаточно кадров, после этого он засыпает насовсем. OpenGL не годится
-     * (на той же карте пропадают градиенты и полупрозрачные заливки). Кадры считаются, а не время: свёрнутое окно прогрев откладывает.
+     * (на той же карте пропадают градиенты и полупрозрачные заливки).
      */
     fun warmupFrames(renderApi: String): Int =
         System.getProperty("lyra.warmupFrames")?.toIntOrNull() ?: if (renderApi == "DIRECT3D") WARMUP_FRAMES else 0
 
     private const val WARMUP_FRAMES = 600
+    private const val WARMUP_MIN_MS = 10_000L
+    private const val WARMUP_MAX_MS = 15_000L
+
+    /**
+     * Пора ли закончить прогрев: выведено не меньше [minFrames] кадров и окно было на виду не меньше 10 с (на 144 Гц одних
+     * кадров мало), но не дольше 15 с (на слабом ПК кадры идут медленно). [shownMs] — только время видимого окна.
+     */
+    fun warmupDone(frames: Int, shownMs: Long, minFrames: Int): Boolean =
+        minFrames <= 0 || shownMs >= WARMUP_MAX_MS || (frames >= minFrames && shownMs >= WARMUP_MIN_MS)
 
     /** Приложение проработало достаточно, графика стабильна. */
     fun markStable() { runCatching { Files.deleteIfExists(pending) } }

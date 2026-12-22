@@ -142,8 +142,25 @@ fun main(args: Array<String>) {
             remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
             // прогрев Direct3D: без него поток видеодрайвера AMD занимает ядро целиком, пока интерфейс стоит на месте (см. RenderMode)
+            // Свёрнутое окно остаётся isShowing и кадры «идут» вхолостую, поэтому в свёрнутом и спрятанном виде прогрев стоит
             LaunchedEffect(Unit) {
-                repeat(RenderMode.warmupFrames(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN"))) { androidx.compose.runtime.withFrameNanos {} }
+                val minFrames = RenderMode.warmupFrames(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN"))
+                var frames = 0
+                var shownNanos = 0L
+                var previous = 0L
+                while (!RenderMode.warmupDone(frames, shownNanos / 1_000_000, minFrames)) {
+                    if (!visible || state.isMinimized) {
+                        previous = 0L
+                        kotlinx.coroutines.delay(200)
+                        continue
+                    }
+                    androidx.compose.runtime.withFrameNanos { now ->
+                        // долгий разрыв между кадрами (сон компьютера, зависание) за работу не считается
+                        if (previous != 0L) shownNanos += (now - previous).coerceAtMost(250_000_000L)
+                        previous = now
+                        frames++
+                    }
+                }
             }
             // проба графики, если её ещё не было: в фоне, чтобы не задерживать показ окна
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(3000); RenderMode.startPendingProbe() }
