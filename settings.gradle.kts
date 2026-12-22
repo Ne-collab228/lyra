@@ -32,3 +32,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "volna-music"
 include(":app")
+include(":desktop-platform")

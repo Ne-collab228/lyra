@@ -1,0 +1,184 @@
+package com.volna.music.desktop.platform
+
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class PastedCookiesTest {
+    @Test fun headerForm() {
+        assertEquals("SAPISID=abc; HSID=x", parsePastedCookies("Cookie: SAPISID=abc; HSID=x"))
+        assertEquals("SAPISID=abc; HSID=x", parsePastedCookies("  SAPISID=abc;   HSID=x ;\n"))
+    }
+    @Test fun oneBy1PerLine() { assertEquals("__Secure-3PAPISID=q; A=b", parsePastedCookies("__Secure-3PAPISID=q\nA=b")) }
+    @Test fun netscapeFile() {
+        val t = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1893456000\tSAPISID\tabc/def\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\t__Secure-1PSID\tzzz\n.example.com\tTRUE\t/\tFALSE\t0\tFOO\tbar\n"
+        assertEquals("SAPISID=abc/def; __Secure-1PSID=zzz", parsePastedCookies(t))
+    }
+    @Test fun missingSigningCookie() { assertNull(parsePastedCookies("HSID=x; SID=y")); assertNull(parsePastedCookies("")); assertNull(parsePastedCookies("SAPISID=")) }
+    @Test fun rejectsHeaderInjection() { assertEquals("SAPISID=abc", parsePastedCookies("SAPISID=abc; X=a\r\nEvil: 1; Y=b c")?.let { it.substringBefore("; X").substringBefore("; Evil") }) ; assertFalse(parsePastedCookies("SAPISID=abc; Bad Name=1; Z=ok")!!.contains("Bad")) }
+    @Test fun buildHeader() {
+        val c = listOf(BrowserCookie("A", "1", ".youtube.com", "/"), BrowserCookie("A", "2", "music.youtube.com", "/"), BrowserCookie("SAPISID", "s", ".youtube.com", "/"),
+            BrowserCookie("G", "g", ".google.com", "/"), BrowserCookie("P", "p", ".youtube.com", "/x"))
+        assertEquals("A=2; SAPISID=s", buildCookieHeader(c, "music.youtube.com"))
+        assertNull(buildCookieHeader(c.filter { it.name != "SAPISID" }, "music.youtube.com"))
+    }
+}
+
+class SecretStoreTest {
+    private fun store(dir: Path) = createSecretStore(dir, {})
+
+    @Test fun roundTrip_overwrite_delete_andAtomicLeavesNoTemp() {
+        val dir = Files.createTempDirectory("lyra-secret")
+        try {
+            val s = store(dir)
+            assertNull(s.load("session"))
+            s.save("session", "первый".toByteArray()); s.save("session", "второй".toByteArray())
+            assertArrayEquals("второй".toByteArray(), s.load("session"))
+            assertTrue(Files.list(dir.resolve("secrets")).use { l -> l.allMatch { !it.fileName.toString().endsWith(".tmp") } })
+            if (isWindows()) {
+                val raw = Files.list(dir.resolve("secrets")).use { it.toList() }.single()
+                assertFalse("на Windows файл должен быть зашифрован", String(Files.readAllBytes(raw)).contains("второй"))
+            } else {
+                assertTrue(Files.list(dir.resolve("secrets")).use { l -> l.anyMatch { "TESTONLY-NOT-ENCRYPTED" in it.fileName.toString() } })
+            }
+            s.delete("session"); assertNull(s.load("session")); s.delete("session")
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun badNamesRejected() {
+        val dir = Files.createTempDirectory("lyra-secret")
+        try { for (n in listOf("", "../x", "a/b", "a b", "x".repeat(65))) assertTrue(runCatching { store(dir).load(n) }.exceptionOrNull() is IllegalArgumentException) } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun corruptFileGivesNullOnWindows() {
+        assumeTrue(isWindows())
+        val dir = Files.createTempDirectory("lyra-secret")
+        try {
+            val s = store(dir); s.save("k", byteArrayOf(1, 2, 3))
+            Files.list(dir.resolve("secrets")).use { it.toList() }.single().let { Files.write(it, byteArrayOf(9, 9, 9)) }
+            assertNull(s.load("k"))
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun dpapiBigValueAndEmptyValue() {
+        assumeTrue(isWindows())
+        val dir = Files.createTempDirectory("lyra-secret")
+        try {
+            val s = store(dir); val big = ByteArray(200_000) { (it * 7).toByte() }
+            s.save("big", big); assertArrayEquals(big, s.load("big"))
+            s.save("empty", ByteArray(0)); assertArrayEquals(ByteArray(0), s.load("empty"))
+        } finally { dir.toFile().deleteRecursively() }
+    }
+}
+
+class SingleInstanceTest {
+    @Test fun secondStartActivatesFirst() {
+        val dir = Files.createTempDirectory("lyra-inst")
+        try {
+            val first = acquireSingleInstance(dir)
+            assertTrue(first.isPrimary)
+            val latch = CountDownLatch(1)
+            first.onActivate { latch.countDown() }
+            val second = acquireSingleInstance(dir)
+            assertFalse(second.isPrimary)
+            assertTrue("первый экземпляр должен получить активацию", latch.await(5, TimeUnit.SECONDS))
+            second.close(); first.close()
+            val third = acquireSingleInstance(dir)
+            assertTrue("после закрытия первого экземпляра новый становится основным", third.isPrimary); third.close()
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun activationBeforeHandlerIsNotLost() {
+        val dir = Files.createTempDirectory("lyra-inst")
+        try {
+            val first = acquireSingleInstance(dir)
+            acquireSingleInstance(dir).close()
+            Thread.sleep(300)
+            val latch = CountDownLatch(1)
+            first.onActivate { latch.countDown() }
+            assertTrue(latch.await(3, TimeUnit.SECONDS)); first.close()
+        } finally { dir.toFile().deleteRecursively() }
+    }
+
+    @Test fun wrongTokenIsIgnored() {
+        val dir = Files.createTempDirectory("lyra-inst")
+        try {
+            val first = acquireSingleInstance(dir)
+            val latch = CountDownLatch(1); first.onActivate { latch.countDown() }
+            val port = Files.readAllLines(dir.resolve("instance.port"))[0].trim().toInt()
+            java.net.Socket("127.0.0.1", port).use { it.getOutputStream().apply { write("ACTIVATE wrong\n".toByteArray()); flush() } }
+            assertFalse(latch.await(1, TimeUnit.SECONDS)); first.close()
+        } finally { dir.toFile().deleteRecursively() }
+    }
+}
+
+class MediaControlsTest {
+    @Test fun neverThrows_andAcceptsUpdates() {
+        val logs = mutableListOf<String>()
+        val mc = createMediaControls { logs += it }
+        val np = NowPlaying("Название", "Исполнитель", null, "https://example.com/c.jpg", true, 1000, 180_000, true, false)
+        mc.update(np); mc.update(np.copy(positionMs = 5000)); mc.update(null); mc.close()
+    }
+
+    @Test fun duplicateFromTwoSourcesIsOneCommand() = runBlocking {
+        val c = ComposedMediaControls({}, null, null)
+        val got = mutableListOf<MediaCommand>()
+        val j = launch { c.commands.collect { got += it } }
+        kotlinx.coroutines.yield()
+        c.emit(MediaCommand.NEXT); c.emit(MediaCommand.NEXT); Thread.sleep(400); c.emit(MediaCommand.NEXT); c.emit(MediaCommand.TOGGLE)
+        kotlinx.coroutines.delay(200); j.cancel()
+        assertEquals(listOf(MediaCommand.NEXT, MediaCommand.NEXT, MediaCommand.TOGGLE), got)
+    }
+
+    @Test fun helperScriptIsBundled() {
+        val s = PowerShellSmtc.SCRIPT
+        assertTrue("SystemMediaTransportControls" in s && "ButtonPressed" in s)
+        assertEquals(s.count { it == '{' }, s.count { it == '}' })
+    }
+
+    /** Только Windows (CI): клавиша «Play/Pause» должна дойти до подписчика через RegisterHotKey. */
+    @Test fun windowsMediaKeyReachesSubscriber() = runBlocking {
+        assumeTrue(isWindows())
+        val mc = createMediaControls { println("media: $it") }
+        try {
+            mc.update(NowPlaying("t", "a", null, null, true, 0, 1000, true, true))
+            Thread.sleep(500)
+            val u = com.sun.jna.Native.load("user32", KeyApi::class.java)
+            val got = kotlinx.coroutines.CompletableDeferred<MediaCommand>()
+            val j = launch { got.complete(mc.commands.first()) }
+            kotlinx.coroutines.yield()
+            fun press(vk: Int) { u.keybd_event(vk.toByte(), 0, 1, null); u.keybd_event(vk.toByte(), 0, 1 or 2, null) }
+            press(Win32MediaKeys.VK_MEDIA_PLAY_PAUSE)
+            val cmd = withTimeout(5000) { got.await() }
+            j.cancel()
+            assertEquals(MediaCommand.TOGGLE, cmd)
+        } finally { mc.close() }
+    }
+
+    /** Только Windows (CI): помощник SMTC стартует и отвечает READY либо UNSUPPORTED; приложение при этом не падает. */
+    @Test fun windowsSmtcHelperStarts() {
+        assumeTrue(isWindows())
+        val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val mc = createMediaControls { logs += it; println("media: $it") }
+        try {
+            mc.update(NowPlaying("t", "a", "al", null, true, 0, 1000, true, true))
+            val t0 = System.currentTimeMillis()
+            while (logs.none { it.startsWith("SMTC:") } && System.currentTimeMillis() - t0 < 30_000) Thread.sleep(200)
+            assertTrue("помощник SMTC не ответил: $logs", logs.any { it.startsWith("SMTC: READY") || it.startsWith("SMTC: UNSUPPORTED") })
+        } finally { mc.close() }
+    }
+}
+
+interface KeyApi : com.sun.jna.Library { fun keybd_event(vk: Byte, scan: Byte, flags: Int, extra: com.sun.jna.Pointer?) }
