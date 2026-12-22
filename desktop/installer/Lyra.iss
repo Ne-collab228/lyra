@@ -1,0 +1,195 @@
+﻿; Установщик Lyra for Windows (Inno Setup 6.3+, проверялся на 6.7).
+; Сборка:  ISCC.exe /DAppVersion=0.1.0 [/DSourceDir=...] [/DOutputDir=...] Lyra.iss
+; Результат: Lyra-Setup-<версия>.exe
+;
+; Тихая установка:     Lyra-Setup-X.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="C:\Папка" [/TASKS=desktopicon]
+; Для всех пользователей: /ALLUSERS (нужны права администратора)
+; Тихое удаление:      unins000.exe /VERYSILENT /SUPPRESSMSGBOXES [/REMOVEUSERDATA=1]  (без ключа данные пользователя остаются)
+; Только для CI: /ALLOWOLDWINDOWS=1 снимает проверку «Windows 11». У runner'а windows-latest это Windows Server;
+; обычному пользователю ключ не нужен, на Windows 10 установка без него остановится с понятным сообщением.
+
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+#ifndef SourceDir
+  ; результат :desktop:createDistributable
+  #define SourceDir "..\build\compose\binaries\main\app\Lyra"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\build\installer"
+#endif
+
+#define AppName "Lyra"
+#define AppExe "Lyra.exe"
+#define AppUserModelId "Lyra.Desktop"
+
+[Setup]
+; Не менять: по этому идентификатору установка поверх старой версии находит прежнюю.
+AppId={{4C592AD3-E7C9-4FE8-8DD4-03281DBDF12C}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher=Lyra contributors
+AppCopyright=GPL-3.0
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductName={#AppName}
+VersionInfoDescription=Установщик Lyra for Windows
+
+; Windows 11 проверяется в коде (см. InitializeSetup), чтобы для CI оставить явный ключ /ALLOWOLDWINDOWS=1.
+MinVersion=10.0
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+
+; По умолчанию — только для текущего пользователя, без прав администратора. В начале установки Inno
+; предлагает выбрать «для всех пользователей» (тогда запросит администратора), /CURRENTUSER и /ALLUSERS — для тихого режима.
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
+DefaultDirName={autopf}\{#AppName}
+UsePreviousAppDir=yes
+DisableProgramGroupPage=yes
+DisableDirPage=no
+
+; Классический мастер: приветствие, лицензия, папка, задачи, готовность, прогресс, завершение.
+DisableWelcomePage=no
+WizardStyle=modern
+LicenseFile=..\..\LICENSE
+ShowLanguageDialog=auto
+LanguageDetectionMethod=uilanguage
+
+; Установка поверх: закрыть работающую Lyra (Restart Manager + запасной вариант в коде), не перезапускать её сама.
+CloseApplications=yes
+RestartApplications=no
+
+SetupIconFile=lyra.ico
+UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayName={#AppName}
+OutputDir={#OutputDir}
+OutputBaseFilename=Lyra-Setup-{#AppVersion}
+Compression=lzma2/max
+SolidCompression=yes
+WizardResizable=no
+
+[Languages]
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+russian.NeedWindows11=Lyra for Windows работает только в Windows 11 (10.0.22000 и новее). Установка прервана.
+english.NeedWindows11=Lyra for Windows requires Windows 11 (10.0.22000 or later). Setup will now exit.
+russian.DirIsUserData=Эта папка предназначена для данных Lyra (%LOCALAPPDATA%\Lyra). Выберите другую папку для программы.
+english.DirIsUserData=This folder is used for Lyra user data (%LOCALAPPDATA%\Lyra). Please choose another folder for the program.
+russian.RemoveUserData=Удалить также данные пользователя: настройки, кэш, журналы и сохранённый вход в аккаунт (%LOCALAPPDATA%\Lyra)?%n%nЕсли нажать «Нет», они сохранятся для следующей установки.
+english.RemoveUserData=Also remove user data: settings, cache, logs and the saved account sign-in (%LOCALAPPDATA%\Lyra)?%n%nIf you choose No, they are kept for the next installation.
+
+[Tasks]
+; Ярлык в меню «Пуск» создаётся всегда ([Icons]); здесь только то, что пользователь выбирает сам.
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+; Чистая замена: файлы прошлой версии (устаревшие jar, прежняя среда выполнения) удаляются до копирования новых.
+; Данные пользователя лежат в %LOCALAPPDATA%\Lyra и сюда не входят.
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\runtime"
+
+[Files]
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon; AppUserModelID: "{#AppUserModelId}"
+
+[Run]
+; «Запустить Lyra» на последней странице (в тихом режиме не выполняется). runasoriginaluser: при установке для всех
+; пользователей программа запускается не от администратора.
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"
+
+[Code]
+const
+  // Windows 11 = 10.0.22000. GetWindowsVersion: старший байт — major, следующий — minor, младшие 16 бит — build.
+  Win11Version = $0A0055F0;
+
+function UserDataDir: String;
+begin
+  Result := ExpandConstant('{localappdata}\Lyra');
+end;
+
+function SamePath(const A, B: String): Boolean;
+begin
+  Result := CompareText(RemoveBackslashUnlessRoot(A), RemoveBackslashUnlessRoot(B)) = 0;
+end;
+
+function IsUnder(const Path, Parent: String): Boolean;
+var
+  P, R: String;
+begin
+  P := AddBackslash(Lowercase(Path));
+  R := AddBackslash(Lowercase(Parent));
+  Result := Copy(P, 1, Length(R)) = R;
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  if (GetWindowsVersion < Win11Version) and (ExpandConstant('{param:ALLOWOLDWINDOWS|0}') <> '1') then
+  begin
+    SuppressibleMsgBox(CustomMessage('NeedWindows11'), mbCriticalError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
+{ Закрыть Lyra перед заменой файлов и удалением. Сначала вежливо, затем принудительно. }
+procedure StopLyra;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1500);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  StopLyra;
+end;
+
+{ Папку программы нельзя совмещать с папкой данных: при удалении программы данные пропали бы вместе с ней. }
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Dir: String;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+  begin
+    Dir := WizardDirValue;
+    if SamePath(Dir, UserDataDir) or IsUnder(Dir, UserDataDir) or IsUnder(UserDataDir, Dir) then
+    begin
+      MsgBox(CustomMessage('DirIsUserData'), mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  StopLyra;
+end;
+
+{ Удаление данных пользователя: в обычном режиме спрашиваем (по умолчанию «Нет»), в тихом — только с /REMOVEUSERDATA=1. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Remove: Boolean;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  if UninstallSilent then
+    Remove := ExpandConstant('{param:REMOVEUSERDATA|0}') = '1'
+  else
+    Remove := MsgBox(CustomMessage('RemoveUserData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  if Remove and DirExists(UserDataDir) then
+    DelTree(UserDataDir, True, True, True);
+end;
