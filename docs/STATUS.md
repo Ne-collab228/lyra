@@ -226,5 +226,6 @@
 
 ## 22.12 — вход в Google на Windows: причина найдена
 - Симптом в 0.1.0: «Браузер закрылся сразу после запуска». Причина: Edge перезапускает сам себя, Lyra следила за первым процессом. Подробно: [docs/diagnostics/windows-login-2026-12-22.md](diagnostics/windows-login-2026-12-22.md).
-- Исправление для 0.1.1 делает Sonnet `medium` в `work/desktop-platform`, с тестом на настоящем Edge в GitHub Actions.
+- **Продолжает Claude Code на ПК пользователя (решение пользователя), в облаке над входом никто не работает.** Код начат в ветке `desktop`: `ProfileBrowser.kt`, `GoogleLoginImpl.kt`, `WindowsEdgeLoginTest.kt`.
+- Осталось: на Linux 2 теста `GoogleLoginTest` (`success_signInThenCloseWindow…`, `launcherThatExitsAtOnce…`) дают `Cancelled` вместо `Success`: после закрытия окна cookie не находятся. Проверить, что браузер успевает записать их на диск до второго запуска (профиль может освободиться раньше, чем процесс завершится). Затем тесты на настоящем Edge, установщик 0.1.1, проверка входа и звука пользователем.
 - Урок: вход проверяли только с Chromium на Linux, поэтому ошибку не увидели. Всё, что зависит от Windows, проверять на `windows-latest`.
