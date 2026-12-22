@@ -137,6 +137,15 @@ class PlayQueue(private val random: Random = Random.Default) {
         return drop
     }
 
+    /** Ближайшие [n] треков после текущего в порядке воспроизведения (без учёта повтора одного трека). */
+    fun upcoming(n: Int): List<Track> {
+        val pos = currentEntry?.let { playOrder.indexOf(it) } ?: return emptyList()
+        return playOrder.drop(pos + 1).take(n).map { it.track }
+    }
+
+    /** Индексы (в исходном порядке показа) всех вхождений трека. */
+    fun indicesOf(videoId: String): List<Int> = items.indices.filter { items[it].track.videoId == videoId }
+
     /** Убрать из ещё не сыгранной части треки по условию (дизлайк в волне). */
     fun dropUpcoming(predicate: (Track) -> Boolean) {
         val cur = currentEntry

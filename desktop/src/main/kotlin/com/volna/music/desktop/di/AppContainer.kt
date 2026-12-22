@@ -16,6 +16,7 @@ import com.volna.music.data.innertube.InnertubeMusicRepository
 import com.volna.music.data.settings.SearchHistoryStore
 import com.volna.music.data.settings.SearchHistoryStoreImpl
 import com.volna.music.data.settings.SettingsRepositoryImpl
+import com.volna.music.data.likes.LikeStateStore
 import com.volna.music.data.stats.FileStatsDao
 import com.volna.music.data.stats.ListenSink
 import com.volna.music.data.stats.StatsDao
@@ -40,7 +41,9 @@ import com.volna.music.desktop.AppPaths
 import com.volna.music.desktop.audio.AudioEngine
 import com.volna.music.desktop.audio.createAudioEngine
 import com.volna.music.desktop.data.DesktopNetworkMonitor
+import com.volna.music.desktop.data.FileWaveStore
 import com.volna.music.desktop.data.NoDownloads
+import com.volna.music.desktop.data.SafeFiles
 import com.volna.music.desktop.log.AppLog
 import com.volna.music.desktop.platform.GoogleLogin
 import com.volna.music.desktop.platform.MediaControls
@@ -50,6 +53,7 @@ import com.volna.music.desktop.platform.createMediaControls
 import com.volna.music.desktop.platform.createSecretStore
 import com.volna.music.desktop.player.DesktopPlayerController
 import com.volna.music.desktop.player.EngineAudioLevels
+import com.volna.music.desktop.player.MediaControlsBridge
 import com.volna.music.di.AppScope
 import com.volna.music.domain.AudioLevels
 import com.volna.music.domain.AuthRepository
@@ -68,7 +72,6 @@ import com.volna.music.player.QueueSnapshotStore
 import com.volna.music.player.SleepTimer
 import com.volna.music.wave.WaveConfig
 import com.volna.music.wave.WaveEngineImpl
-import com.volna.music.wave.store.InMemoryWaveStore
 import com.volna.music.wave.store.WaveStore
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -146,10 +149,12 @@ class AppContainer(
 
         // настройки
         bind<DataStore<Preferences>> {
+            val prefsFile = File(AppPaths.filesDir, "volna_ui.preferences_pb")
             PreferenceDataStoreFactory.create(
-                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                // повреждённый файл настроек откладывается в сторону (с записью в журнал), запуск идёт с настройками по умолчанию
+                corruptionHandler = ReplaceFileCorruptionHandler { e -> SafeFiles.quarantine(prefsFile, log, e); emptyPreferences() },
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-            ) { File(AppPaths.filesDir, "volna_ui.preferences_pb") }
+            ) { prefsFile }
         }
         bind<SettingsRepository> { SettingsRepositoryImpl(get(), appScope) }
         bind<SearchHistoryStore> { SearchHistoryStoreImpl(get()) }
@@ -157,13 +162,15 @@ class AppContainer(
         bind<NetworkMonitor> { DesktopNetworkMonitor(appScope) }
         bind<DownloadRepository> { NoDownloads() }
 
-        // «Волна» (профиль пока в памяти: постоянное хранилище для desktop — задача следующего этапа)
+        // «Волна»: профиль вкуса хранится в файле wave/profile.json (атомарная запись)
         bind<WaveConfig> { WaveConfig() }
-        bind<WaveStore> { InMemoryWaveStore() }
+        bind<FileWaveStore> { FileWaveStore(File(AppPaths.filesDir, "wave/profile.json"), log) }
+        bind<WaveStore> { get<FileWaveStore>() }
         bind<WaveEngine> { get<WaveEngineImpl>() }
 
         // статистика
-        bind<StatsDao> { FileStatsDao(File(AppPaths.filesDir, "stats.json")) }
+        bind<FileStatsDao> { FileStatsDao(File(AppPaths.filesDir, "stats.json"), log) }
+        bind<StatsDao> { get<FileStatsDao>() }
         bind<TrackTagsProvider> { get<WaveTrackTags>() }
         bind<ListenSink> { get<StatsRecorder>() }
         bind<StatsRepository> { StatsRepository(get(), get(), AppPaths.exportsDir) }
@@ -175,12 +182,20 @@ class AppContainer(
             DesktopPlayerController(
                 engine = audio, resolver = get(), settings = get(), bus = get(), waveEngine = get(), network = get(),
                 reporter = get(), listens = get(), likeResolver = get(), http = http, sleepTimer = get(),
-                snapshots = QueueSnapshotStore(File(AppPaths.filesDir, "player/queue.json").also { it.parentFile.mkdirs() }, json),
+                snapshots = queueStore(),
                 appScope = appScope, log = log,
+                likes = get(), onVolumeChanged = { v -> DesktopPrefs(context).volumePercent = Math.round(v * 100) },
             )
         }
         bind<PlayerController> { get<DesktopPlayerController>() }
         bind<AudioLevels> { EngineAudioLevels(audio, appScope) }
+    }
+
+    private fun queueStore(): QueueSnapshotStore {
+        val file = File(AppPaths.filesDir, "player/queue.json").also { it.parentFile.mkdirs() }
+        // повреждённый снимок очереди откладываем в сторону заранее: загрузчик Android-кода молча вернул бы пусто и затёр его
+        SafeFiles.readParsed(file, log) { json.decodeFromString(com.volna.music.player.QueueSnapshot.serializer(), it) }
+        return QueueSnapshotStore(file, json)
     }
 
     private fun alternativeStore(): AlternativeStore {
@@ -201,11 +216,14 @@ class AppContainer(
     }
 
     val player: DesktopPlayerController get() = registry.get()
+    private var mediaBridge: MediaControlsBridge? = null
     val auth: AuthRepositoryImpl get() = registry.get()
     val settings: SettingsRepository get() = registry.get()
 
     /** Первый запуск: тема «Чёрная», как в Android. Выполняется один раз. */
     fun applyFirstRunDefaults() {
+        // системная панель мультимедиа и медиа-клавиши
+        if (mediaBridge == null) mediaBridge = MediaControlsBridge(mediaControls, player)
         val prefs = DesktopPrefs(context)
         audio.setNormalization(prefs.normalize)
         prefs.output?.let { runCatching { audio.selectOutput(it) } }
@@ -222,28 +240,18 @@ class AppContainer(
     }
 
     override fun close() {
+        runCatching { mediaBridge?.close() }
         runCatching { player.close() }
         runCatching { audio.close() }
         runCatching { mediaControls.close() }
+        // дописать отложенные записи данных
+        // последние записи прослушиваний ещё в очереди рекордера: дождаться, затем сбросить файл
+        runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(3_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
+        runCatching { registry.get<FileStatsDao>().close() }
+        runCatching { registry.get<FileWaveStore>().close() }
+        runCatching { DesktopPrefs.flushAll() }
         appScope.cancel()
     }
-}
-
-/** Настройки, которых нет в общих AppSettings (только desktop): громкость, нормализация, устройство вывода. */
-class DesktopPrefs(context: Context) {
-    private val p = context.getSharedPreferences("lyra_desktop", Context.MODE_PRIVATE)
-    var normalize: Boolean
-        get() = p.getBoolean("normalize", true)
-        set(v) { p.edit().putBoolean("normalize", v).apply() }
-    var output: String?
-        get() = p.getString("output", null)
-        set(v) { p.edit().putString("output", v).apply() }
-    var closeToTray: Boolean
-        get() = p.getBoolean("close_to_tray", false)
-        set(v) { p.edit().putBoolean("close_to_tray", v).apply() }
-    var volumePercent: Int
-        get() = p.getInt("volume", 100)
-        set(v) { p.edit().putInt("volume", v).apply() }
 }
 
 /** SecretBox для файла сессии: AES-GCM, ключ (32 случайных байта) хранится в [SecretStore] (на Windows — DPAPI текущего пользователя). */

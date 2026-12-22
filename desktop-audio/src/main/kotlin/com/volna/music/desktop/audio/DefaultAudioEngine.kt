@@ -120,6 +120,9 @@ internal class DefaultAudioEngine(
         }
     }, "lyra-audio-janitor").apply { isDaemon = true; start() }
 
+    /** Загрузка нативных библиотек FFmpeg заранее: первый трек не платит за неё сотнями миллисекунд. */
+    private val warmup = Thread({ runCatching { FfmpegDecoder.preload() } }, "lyra-audio-warmup").apply { isDaemon = true; start() }
+
     private val mixer = Thread(::runMixer, "lyra-audio-mixer").apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() }
 
     // ---------------- публичный API ----------------
@@ -143,6 +146,7 @@ internal class DefaultAudioEngine(
         closed = true
         LockSupport.unpark(mixer)
         mixer.join(5000)
+        warmup.join(5000)
         for (s in liveSnapshot()) s.shutdown()
         janitorQ.offer(poison)
         janitor.join(15000)
@@ -174,8 +178,17 @@ internal class DefaultAudioEngine(
     private var swapSink = false
 
     private fun doPlay(track: EngineTrack, startMs: Long, xfadeMs: Int) {
-        release(next); next = null; nextXfFrames = 0
-        val src = newSource(track, startMs, Source.RING_FRAMES)
+        // Трек уже подготовлен как следующий (декодер открыт, данные в кольце): берём его, старт почти мгновенный
+        val prepared = next?.takeIf { it.track.id == track.id && startMs == 0L && it.error == null }
+        val src: Source
+        if (prepared != null) {
+            next = null; nextXfFrames = 0
+            prepared.fillLimitFrames = Source.RING_FRAMES
+            src = prepared
+        } else {
+            release(next); next = null; nextXfFrames = 0
+            src = newSource(track, startMs, Source.RING_FRAMES)
+        }
         idleStatus = ST_IDLE; idleError = null; idleSrcClear = false
         userPaused = false; pauseT = 1f
         val xf = min(max(xfadeMs, 0), MAX_FADE_MS) * 48
