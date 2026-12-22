@@ -104,6 +104,10 @@ fun DesktopSettingsScreen() {
                     OutlinedButton(onClick = { dialog = "output" }) { Text("Выбрать") }
                 }
             }
+            Group("Окно") {
+                var tray by remember { mutableStateOf(prefs.closeToTray) }
+                Switch2("Закрывать в трей", "Крестик сворачивает Lyra в область уведомлений, музыка продолжает играть", tray) { v -> tray = v; prefs.closeToTray = v; DesktopShortcuts.closeToTray = v }
+            }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
             }

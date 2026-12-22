@@ -88,16 +88,16 @@ fun PlayerBar(vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Un
         // управление
         Column(Modifier.weight(1.6f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = vm::toggleShuffle, enabled = track != null && !ui.isWave) {
+                TipButton("Перемешать", onClick = vm::toggleShuffle, enabled = track != null && !ui.isWave) {
                     Icon(Icons.Rounded.Shuffle, "Перемешать", tint = if (ui.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = vm::previous, enabled = track != null) { Icon(Icons.Rounded.SkipPrevious, "Предыдущий", Modifier.size(30.dp)) }
+                TipButton("Предыдущий (Ctrl+←)", onClick = vm::previous, enabled = track != null) { Icon(Icons.Rounded.SkipPrevious, "Предыдущий", Modifier.size(30.dp)) }
                 Box(
                     Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable(enabled = track != null, onClick = vm::playPause),
                     contentAlignment = Alignment.Center,
                 ) { PlayPauseIcon(playing = ui.isPlaying, tint = MaterialTheme.colorScheme.onPrimary, size = 28.dp) }
-                IconButton(onClick = vm::next, enabled = track != null) { Icon(Icons.Rounded.SkipNext, "Следующий", Modifier.size(30.dp)) }
-                IconButton(onClick = vm::cycleRepeat, enabled = track != null) {
+                TipButton("Следующий (Ctrl+→)", onClick = vm::next, enabled = track != null) { Icon(Icons.Rounded.SkipNext, "Следующий", Modifier.size(30.dp)) }
+                TipButton("Повтор", onClick = vm::cycleRepeat, enabled = track != null) {
                     Icon(
                         if (ui.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Повтор",
                         tint = if (ui.repeat != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -121,14 +121,11 @@ fun PlayerBar(vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Un
         // громкость и полный плеер
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             var lastVolume by remember { mutableStateOf(0.8f) }
-            IconButton(onClick = { if (volume > 0f) { lastVolume = volume; controller.setVolume(0f) } else controller.setVolume(lastVolume) }) {
+            TipButton("Выключить звук", onClick = { if (volume > 0f) { lastVolume = volume; controller.setVolume(0f) } else controller.setVolume(lastVolume) }) {
                 Icon(if (volume <= 0f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Громкость", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Slider(
-                value = volume, onValueChange = controller::setVolume, modifier = Modifier.width(110.dp),
-                colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary),
-            )
-            IconButton(onClick = onTogglePlayer, enabled = track != null) {
+            VolumeSlider(volume, controller::setVolume, Modifier.width(110.dp))
+            TipButton(if (playerOpen) "Свернуть плеер" else "Открыть плеер", onClick = onTogglePlayer, enabled = track != null) {
                 Icon(if (playerOpen) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp, if (playerOpen) "Свернуть плеер" else "Открыть плеер")
             }
         }
