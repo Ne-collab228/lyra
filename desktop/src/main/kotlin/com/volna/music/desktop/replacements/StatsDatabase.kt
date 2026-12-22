@@ -71,23 +71,53 @@ private data class StatsFile(
     val artistsSeen: List<ArtistSeenEntity> = emptyList(),
 )
 
-/** Статистика в одном JSON-файле (запись целиком через временный файл). Для десятков тысяч прослушиваний этого достаточно. */
-class FileStatsDao(private val file: File) : StatsDao {
+/**
+ * Статистика в одном JSON-файле. Запись атомарная ([com.volna.music.desktop.data.SafeFiles]) и отложенная: изменения
+ * копятся не дольше [saveDelayMs] и пишутся в фоне одним потоком; [flush]/[close] дописывают всё сразу.
+ * Повреждённый файл откладывается в сторону, статистика начинается заново (запуск не блокируется).
+ */
+class FileStatsDao(
+    private val file: File,
+    private val log: (String) -> Unit = {},
+    private val saveDelayMs: Long = 1_000L,
+) : StatsDao, AutoCloseable {
     private val json = Json { ignoreUnknownKeys = true }
     private val state = MutableStateFlow(load())
     private var nextEventId = state.value.waveEvents.maxOfOrNull { it.id }?.plus(1) ?: 1L
 
-    private fun load(): StatsFile = try {
-        if (file.exists()) json.decodeFromString(StatsFile.serializer(), file.readText()) else StatsFile()
-    } catch (e: Exception) { StatsFile() }
+    private val lock = Any()
+    private var dirty = false
+    private var closed = false
+    private val writer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lyra-stats-writer").apply { isDaemon = true } }
+    private var scheduled: java.util.concurrent.ScheduledFuture<*>? = null
+
+    private fun load(): StatsFile =
+        com.volna.music.desktop.data.SafeFiles.readParsed(file, log) { json.decodeFromString(StatsFile.serializer(), it) } ?: StatsFile()
 
     @Synchronized private fun update(f: (StatsFile) -> StatsFile) {
-        val next = f(state.value)
-        state.value = next
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(json.encodeToString(StatsFile.serializer(), next))
-        tmp.copyTo(file, overwrite = true); tmp.delete()
+        state.value = f(state.value)
+        synchronized(lock) {
+            dirty = true
+            if (!closed && scheduled?.isDone != false) scheduled = writer.schedule({ flush() }, saveDelayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** Записать накопленное прямо сейчас. */
+    fun flush() {
+        val snapshot: StatsFile
+        synchronized(lock) { if (!dirty) return; dirty = false; snapshot = state.value }
+        try {
+            com.volna.music.desktop.data.SafeFiles.writeAtomic(file, json.encodeToString(StatsFile.serializer(), snapshot))
+        } catch (e: Exception) {
+            synchronized(lock) { dirty = true }
+            log("статистика: не удалось записать файл (${e.javaClass.simpleName})")
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) { closed = true }
+        flush()
+        writer.shutdown()
     }
 
     override suspend fun upsertListen(entity: ListenEntity) = update { s -> s.copy(listens = (s.listens.filter { it.id != entity.id } + entity)) }

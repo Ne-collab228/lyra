@@ -117,8 +117,8 @@ internal class FfmpegDecoder(private val bytes: TrackBytes) {
             fmt = ctx
             // пробинг по небольшому объёму: быстрый старт по сети
             val opts = org.bytedeco.ffmpeg.avutil.AVDictionary(null)
-            avutil.av_dict_set(opts, "probesize", "262144", 0)
-            avutil.av_dict_set(opts, "analyzeduration", "500000", 0)
+            avutil.av_dict_set(opts, "probesize", System.getProperty("lyra.probesize") ?: "65536", 0)
+            avutil.av_dict_set(opts, "analyzeduration", System.getProperty("lyra.analyze") ?: "200000", 0)
             var r = avformat.avformat_open_input(ctx, null as String?, null, opts)
             avutil.av_dict_free(opts)
             if (r < 0) throw fail("open_input", r)
@@ -333,6 +333,14 @@ internal class FfmpegDecoder(private val bytes: TrackBytes) {
     }
 
     companion object {
+        /** Принудительно загружает нативные библиотеки (идемпотентно). */
+        fun preload() {
+            avutil.av_log_set_level(avutil.AV_LOG_QUIET)
+            avcodec.avcodec_version()
+            avformat.avformat_version()
+            swresample.swresample_version()
+        }
+
         const val OUT_RATE = 48_000
         private const val IO_BUFFER = 64 * 1024
         private const val IO_CHUNK = 64 * 1024
