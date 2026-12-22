@@ -28,6 +28,7 @@ roborazzi = "1.81.0" # модуль ui
 # desktop
 desktop-composeMultiplatform = "1.13.0"
 desktop-materialIcons = "1.7.3"
+desktop-lifecycle = "2.11.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -78,6 +79,8 @@ roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose"
 
 # desktop
 desktop-compose-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "desktop-materialIcons" }
+desktop-lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "desktop-lifecycle" }
+desktop-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "desktop-lifecycle" }
 desktop-javax-inject = { module = "javax.inject:javax.inject", version = "1" }
 desktop-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 desktop-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }

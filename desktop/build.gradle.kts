@@ -53,6 +53,15 @@ sourceSets.main {
     kotlin.exclude(notShared)
 }
 
+// Шрифты и силуэт логотипа берутся из ресурсов Android-приложения (не копируются в git), логотип окна — из docs/design/logo.
+val syncSharedResources by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("generated/shared-resources"))
+    from(rootProject.file("app/src/main/res/font")) { into("font") }
+    from(rootProject.file("app/src/main/res/drawable")) { include("ic_launcher_monochrome.xml"); into("drawable") }
+    from(rootProject.file("docs/design/logo/lyra-logo-transparent-1024.png")) { rename { "lyra-logo.png" }; into("icons") }
+}
+sourceSets.main { resources.srcDir(syncSharedResources) }
+
 dependencies {
     val cmp = libs.versions.desktop.composeMultiplatform.get()
     implementation("org.jetbrains.compose.ui:ui:$cmp")
@@ -60,6 +69,9 @@ dependencies {
     implementation("org.jetbrains.compose.material3:material3:$cmp")
     implementation("org.jetbrains.compose.desktop:desktop-jvm:$cmp")
     implementation(libs.desktop.compose.icons)
+    implementation(libs.desktop.lifecycle.viewmodel.compose)
+    implementation(libs.desktop.lifecycle.runtime.compose)
+    implementation(libs.androidx.datastore.preferences) // KMP-артефакт: на JVM берётся jvm-вариант
     implementation(libs.desktop.coroutines.core)
     implementation(libs.desktop.coroutines.swing)
     implementation(libs.kotlinx.serialization.json)

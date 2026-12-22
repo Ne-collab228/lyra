@@ -73,8 +73,15 @@ internal class FilePrefs(private val file: File) : SharedPreferences {
     }
 }
 
+/** Куда «отправляет» startActivity: настраивается приложением (буфер обмена, браузер). */
+fun interface IntentHandler { fun handle(intent: Intent) }
+
 open class Context(val filesDir: File) {
     companion object { const val MODE_PRIVATE = 0 }
+    val contentResolver = ContentResolver()
+    val packageName: String = "com.volna.music.desktop"
+    @Volatile var intentHandler: IntentHandler? = null
+    fun startActivity(intent: Intent) { intentHandler?.handle(intent.target()) }
     private val prefs = HashMap<String, FilePrefs>()
     @Synchronized fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
         prefs.getOrPut(name) { FilePrefs(File(File(filesDir, "prefs"), "$name.properties")) }
