@@ -72,6 +72,13 @@ jobs:
         shell: pwsh
         run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Ascii
 
+      # символы вне ASCII, но в системной кодовой странице: доказывает, что дело именно в непредставимых символах
+      - name: Проверка установки, символы кодовой страницы 1252
+        id: smoke_latin1
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Latin1
+
       # отдельным шагом, чтобы провал с кириллицей в пути не скрывал результат обычной установки и наоборот
       - name: Проверка установки, кириллица и пробелы в путях
         id: smoke_cyrillic

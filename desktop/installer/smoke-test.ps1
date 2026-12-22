@@ -2,26 +2,26 @@
 .SYNOPSIS
   Дымовая проверка установщика Lyra: тихая установка, запуск, установка поверх работающей программы, удаление.
 .DESCRIPTION
-  Работает и на CI (windows-latest), и локально в Windows 11. Два сценария, результаты считаются отдельно:
+  Работает и на CI (windows-latest), и локально в Windows 11. Сценарии считаются отдельно:
     Ascii    — установка в обычную папку (этот вариант получает пользователь по умолчанию), полный цикл;
-    Cyrillic — папка программы и папка данных с кириллицей и пробелами («C:\Тест Лира\Lyra»), установка, запуск, самопроверка, удаление.
+    Latin1   — символы вне ASCII, но в системной кодовой странице 1252 («C:\Café Lýra»): проверяет, что допустимые символы работают;
+    Cyrillic — кириллица и пробелы («C:\Тест Лира\Lyra»). Если системная кодовая страница кириллицу не содержит (английская Windows),
+               установщик ОБЯЗАН отказаться с понятным сообщением (лаунчер Java в такой папке не запускается); если содержит (русская Windows) — полный цикл.
   LOCALAPPDATA для запускаемых процессов подменяется на временную папку, поэтому настоящие данные Lyra не затрагиваются.
   Скриншоты и журналы кладутся в -OutDir\<сценарий>, в том числе при провале. Тихий выход программы всегда объясняется:
   код выхода, stdout и stderr, файлы hs_err, журнал приложения, записи журнала событий Windows.
 .PARAMETER Installer         Lyra-Setup-<версия>.exe
 .PARAMETER OutDir            Куда класть скриншоты и журналы
-.PARAMETER Scenario          Ascii, Cyrillic или Both (по умолчанию)
+.PARAMETER Scenario          Ascii, Latin1, Cyrillic или Both (все три, по умолчанию)
 .PARAMETER AliveSeconds      Сколько секунд программа должна непрерывно проработать с окном
 .PARAMETER AllowOldWindows   Только CI: передать установщику /ALLOWOLDWINDOWS=1 (windows-latest — это Windows Server)
-.PARAMETER RequireSelfTest   Требовать, чтобы `Lyra.exe --self-test` существовал и завершился кодом 0 (иначе только предупреждение)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Installer,
     [string]$OutDir = (Join-Path (Get-Location) 'smoke-out'),
-    [ValidateSet('Ascii', 'Cyrillic', 'Both')][string]$Scenario = 'Both',
+    [ValidateSet('Ascii', 'Latin1', 'Cyrillic', 'Both')][string]$Scenario = 'Both',
     [int]$AliveSeconds = 20,
-    [switch]$AllowOldWindows,
-    [switch]$RequireSelfTest
+    [switch]$AllowOldWindows
 )
 $ErrorActionPreference = 'Stop'
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
@@ -65,6 +65,14 @@ function Get-ShortcutTarget([string]$lnk) {
     return $null
 }
 
+# Можно ли записать путь в системной ANSI-кодовой странице без потерь (так его читает лаунчер Java).
+function Test-AnsiPath([string]$p) {
+    $cp = [Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage
+    if ($cp -eq 65001) { return $true }
+    try { $enc = [Text.Encoding]::GetEncoding($cp, [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback) } catch { return $true }
+    try { [void]$enc.GetBytes($p); return $true } catch { return $false }
+}
+
 function Run-Scenario([string]$name) {
     $failures = New-Object System.Collections.Generic.List[string]
     function Fail($t)  { Write-Host "ОШИБКА [$name]: $t" -ForegroundColor Red; $failures.Add($t) }
@@ -77,6 +85,10 @@ function Run-Scenario([string]$name) {
         $installTop = Join-Path $env:SystemDrive 'Тест Лира'
         $installDir = Join-Path $installTop 'Lyra'
         $fakeLocal  = Join-Path $root 'Данные Лира'
+    } elseif ($name -eq 'Latin1') {
+        $installTop = Join-Path $env:SystemDrive 'Café Lýra'
+        $installDir = Join-Path $installTop 'Lyra'
+        $fakeLocal  = Join-Path $root 'Dätä Ünï'
     } else {
         $installTop = Join-Path $env:SystemDrive 'LyraSmoke Test'
         $installDir = Join-Path $installTop 'Lyra'
@@ -124,6 +136,15 @@ function Run-Scenario([string]$name) {
     }
 
     try {
+        if (-not (Test-AnsiPath $installDir)) {
+            Step "[$name] путь не помещается в системную кодовую страницу ($([Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage)): установщик должен отказать"
+            $code = Run-Installer 'refuse'
+            Check ($code -ne 0) "установщик отказал (код $code)"
+            Check (-not (Test-Path -LiteralPath (Join-Path $installDir 'Lyra.exe'))) 'файлы в такую папку не скопированы'
+            $logText = Get-Content -LiteralPath (Join-Path $out 'installer-refuse.log') -Raw -ErrorAction SilentlyContinue
+            Check ($logText -match 'кодовой странице|code page') 'в журнале установщика есть объяснение про кодовую страницу'
+            return
+        }
         Step "[$name] 1. Тихая установка"
         $code = Run-Installer 'install'
         Check ($code -eq 0) "установщик завершился с кодом 0 (код $code)"
@@ -140,26 +161,28 @@ function Run-Scenario([string]$name) {
         $reg = Get-ItemProperty -Path $uninstKey -ErrorAction SilentlyContinue
         Check ($null -ne $reg -and $reg.DisplayName -eq 'Lyra') 'запись об удалении в настройках Windows (HKCU Uninstall)'
 
-        Step "[$name] 2b. Самопроверка (FFmpeg, декодирование Opus и AAC)"
+        Step "[$name] 2b. Самопроверка: нативные библиотеки FFmpeg, декодирование Opus и AAC (Lyra.exe --self-test)"
         $since = Get-Date
         $st = Start-Lyra @('--self-test') 'selftest'
-        if (-not $st.WaitForExit($(if ($RequireSelfTest) { 180000 } else { 30000 }))) {
+        if (-not $st.WaitForExit(180000)) {
             Lyra-Processes | Stop-Process -Force -ErrorAction SilentlyContinue
-            if ($RequireSelfTest) { Fail 'Lyra.exe --self-test не завершилась вовремя' } else { Warn "[$name] Lyra.exe --self-test не завершилась за 30 с (ключ, видимо, ещё не реализован)" }
+            Fail 'Lyra.exe --self-test не завершилась за 180 с'
         } else {
             $resFile = Join-Path $dataDir 'self-test.txt'
             if (Test-Path -LiteralPath $resFile) { Copy-Item -LiteralPath $resFile -Destination (Join-Path $out 'self-test.txt') -Force; Get-Content -LiteralPath $resFile | ForEach-Object { Write-Host "   $_" } }
-            if ($st.ExitCode -eq 0) { Write-Host 'ok: самопроверка прошла' }
-            else {
-                Explain-Exit $st 'selftest' $since
-                if ($RequireSelfTest) { Fail "самопроверка не пройдена (код $($st.ExitCode))" } else { Warn "[$name] самопроверка не пройдена или не реализована (код $($st.ExitCode)) — пока не обязательна" }
-            }
+            Check ($st.ExitCode -eq 0) "самопроверка прошла (код $($st.ExitCode))"
+            if ($st.ExitCode -ne 0) { Explain-Exit $st 'selftest' $since }
         }
 
         Step "[$name] 3. Запуск: процесс и окно должны продержаться $AliveSeconds с"
         Set-Content -LiteralPath $marker -Value 'данные пользователя' -Encoding UTF8
         $since = Get-Date
+        # сценарий AutoDriver приложения: пропустить приветствие, чтобы на скриншоте было главное окно (координаты «Пропустить» для окна 1024x768)
+        $driver = Join-Path $env:TEMP 'lyra-smoke-driver.txt'
+        Set-Content -LiteralPath $driver -Value @('wait 14000', 'click 784 111', 'wait 4000') -Encoding ASCII
+        $env:JAVA_TOOL_OPTIONS = "-Dlyra.driver=`"$driver`""
         $launched = Start-Lyra @() 'run'
+        $env:JAVA_TOOL_OPTIONS = $null
         $hasWindow = Wait-Until { Lyra-Window } 90
         Check $hasWindow 'у программы появилось главное окно (за 90 с)'
         if ($hasWindow) {
@@ -214,12 +237,13 @@ function Run-Scenario([string]$name) {
         $env:LOCALAPPDATA = $realLocal
         Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $installTop -Recurse -Force -ErrorAction SilentlyContinue
-    }
     foreach ($f in $failures) { $allFailures.Add("[$name] $f") }
     if ($failures.Count -eq 0) { Write-Host "`n[$name] все проверки пройдены" -ForegroundColor Green } else { Write-Host "`n[$name] провалено проверок: $($failures.Count)" -ForegroundColor Red }
+    }
 }
 
 if ($Scenario -in 'Ascii', 'Both')    { Run-Scenario 'Ascii' }
+if ($Scenario -in 'Latin1', 'Both')   { Run-Scenario 'Latin1' }
 if ($Scenario -in 'Cyrillic', 'Both') { Run-Scenario 'Cyrillic' }
 
 if ($allFailures.Count -gt 0) {

@@ -81,6 +81,9 @@ english.DirIsUserData=This folder is used for Lyra user data (%LOCALAPPDATA%\Lyr
 russian.RemoveUserData=Удалить также данные пользователя: настройки, кэш, журналы и сохранённый вход в аккаунт (%LOCALAPPDATA%\Lyra)?%n%nЕсли нажать «Нет», они сохранятся для следующей установки.
 english.RemoveUserData=Also remove user data: settings, cache, logs and the saved account sign-in (%LOCALAPPDATA%\Lyra)?%n%nIf you choose No, they are kept for the next installation.
 
+russian.DirNotAnsi=В пути «%1» есть символы, которых нет в кодовой странице этой Windows (%2). Лаунчер Java не запускается из такой папки. Выберите другую папку, например C:\Lyra.
+english.DirNotAnsi=The path "%1" contains characters that the code page of this Windows (%2) cannot represent. The Java launcher cannot start from such a folder. Please choose another folder, for example C:\Lyra.
+
 [Tasks]
 ; Ярлык в меню «Пуск» создаётся всегда ([Icons]); здесь только то, что пользователь выбирает сам.
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -130,6 +133,42 @@ begin
   Result := Copy(P, 1, Length(R)) = R;
 end;
 
+function WideCharToMultiByte(CodePage: Cardinal; Flags: Cardinal; WideStr: String; WideLen: Integer; var MultiStr: AnsiString; MultiLen: Integer; DefChar: Integer; var UsedDefault: Integer): Integer;
+  external 'WideCharToMultiByte@kernel32.dll stdcall';
+function GetACP: Cardinal;
+  external 'GetACP@kernel32.dll stdcall';
+
+{ Лаунчер Java ищет runtime через «ANSI»-функции Windows: путь с символами вне системной кодовой страницы ломает запуск
+  («could not find java.dll»). Проверено на CI: кодовая страница 1252 и кириллица. С кодовой страницей 1251 кириллица допустима. }
+function PathUsableByLauncher(const Path: String): Boolean;
+var
+  Buf: AnsiString;
+  Used, N: Integer;
+begin
+  Result := True;
+  try
+    if (Path = '') or (GetACP = 65001) then Exit;
+    SetLength(Buf, Length(Path) * 4 + 4);
+    Used := 0;
+    { WC_NO_BEST_FIT_CHARS: «ё» не должна молча превращаться в «e» }
+    N := WideCharToMultiByte(0, $400, Path, Length(Path), Buf, Length(Buf), 0, Used);
+    Result := (N > 0) and (Used = 0);
+  except
+    Result := True;
+  end;
+end;
+
+function DirNotAnsiText(const Path: String): String;
+begin
+  Result := FmtMessage(CustomMessage('DirNotAnsi'), [Path, IntToStr(GetACP)]);
+end;
+
+procedure InitializeWizard;
+begin
+  if not PathUsableByLauncher(WizardDirValue) then
+    WizardForm.DirEdit.Text := 'C:\Lyra';
+end;
+
 function InitializeSetup: Boolean;
 begin
   Result := True;
@@ -154,6 +193,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  if not PathUsableByLauncher(WizardDirValue) then
+  begin
+    Result := DirNotAnsiText(WizardDirValue);
+    Exit;
+  end;
   StopLyra;
 end;
 
@@ -166,6 +210,12 @@ begin
   if CurPageID = wpSelectDir then
   begin
     Dir := WizardDirValue;
+    if not PathUsableByLauncher(Dir) then
+    begin
+      MsgBox(DirNotAnsiText(Dir), mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
     if SamePath(Dir, UserDataDir) or IsUnder(Dir, UserDataDir) or IsUnder(UserDataDir, Dir) then
     begin
       MsgBox(CustomMessage('DirIsUserData'), mbError, MB_OK);

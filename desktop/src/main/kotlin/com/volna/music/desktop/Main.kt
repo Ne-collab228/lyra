@@ -29,7 +29,9 @@ import java.awt.Dimension
 import kotlin.system.exitProcess
 
 @OptIn(FlowPreview::class)
-fun main() {
+fun main(args: Array<String>) {
+    // проверка установленной копии без окна: см. SelfTest; вызывается установочным тестом на CI
+    if ("--self-test" in args) exitProcess(SelfTest.run())
     AppLog.init(AppPaths.logsDir)
     // распаковка нативных библиотек FFmpeg — в папку данных приложения, а не в %TEMP%
     System.setProperty("org.bytedeco.javacpp.cachedir", java.io.File(AppPaths.dataDir.toFile(), "natives").absolutePath)
