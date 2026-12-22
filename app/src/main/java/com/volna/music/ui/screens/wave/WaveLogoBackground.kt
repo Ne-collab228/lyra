@@ -153,7 +153,7 @@ fun WaveLogoBackground(
             // desktop: единица размера звезды — от меньшей стороны, но так, чтобы звезда целиком (с пиком баса) и лучи
             // оставались в окне; на телефоне — ширина, как раньше
             val lim = minOf(cy, 1f - cy) * h
-            val u = if (fit) minOf(minOf(w, h), 1.7f * lim) else w
+            val u = if (fit) minOf(minOf(w, h), 1.8f * lim) else w
             val swell = 1f + 0.20f * bass + 0.18f * bst + 0.03f * sin(p * 3f)
 
             // кисть единичного радиуса в начале координат; позицию и размер задаёт трансформация — без аллокаций на кадр
