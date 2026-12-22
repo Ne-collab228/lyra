@@ -60,6 +60,7 @@ class FileWaveStore(
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
     private val lock = Any()
+    @Volatile private var lastBytes = 0L
 
     /**
      * Файл другой версии не должен считаться повреждённым: неизвестные поля игнорируются, отсутствующие берут значения по умолчанию,
@@ -84,9 +85,7 @@ class FileWaveStore(
     private val tracks = HashMap<String, TrackState>()
     private val bans = HashMap<String, Long?>()
     private val events = ArrayList<StoredEvent>()
-    private val metas = object : LinkedHashMap<String, TrackMeta>(256, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackMeta>?) = size > maxMetas
-    }
+    private val metas = LinkedHashMap<String, TrackMeta>(256, 0.75f, true)
     private val candidates = HashMap<String, Candidate>()
     private val edges = LinkedHashMap<String, Pair<Long, List<String>>>()
     private var moods: List<StoredMoodCategory> = emptyList()
@@ -98,7 +97,7 @@ class FileWaveStore(
     private val writer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lyra-wave-writer").apply { isDaemon = true } }
     private var scheduled: ScheduledFuture<*>? = null
 
-    init { SafeFiles.cleanStaleTemps(file); load() }
+    init { SafeFiles.cleanStaleTemps(file); load(); lastBytes = file.length() }
 
     private fun load() {
         val dto = SafeFiles.readParsed(file, log) { parseTolerant(it) } ?: return
@@ -120,9 +119,12 @@ class FileWaveStore(
         }
     }
 
+    /** Файл переписывается целиком, поэтому чем он больше, тем реже: +1 с на каждые 500 КБ, не больше 20 с (close() и flush() пишут сразу). */
+    private fun writeDelayMs(): Long = (saveDelayMs + (lastBytes / 500_000) * 1_000L).coerceAtMost(maxOf(saveDelayMs, 20_000L))
+
     private fun touch() {
         dirty = true
-        if (!closed && scheduled?.isDone != false) scheduled = writer.schedule({ flush() }, saveDelayMs, TimeUnit.MILLISECONDS)
+        if (!closed && scheduled?.isDone != false) scheduled = writer.schedule({ flush() }, writeDelayMs(), TimeUnit.MILLISECONDS)
     }
 
     private fun snapshot(): FileDto = FileDto(
@@ -146,9 +148,9 @@ class FileWaveStore(
             dirty = false
             text = json.encodeToString(FileDto.serializer(), snapshot())
         }
-        try { SafeFiles.writeAtomic(file, text) } catch (e: Exception) {
-            synchronized(lock) { dirty = true }
-            log("волна: не удалось записать профиль (${e.javaClass.simpleName})")
+        try { SafeFiles.writeAtomic(file, text); lastBytes = text.length.toLong() } catch (e: Exception) {
+            synchronized(lock) { dirty = true; if (!closed) scheduled = writer.schedule({ flush() }, 5_000, TimeUnit.MILLISECONDS) }
+            log("волна: не удалось записать профиль (${e.javaClass.simpleName}), повторю через 5 с")
         }
     }
 
@@ -182,7 +184,24 @@ class FileWaveStore(
 
     override suspend fun saveMetas(metas: Collection<TrackMeta>) = synchronized(lock) {
         for (m in metas) this.metas[m.videoId] = m
+        trimMetas()
         if (metas.isNotEmpty()) touch()
+    }
+
+    /** Треки, чьи метаданные нельзя выбрасывать: из кандидатов, со статистикой и из списков радио (как `pruneTracks` в Room). */
+    private fun referencedIds(): Set<String> {
+        val keep = HashSet<String>(edges.size * 40 + tracks.size + candidates.size)
+        keep.addAll(candidates.keys); keep.addAll(tracks.keys)
+        for ((seed, v) in edges) { keep.add(seed); keep.addAll(v.second) }
+        return keep
+    }
+
+    /** Сверх [maxMetas] уходят самые давно использованные из тех, что никому не нужны; нужные остаются даже сверх лимита. */
+    private fun trimMetas() {
+        if (metas.size <= maxMetas) return
+        val keep = referencedIds()
+        val it = metas.entries.iterator()
+        while (metas.size > maxMetas && it.hasNext()) { if (it.next().key !in keep) it.remove() }
     }
 
     override suspend fun loadMetas(ids: Collection<String>): Map<String, TrackMeta> = synchronized(lock) { ids.mapNotNull { id -> metas[id]?.let { id to it } }.toMap() }
@@ -190,16 +209,30 @@ class FileWaveStore(
     // кандидаты живут только в памяти процесса (в файл не пишутся)
     override suspend fun saveCandidates(list: Collection<Candidate>) = synchronized(lock) {
         for (c in list) { candidates[c.videoId] = c; metas[c.videoId] = c.meta }
+        trimMetas()
         if (list.isNotEmpty()) touch()
     }
     override suspend fun loadCandidates(minFetchedAt: Long): List<Candidate> = synchronized(lock) { candidates.values.filter { it.fetchedAt >= minFetchedAt } }
-    override suspend fun pruneCandidates(olderThan: Long) = synchronized(lock) { candidates.values.removeAll { it.fetchedAt < olderThan }; Unit }
+    override suspend fun pruneCandidates(olderThan: Long) = synchronized(lock) {
+        candidates.values.removeAll { it.fetchedAt < olderThan }
+        // как pruneTracks в Room: старые метаданные без кандидата, статистики и радио — мусор
+        val keep = referencedIds()
+        if (metas.values.removeAll { it.fetchedAt < olderThan && it.videoId !in keep }) touch()
+        Unit
+    }
 
     override suspend fun saveRadioEdges(lists: Map<String, List<String>>, at: Long) = synchronized(lock) {
         for ((k, v) in lists) edges[k] = at to v
         if (lists.isNotEmpty()) touch()
     }
     override suspend fun loadRadioEdges(minAt: Long): Map<String, List<String>> = synchronized(lock) { edges.filter { it.value.first >= minAt }.mapValues { it.value.second } }
+    /** Как в Room: по времени загрузки от старых к новым, при равном — по id затравки; в каждом списке первые [maxRank] треков. */
+    override suspend fun loadRadioLists(minAt: Long, maxRank: Int): List<Pair<String, List<String>>> = synchronized(lock) {
+        edges.entries.filter { it.value.first >= minAt }
+            .sortedWith(compareBy({ it.value.first }, { it.key }))
+            .map { it.key to it.value.second.take(maxRank) }
+            .filter { it.second.isNotEmpty() }
+    }
     override suspend fun pruneRadioEdges(olderThan: Long) = synchronized(lock) { if (edges.values.removeAll { it.first < olderThan }) touch() }
 
     override suspend fun saveSession(s: SessionSnapshot) = synchronized(lock) { session = s; touch() }

@@ -29,11 +29,8 @@ object SafeFiles {
                     ch.write(java.nio.ByteBuffer.wrap(bytes))
                     (ch as? java.nio.channels.FileChannel)?.force(true)
                 }
-                try {
-                    Files.move(tmp, file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(tmp, file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                }
+                // с повторами на случай, когда файл на миг занят читателем/антивирусом (Windows); не вышло — старый файл цел, а tmp удаляется ниже
+                com.volna.music.util.replaceFileAtomically(tmp.toFile(), file)
             } finally {
                 runCatching { Files.deleteIfExists(tmp) }
             }
@@ -59,7 +56,7 @@ object SafeFiles {
     fun <T> readParsed(file: File, log: (String) -> Unit, parse: (String) -> T): T? {
         if (!file.exists()) return null
         return try {
-            parse(file.readText(Charsets.UTF_8))
+            parse(String(com.volna.music.util.readFileShared(file), Charsets.UTF_8))
         } catch (e: Exception) {
             quarantine(file, log, e)
             null
