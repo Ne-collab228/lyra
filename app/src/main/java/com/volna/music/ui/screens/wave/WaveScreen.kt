@@ -207,10 +207,10 @@ fun WaveScreenContent(
             val frac = (0.62f + (tall - 1.5f) * 0.2f).coerceIn(0.62f, 0.70f)
             val compact = maxHeight < 200.dp // альбомная/низкая высота: без названия, чтобы ничего не наезжало на кнопки
             val fitLogo = LocalWaveLogoFit.current
-            // desktop: обложка не выше 38% окна, чтобы лучи и кончики звезды умещались в окно и выглядывали из-за неё
-            val fitCap = if (fitLogo && rootH > 0f) with(LocalDensity.current) { (rootH * 0.38f).toDp() } else Dp.Unspecified
+            // desktop: обложка не выше 44% окна, чтобы лучи и кончики звезды умещались в окно и выглядывали из-за неё
+            val fitCap = if (fitLogo && rootH > 0f) with(LocalDensity.current) { (rootH * 0.44f).toDp() } else Dp.Unspecified
             val coverSize0 = if (compact) minOf(maxWidth * frac, maxHeight).coerceAtLeast(56.dp)
-            else minOf(maxWidth * frac, (maxHeight - 120.dp).coerceAtLeast(120.dp))
+            else minOf(maxWidth * frac, (maxHeight - (if (fitLogo) 270.dp else 120.dp)).coerceAtLeast(120.dp))
             val coverSize = if (fitCap != Dp.Unspecified) minOf(coverSize0, fitCap.coerceAtLeast(120.dp)) else coverSize0
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
@@ -248,10 +248,10 @@ fun WaveScreenContent(
                 }
             }
             }
+            if (fitLogo) { Spacer(Modifier.height(28.dp)); Controls(ui, cb) }
             }
             }
-            Controls(ui, cb)
-            Spacer(Modifier.height(36.dp))
+            if (!LocalWaveLogoFit.current) { Controls(ui, cb); Spacer(Modifier.height(36.dp)) }
         }
     }
 }

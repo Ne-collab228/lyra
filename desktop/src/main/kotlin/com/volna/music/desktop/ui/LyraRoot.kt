@@ -203,6 +203,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
         LocalChromeBottomPadding provides 16.dp,
         LocalReselectTick provides nav.reselectTick,
         LocalCoverAccent provides coverAccent,
+        com.volna.music.ui.components.LocalHoverPrepare provides { id: String -> desktopPlayer.prepare(id) },
         com.volna.music.ui.screens.wave.LocalWaveLogoFit provides true,
         com.volna.music.ui.screens.wave.LocalWaveLevelsOverride provides DebugWave.levels,
     ) {

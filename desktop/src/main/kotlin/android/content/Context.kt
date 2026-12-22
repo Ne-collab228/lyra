@@ -30,7 +30,7 @@ internal class FilePrefs(private val file: File) : SharedPreferences {
     private val data = LinkedHashMap<String, Any>()
 
     init {
-        if (file.exists()) runCatching {
+        if (file.exists()) try {
             val p = Properties().also { pr -> file.inputStream().use { pr.load(it.reader(Charsets.UTF_8)) } }
             for (k in p.stringPropertyNames()) {
                 val v = p.getProperty(k)
@@ -41,16 +41,19 @@ internal class FilePrefs(private val file: File) : SharedPreferences {
                     'b' -> data[k] = v.substring(1) == "1"
                 }
             }
+        } catch (e: Exception) {
+            // повреждённый файл откладывается в сторону, запуск идёт с настройками по умолчанию
+            data.clear()
+            com.volna.music.desktop.data.SafeFiles.quarantine(file, { m -> System.err.println(m) }, e)
         }
     }
 
     @Synchronized private fun flush() {
         val p = Properties()
         for ((k, v) in data) p.setProperty(k, when (v) { is String -> "s$v"; is Long -> "l$v"; is Int -> "i$v"; is Boolean -> "b${if (v) 1 else 0}"; else -> continue })
-        file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.outputStream().use { p.store(it.writer(Charsets.UTF_8), null) }
-        tmp.copyTo(file, overwrite = true); tmp.delete()
+        val out = java.io.ByteArrayOutputStream()
+        out.writer(Charsets.UTF_8).use { p.store(it, null) }
+        com.volna.music.desktop.data.SafeFiles.writeAtomic(file, out.toByteArray())
     }
 
     @get:Synchronized override val all: Map<String, *> get() = LinkedHashMap(data)
