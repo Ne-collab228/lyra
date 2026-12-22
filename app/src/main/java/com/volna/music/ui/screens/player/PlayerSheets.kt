@@ -1,5 +1,8 @@
 package com.volna.music.ui.screens.player
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
+import com.volna.music.ui.theme.DarkScheme
 import com.volna.music.ui.components.ScrollingText
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
@@ -272,7 +275,14 @@ fun LyricsSheet(
         onDismissRequest = onDismiss, skipPartiallyExpanded = true,
         containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg,
     ) {
-        LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+        // подложка шторки всегда тёмная: в светлой теме содержимому нужна тёмная схема
+        // (не VolnaTheme: на Android она перекрашивает значки системных панелей)
+        if (MaterialTheme.volna.isDark) LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+        else MaterialTheme(colorScheme = DarkScheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+            CompositionLocalProvider(LocalContentColor provides DarkScheme.onBackground) {
+                LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+            }
+        }
     }
 }
 

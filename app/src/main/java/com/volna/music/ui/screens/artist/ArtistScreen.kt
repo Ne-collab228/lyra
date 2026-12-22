@@ -187,6 +187,7 @@ fun ArtistContent(
                             Button(
                                 onClick = { onPlay(artist) }, enabled = popular.isNotEmpty(), modifier = Modifier.height(52.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0A0C)),
+                                border = com.volna.music.ui.components.whiteButtonBorder,
                                 contentPadding = PaddingValues(horizontal = 24.dp),
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(24.dp))

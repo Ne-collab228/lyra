@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.stats
 
+import com.volna.music.ui.components.faintLine
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -187,7 +188,8 @@ fun ActivityChart(
 ) {
     val measurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val gridColor = Color.White.copy(alpha = 0.06f)
+    val gridColor = faintLine(0.06f)
+    val stubColor = faintLine(0.08f)
     val peak = remember(buckets) { buckets.indices.maxByOrNull { buckets[it].playedMs }?.takeIf { buckets[it].playedMs > 0 } }
     val maxMs = (buckets.maxOfOrNull { it.playedMs } ?: 0L).coerceAtLeast(1L)
     val n = buckets.size
@@ -225,7 +227,7 @@ fun ActivityChart(
             val x = slot * i + (slot - barW) / 2f
             val emphasized = i == (if (sel.value >= 0f) sel.value.toInt() else peak)
             if (b.playedMs <= 0) {
-                drawRoundRect(Color.White.copy(alpha = 0.08f * local), Offset(x, chartH - h), Size(barW, h), CornerRadius(radius))
+                drawRoundRect(stubColor.copy(alpha = stubColor.alpha * local), Offset(x, chartH - h), Size(barW, h), CornerRadius(radius))
             } else {
                 val top = chartH - h
                 val brush = Brush.verticalGradient(
@@ -323,7 +325,7 @@ private fun RankRow(
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f))) {
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(faintLine(0.07f))) {
                 Box(
                     Modifier.fillMaxWidth().fillMaxSize()
                         .graphicsLayer { scaleX = fraction.coerceIn(0f, 1f); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
@@ -382,7 +384,7 @@ fun GenresCard(genres: List<TagStat>, moods: List<TagStat>, reveal: State<Float>
                         Text(formatListening(g.playedMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(5.dp))
-                    Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f))) {
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(faintLine(0.07f))) {
                         Box(
                             Modifier.fillMaxSize()
                                 .graphicsLayer { scaleX = (g.playedMs.toFloat() / top * f).coerceIn(0f, 1f); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }

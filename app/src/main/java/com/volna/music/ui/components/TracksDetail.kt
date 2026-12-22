@@ -1,5 +1,6 @@
 package com.volna.music.ui.components
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -181,7 +182,8 @@ fun TracksHeader(
             Spacer(Modifier.weight(1f))
             GlassIconButton(Icons.Rounded.Shuffle, "Перемешать и играть", onShuffle)
             Box(
-                Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickableScale(onClick = onPlay),
+                Modifier.size(64.dp).clip(CircleShape).background(Color.White)
+                    .then(whiteButtonBorder?.let { Modifier.border(it, CircleShape) } ?: Modifier).clickableScale(onClick = onPlay),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.PlayArrow, "Играть", Modifier.size(36.dp), tint = Color(0xFF0A0A0C)) }
         }
@@ -337,7 +339,8 @@ private fun TracksHeaderWide(
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
-                Modifier.size(60.dp).clip(CircleShape).background(Color.White).clickableScale(onClick = onPlay),
+                Modifier.size(60.dp).clip(CircleShape).background(Color.White)
+                    .then(whiteButtonBorder?.let { Modifier.border(it, CircleShape) } ?: Modifier).clickableScale(onClick = onPlay),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.PlayArrow, "Играть", Modifier.size(34.dp), tint = Color(0xFF0A0A0C)) }
             GlassIconButton(Icons.Rounded.Shuffle, "Перемешать и играть", onShuffle)

@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.collection
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -317,7 +318,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.downloadsItems(
     item(key = "dl_actions") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.clip(CircleShape).background(androidx.compose.ui.graphics.Color.White).clickableScale { onPlayAll(false) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier.clip(CircleShape).background(androidx.compose.ui.graphics.Color.White)
+                    .then(com.volna.music.ui.components.whiteButtonBorder?.let { Modifier.border(it, CircleShape) } ?: Modifier).clickableScale { onPlayAll(false) }.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = androidx.compose.ui.graphics.Color(0xFF0A0A0C))

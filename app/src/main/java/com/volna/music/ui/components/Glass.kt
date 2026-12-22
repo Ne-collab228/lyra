@@ -1,5 +1,6 @@
 package com.volna.music.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -74,6 +75,15 @@ fun Modifier.backdropSource(layer: GraphicsLayer): Modifier = drawWithContent {
 /** Цвет текста и значков на стекле, лежащем на фоне страницы: в тёмных темах белый, в светлой — тёмный. */
 val glassContentColor: Color
     @Composable get() = if (LocalVolnaColors.current.isDark) Color.White else MaterialTheme.colorScheme.onSurface
+
+/** Едва заметные разделители и дорожки полос: в тёмных темах белые с [darkAlpha], в светлой — тёмные. */
+@Composable
+fun faintLine(darkAlpha: Float): Color =
+    if (LocalVolnaColors.current.isDark) Color.White.copy(alpha = darkAlpha) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+
+/** Обводка белой кнопки: нужна только в светлой теме, где кнопка сливается с фоном. */
+val whiteButtonBorder: BorderStroke?
+    @Composable get() = if (LocalVolnaColors.current.isDark) null else BorderStroke(1.dp, Color(0x22000000))
 
 /**
  * «Жидкое стекло»: размытый фон под плашкой + полупрозрачная светлая заливка + тонкая обводка со

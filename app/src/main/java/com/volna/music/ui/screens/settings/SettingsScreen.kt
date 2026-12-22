@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.settings
 
+import com.volna.music.ui.components.faintLine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -240,7 +241,7 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
 
 @Composable
 private fun RowDivider() {
-    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(faintLine(0.08f)))
 }
 
 @Composable

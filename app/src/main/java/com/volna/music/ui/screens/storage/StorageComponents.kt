@@ -69,7 +69,7 @@ fun AnimatedBytesText(bytes: Long, modifier: Modifier = Modifier, style: android
 
 /** Сегментированная полоса: сегменты «вырастают» слева направо. */
 @Composable
-fun UsageBar(segments: List<Pair<Color, Long>>, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 16.dp, track: Color = Color.White.copy(alpha = 0.08f)) {
+fun UsageBar(segments: List<Pair<Color, Long>>, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 16.dp, track: Color = com.volna.music.ui.components.faintLine(0.08f)) {
     val enabled = LocalMotionEnabled.current
     val progress = remember { Animatable(if (enabled) 0f else 1f) }
     LaunchedEffect(Unit) { if (enabled) progress.animateTo(1f, tween(Motion.Long, easing = Motion.Emphasized)) }
@@ -94,7 +94,7 @@ fun UsageBar(segments: List<Pair<Color, Long>>, modifier: Modifier = Modifier, h
 fun FractionBar(fraction: Float, color: Color, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 6.dp) {
     val enabled = LocalMotionEnabled.current
     val f by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(if (enabled) Motion.Long else 0, easing = Motion.Emphasized), label = "fraction")
-    Box(modifier.fillMaxWidth().height(height).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))) {
+    Box(modifier.fillMaxWidth().height(height).clip(CircleShape).background(com.volna.music.ui.components.faintLine(0.08f))) {
         Box(Modifier.fillMaxWidth(f).height(height).clip(CircleShape).background(color))
     }
 }
