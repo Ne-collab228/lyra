@@ -38,6 +38,10 @@ class WaveSession(
     val avoidTags = HashMap<String, Int>()
     val srcBoost = HashMap<CandSource, Double>()
     val sequence = ArrayList<SeqItem>()
+    /** Номер выданного трека, когда исчерпанное радио лайка в последний раз сменили радио другого лайка. */
+    var lastReseedAt = -100
+    /** Лайки, чьи радио в этой сессии уже исчерпаны: открывать их снова незачем. */
+    val spentSeeds = HashSet<String>()
     val blockedArtists = HashMap<String, Int>()
     /** Кластер двух последних пропущенных: после серии пропусков его треки в очередь не попадают. */
     val skipExclude = ArrayList<SkipRecord>()
