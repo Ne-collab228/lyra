@@ -39,6 +39,7 @@ import com.volna.music.player.WaveFeeder
 import com.volna.music.player.WaveQueue
 import com.volna.music.player.source.RangeSourceRefresher
 import com.volna.music.player.source.RangeSource
+import java.util.Objects
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -84,6 +86,8 @@ class DesktopPlayerController(
     /** Громкость изменилась (для сохранения между запусками). */
     private val onVolumeChanged: (Float) -> Unit = {},
     private val tuning: Tuning = Tuning(),
+    /** Проверка «есть ли сеть прямо сейчас» (монитор сети отстаёт после сна ПК); в тестах подменяется. */
+    private val connectivityProbe: suspend () -> Boolean = { withContext(Dispatchers.IO) { tcpProbe() } },
 ) : PlayerController, AutoCloseable {
     /** Пороги сторожа и прогрева; в тестах уменьшаются. */
     class Tuning(
@@ -94,6 +98,10 @@ class DesktopPlayerController(
         val resolveStallMs: Long = 30_000L,
         val retryDelayMs: Long = 600L,
         val prefetchAhead: Int = 3,
+        /** Как часто проверять сеть, пока трек ждёт её возвращения. */
+        val netProbeMs: Long = 2_000L,
+        /** Не чаще: публикация состояния при обычном движении позиции. */
+        val publishMs: Long = 250L,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
@@ -114,6 +122,11 @@ class DesktopPlayerController(
     private var engineId: String? = null
     private var currentStarted = false
     private var armedNextId: String? = null
+    private var failJob: Job? = null
+    /** Растёт при каждом запуске трека: отменяет устаревшие проверки сбоя и ожидания сети. */
+    private var startGen = 0
+    /** Текущий трек уже закончился (Ended), а подготовленный следующий ещё не начал играть. */
+    private var endedAwaitingNext: String? = null
     private var retriedFor: String? = null
     private var restoredPositionMs = 0L
     private var streamTech: StreamTech? = null
@@ -343,9 +356,9 @@ class DesktopPlayerController(
     }
 
     private fun stopAll() {
-        startJob?.cancel(); nextJob?.cancel()
+        startJob?.cancel(); nextJob?.cancel(); recoverJob?.cancel(); failJob?.cancel(); startGen++
         engine.stop()
-        engineId = null; armedNextId = null; wantPlay = false; loading = false; currentStarted = false
+        engineId = null; armedNextId = null; endedAwaitingNext = null; wantPlay = false; loading = false; currentStarted = false
         source = null
         feeder.stop()
         snapshots?.clear()
@@ -355,7 +368,8 @@ class DesktopPlayerController(
     /** Запустить текущий трек очереди с [startMs]. */
     private fun startCurrent(startMs: Long, fadeMs: Int = 0, retry: Boolean = false) {
         val t = queue.current ?: return
-        startJob?.cancel(); nextJob?.cancel(); recoverJob?.cancel()
+        startJob?.cancel(); nextJob?.cancel(); recoverJob?.cancel(); failJob?.cancel()
+        startGen++
         if (!retry) { attemptsFor = null; attempts = 0 }
         armedNextId = null
         loadingSince = System.nanoTime()
@@ -530,9 +544,26 @@ class DesktopPlayerController(
                 if (e.status != EngineStatus.BUFFERING || e.positionMs > 0) lastPositionMs = e.positionMs
             }
         }
-        publish()
+        // позиция идёт ~25 раз в секунду, а интерфейсу хватает ~4: остальное публикуем сразу, когда меняется что-то кроме позиции
+        val sig = Objects.hash(e.trackId, e.status, e.durationMs, e.codec, e.bitrateKbps, e.error, e.outputError)
+        val nowMs = System.currentTimeMillis()
+        val posJump = Math.abs(e.positionMs - lastPublishedPos) > 1_500 && e.status != EngineStatus.PLAYING
+        if (sig != lastEngineSig || posJump || nowMs - lastPublishAt >= tuning.publishMs) {
+            lastEngineSig = sig; lastPublishAt = nowMs; lastPublishedPos = e.positionMs
+            publish()
+        } else if (!trailingPublish) {
+            // последнее значение позиции не должно потеряться, если новых обновлений движка не будет
+            trailingPublish = true
+            scope.launch { delay(tuning.publishMs); trailingPublish = false; if (nowMsSince(lastPublishAt) >= tuning.publishMs) { lastPublishAt = System.currentTimeMillis(); publish() } }
+        }
         persist()
     }
+
+    private var trailingPublish = false
+    private fun nowMsSince(t: Long) = System.currentTimeMillis() - t
+    private var lastEngineSig = 0
+    private var lastPublishAt = 0L
+    private var lastPublishedPos = 0L
 
     private fun onEngineEvent(ev: EngineEvent) {
         when (ev) {
@@ -546,7 +577,16 @@ class DesktopPlayerController(
                     if (streamChanged.remove(t.videoId) && attempts < MAX_RETRIES + 2) reopenSamePosition(t, "сменился формат потока")
                     else onTrackFailed(t, ev.message)
                 }
-                else if (ev.trackId == armedNextId) { armedNextId = null; engine.setNext(null) }
+                else if (ev.trackId == armedNextId) {
+                    armedNextId = null; engine.setNext(null)
+                    val ended = endedAwaitingNext
+                    if (ended != null && queue.current?.videoId == ended) {
+                        // текущий уже доигран, а подготовленный следующий не открылся: переходим сразу, без ожидания сторожа
+                        endedAwaitingNext = null
+                        log("подготовленный следующий трек не открылся (${ev.message.take(80)}): перехожу к нему сразу")
+                        advanceAfterEnd(queue.current!!)
+                    }
+                }
             }
         }
     }
@@ -570,6 +610,7 @@ class DesktopPlayerController(
         }
         // автоматический переход: движок сам начал играть заранее подготовленный трек
         if (currentStarted && id == armedNextId) {
+            endedAwaitingNext = null
             leave(LeaveKind.ENDED)
             if (!queue.advance(auto = true)) return
             val now = queue.current ?: return
@@ -591,9 +632,11 @@ class DesktopPlayerController(
         if (armedNextId != null) {
             // переход подготовлен: дальше по событию Started; если движок его так и не начал — переходим сами
             val armed = armedNextId
+            endedAwaitingNext = cur.videoId
             scope.launch {
                 delay(tuning.stallMs.coerceAtMost(4_000L))
                 if (queue.current?.videoId == cur.videoId && armedNextId == armed && engine.state.value.trackId != armed) {
+                    endedAwaitingNext = null
                     log("подготовленный следующий трек не начал играть: перехожу вручную")
                     armedNextId = null
                     advanceAfterEnd(cur)
@@ -635,6 +678,43 @@ class DesktopPlayerController(
      * в конец цепочки и берёт другой); 3) ошибка и переход к следующему; нет следующего или подряд три ошибки — остановка с сообщением.
      */
     private fun onTrackFailed(t: Track, message: String) {
+        // Сначала выясняем, не сеть ли виновата (после сна ПК и обрыва связи монитор сети узнаёт об этом с запозданием):
+        // сетевой сбой — не причина пропускать треки, ждём возвращения сети и продолжаем с того же места.
+        val gen = startGen
+        val pos = if (engineId == t.videoId || lastPositionMs > 0) lastPositionMs else 0L
+        failJob?.cancel()
+        failJob = scope.launch {
+            val online = network.isOnline.value && runCatching { withTimeoutOrNull(3_500) { connectivityProbe() } ?: false }.getOrDefault(false)
+            if (gen != startGen || queue.current?.videoId != t.videoId) return@launch
+            if (online) failLadder(t, message) else waitForNetwork(t, pos, message)
+        }
+    }
+
+    /** Нет сети: пауза на месте без счётчиков ошибок; как только сеть появилась, трек открывается с сохранённой позиции. */
+    private fun waitForNetwork(t: Track, pos: Long, message: String) {
+        log("нет сети (${message.take(80)}): жду подключения, продолжу с позиции ${pos / 1000} с")
+        engine.stop(); engineId = null
+        loading = false; currentStarted = false
+        error = "Нет сети: продолжу, когда она появится"
+        lastProgressAt = System.nanoTime()
+        publish()
+        recoverJob?.cancel()
+        val gen = startGen
+        recoverJob = scope.launch {
+            while (isActive && gen == startGen && wantPlay) {
+                delay(tuning.netProbeMs)
+                val ok = runCatching { withTimeoutOrNull(3_500) { connectivityProbe() } ?: false }.getOrDefault(false)
+                if (ok) {
+                    log("сеть вернулась, продолжаю с позиции ${pos / 1000} с")
+                    error = null
+                    if (queue.current?.videoId == t.videoId) startCurrent(pos, retry = true)
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun failLadder(t: Track, message: String) {
         val tag = if (!network.isOnline.value) "Нет сети" else "Не удалось воспроизвести"
         if (attemptsFor != t.videoId) { attemptsFor = t.videoId; attempts = 0 }
         if (attempts < MAX_RETRIES) {
@@ -680,6 +760,7 @@ class DesktopPlayerController(
         }
         if (!wantPlay || engineId != cur.videoId) return
         val e = engine.state.value
+        if (e.outputError != null) { lastProgressAt = now; return } // нет устройства вывода: это не поломка трека
         if (!network.isOnline.value) { lastProgressAt = now; return } // без сети ждём её возвращения, а не перебираем треки
         val stalled = when (e.status) {
             EngineStatus.BUFFERING, EngineStatus.PLAYING -> (now - lastProgressAt) / 1_000_000 > tuning.stallMs
@@ -753,7 +834,7 @@ class DesktopPlayerController(
             shuffle = queue.shuffle,
             source = source,
             isOffline = false,
-            error = error ?: (if (onCurrent && status == EngineStatus.ERROR) e.error else null),
+            error = error ?: e.outputError?.let { "Нет устройства вывода звука" } ?: (if (onCurrent && status == EngineStatus.ERROR) e.error else null),
             streamTech = streamTech,
             audioOutput = audioOutput,
         )
@@ -806,3 +887,8 @@ class DesktopPlayerController(
         const val MANUAL_MAX_FADE_MS = 2_500L
     }
 }
+
+/** Есть ли сеть: TCP до music.youtube.com:443 (как у монитора сети, но на каждый вызов). */
+private fun tcpProbe(): Boolean = runCatching {
+    java.net.Socket().use { it.connect(java.net.InetSocketAddress("music.youtube.com", 443), 3_000) }
+}.isSuccess

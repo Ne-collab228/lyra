@@ -16,6 +16,7 @@ import com.volna.music.wave.store.StoredMoodCategory
 import com.volna.music.wave.store.WaveStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -33,22 +34,22 @@ class FileWaveStore(
     private val maxEvents: Int = 20_000,
     private val maxMetas: Int = 6_000,
 ) : WaveStore, AutoCloseable {
-    @Serializable private class CellDto(val key: String, val bucket: Int, val pos: Double, val neg: Double, val strongNeg: Double, val lastUpdated: Long, val events: Int, val evStamp: Int)
-    @Serializable private class ArtistDto(val id: String, val name: String, val plays: Int, val likedTracks: Int, val dislikeCount: Int, val dislikedAt: Long?, val lastPlayedAt: Long?, val libraryImported: Boolean)
-    @Serializable private class TrackStateDto(val id: String, val normKey: String, val plays: Int, val completions: Int, val skips: Int, val liked: Boolean, val lastPlayedAt: Long?, val imported: Boolean)
-    @Serializable private class BanDto(val key: String, val until: Long?)
-    @Serializable private class EventDto(val v: String, val a: String?, val at: Long, val pm: Long, val dm: Long, val t: String, val s: String, val src: String, val sh: Int, val cb: Int, val ss: Int)
-    @Serializable private class TagDto(val tag: String, val source: String, val weight: Float)
+    @Serializable private class CellDto(val key: String = "", val bucket: Int = 0, val pos: Double = 0.0, val neg: Double = 0.0, val strongNeg: Double = 0.0, val lastUpdated: Long = 0L, val events: Int = 0, val evStamp: Int = 0)
+    @Serializable private class ArtistDto(val id: String = "", val name: String = "", val plays: Int = 0, val likedTracks: Int = 0, val dislikeCount: Int = 0, val dislikedAt: Long? = null, val lastPlayedAt: Long? = null, val libraryImported: Boolean = false)
+    @Serializable private class TrackStateDto(val id: String = "", val normKey: String = "", val plays: Int = 0, val completions: Int = 0, val skips: Int = 0, val liked: Boolean = false, val lastPlayedAt: Long? = null, val imported: Boolean = false)
+    @Serializable private class BanDto(val key: String = "", val until: Long? = null)
+    @Serializable private class EventDto(val v: String = "", val a: String? = null, val at: Long = 0L, val pm: Long = 0L, val dm: Long = 0L, val t: String = "", val s: String = "", val src: String = "", val sh: Int = 0, val cb: Int = 0, val ss: Int = 0)
+    @Serializable private class TagDto(val tag: String = "", val source: String = "", val weight: Float = 0f)
     @Serializable private class MetaDto(
-        val track: TrackDto, val artistKey: String, val artistName: String, val albumId: String?, val normKey: String, val year: Int?,
-        val tags: List<TagDto>, val isRemix: Boolean, val isLive: Boolean, val fetchedAt: Long,
+        val track: TrackDto? = null, val artistKey: String = "", val artistName: String = "", val albumId: String? = null, val normKey: String = "", val year: Int? = null,
+        val tags: List<TagDto> = emptyList(), val isRemix: Boolean = false, val isLive: Boolean = false, val fetchedAt: Long = 0L,
     )
-    @Serializable private class EdgeDto(val seed: String, val at: Long, val ids: List<String>)
-    @Serializable private class MoodDto(val params: String, val browseId: String, val title: String, val kind: String, val tag: String, val syncedAt: Long)
+    @Serializable private class EdgeDto(val seed: String = "", val at: Long = 0L, val ids: List<String> = emptyList())
+    @Serializable private class MoodDto(val params: String = "", val browseId: String = "", val title: String = "", val kind: String = "", val tag: String = "", val syncedAt: Long = 0L)
     @Serializable private class SessionDto(
-        val id: String, val startedAt: Long, val activity: String?, val character: String?, val mood: String?, val language: String?,
-        val seedType: String?, val seedId: String?, val sessionVec: Map<String, Float>, val avoidTags: Map<String, Int>,
-        val skipStreak: Int, val temperature: Float, val srcBoost: Map<String, Double>, val queue: List<String>,
+        val id: String = "", val startedAt: Long = 0L, val activity: String? = null, val character: String? = null, val mood: String? = null, val language: String? = null,
+        val seedType: String? = null, val seedId: String? = null, val sessionVec: Map<String, Float> = emptyMap(), val avoidTags: Map<String, Int> = emptyMap(),
+        val skipStreak: Int = 0, val temperature: Float = 0f, val srcBoost: Map<String, Double> = emptyMap(), val queue: List<String> = emptyList(),
     )
     @Serializable private class FileDto(
         val cells: List<CellDto> = emptyList(), val artists: List<ArtistDto> = emptyList(), val tracks: List<TrackStateDto> = emptyList(),
@@ -57,8 +58,26 @@ class FileWaveStore(
         val session: SessionDto? = null,
     )
 
-    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
     private val lock = Any()
+
+    /**
+     * Файл другой версии не должен считаться повреждённым: неизвестные поля игнорируются, отсутствующие берут значения по умолчанию,
+     * а запись, которую не удалось разобрать, пропускается (теряется одна запись, а не весь профиль). Отложенным в сторону
+     * файл становится, только если это вообще не JSON-объект.
+     */
+    private fun parseTolerant(text: String): FileDto {
+        val root = json.parseToJsonElement(text).jsonObject
+        fun <T> list(key: String, ser: kotlinx.serialization.KSerializer<T>): List<T> =
+            (root[key] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { runCatching { json.decodeFromJsonElement(ser, it) }.getOrNull() }.orEmpty()
+        return FileDto(
+            cells = list("cells", CellDto.serializer()), artists = list("artists", ArtistDto.serializer()), tracks = list("tracks", TrackStateDto.serializer()),
+            bans = list("bans", BanDto.serializer()), events = list("events", EventDto.serializer()), metas = list("metas", MetaDto.serializer()),
+            edges = list("edges", EdgeDto.serializer()), moods = list("moods", MoodDto.serializer()),
+            kv = runCatching { json.decodeFromJsonElement(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>()), root["kv"] ?: kotlinx.serialization.json.JsonObject(emptyMap())) }.getOrDefault(emptyMap()),
+            session = root["session"]?.let { runCatching { json.decodeFromJsonElement(SessionDto.serializer(), it) }.getOrNull() },
+        )
+    }
 
     private val cells = HashMap<CellKey, Cell>()
     private val artists = HashMap<String, ArtistState>()
@@ -79,10 +98,10 @@ class FileWaveStore(
     private val writer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lyra-wave-writer").apply { isDaemon = true } }
     private var scheduled: ScheduledFuture<*>? = null
 
-    init { load() }
+    init { SafeFiles.cleanStaleTemps(file); load() }
 
     private fun load() {
-        val dto = SafeFiles.readParsed(file, log) { json.decodeFromString(FileDto.serializer(), it) } ?: return
+        val dto = SafeFiles.readParsed(file, log) { parseTolerant(it) } ?: return
         synchronized(lock) {
             dto.cells.forEach { cells[CellKey(it.key, it.bucket)] = Cell(it.pos, it.neg, it.strongNeg, it.lastUpdated, it.events, it.evStamp) }
             dto.artists.forEach { artists[it.id] = ArtistState(it.name, it.plays, it.likedTracks, it.dislikeCount, it.dislikedAt, it.lastPlayedAt, it.libraryImported) }
@@ -90,7 +109,8 @@ class FileWaveStore(
             dto.bans.forEach { bans[it.key] = it.until }
             dto.events.forEach { events += StoredEvent(it.v, it.a, it.at, it.pm, it.dm, it.t, it.s, it.src, it.sh, it.cb, it.ss) }
             dto.metas.forEach { m ->
-                val meta = TrackMeta(m.track.toTrack(), m.artistKey, m.artistName, m.albumId, m.normKey, m.year, m.tags.map { TagEntry(it.tag, it.source, it.weight) }, m.isRemix, m.isLive, m.fetchedAt)
+                val tr = m.track ?: return@forEach
+                val meta = TrackMeta(tr.toTrack(), m.artistKey, m.artistName, m.albumId, m.normKey, m.year, m.tags.map { TagEntry(it.tag, it.source, it.weight) }, m.isRemix, m.isLive, m.fetchedAt)
                 metas[meta.videoId] = meta
             }
             dto.edges.forEach { edges[it.seed] = it.at to it.ids }

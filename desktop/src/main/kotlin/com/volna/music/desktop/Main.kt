@@ -99,6 +99,8 @@ fun main() {
             LyraRoot(container, back)
         }
     }
+    // Страховка: что бы ни застряло при завершении (сеть, драйвер звука), процесс не остаётся держать блокировку
+    Thread({ Thread.sleep(6_000); Runtime.getRuntime().halt(0) }, "lyra-exit-guard").apply { isDaemon = true; start() }
     container.close()
     instance.close()
     AppLog.i("Lyra", "Выход")

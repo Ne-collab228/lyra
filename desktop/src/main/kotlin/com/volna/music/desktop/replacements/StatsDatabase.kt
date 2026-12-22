@@ -7,43 +7,44 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 
 @Serializable
 data class ListenEntity(
     val id: String,
-    val videoId: String,
-    val title: String,
-    val artistsJson: String,
-    val albumId: String?,
-    val albumTitle: String?,
-    val durationMs: Long,
-    val thumbnailUrl: String?,
-    val startedAt: Long,
-    val playedMs: Long,
-    val source: String,
-    val offline: Boolean,
-    val outcome: String,
-    val counted: Boolean,
-    val tags: String,
-    val finished: Boolean,
+    val videoId: String = "",
+    val title: String = "",
+    val artistsJson: String = "[]",
+    val albumId: String? = null,
+    val albumTitle: String? = null,
+    val durationMs: Long = 0L,
+    val thumbnailUrl: String? = null,
+    val startedAt: Long = 0L,
+    val playedMs: Long = 0L,
+    val source: String = "OTHER",
+    val offline: Boolean = false,
+    val outcome: String = "SILENT",
+    val counted: Boolean = false,
+    val tags: String = "",
+    val finished: Boolean = false,
 )
 
 @Serializable
 data class WaveEventEntity(
     val id: Long = 0,
-    val at: Long,
-    val type: String,
-    val videoId: String,
-    val artistKey: String?,
+    val at: Long = 0L,
+    val type: String = "",
+    val videoId: String = "",
+    val artistKey: String? = null,
 )
 
 @Serializable
 data class ArtistSeenEntity(
     val artistKey: String,
-    val name: String,
-    val firstAt: Long,
-    val firstViaWave: Boolean,
+    val name: String = "",
+    val firstAt: Long = 0L,
+    val firstViaWave: Boolean = false,
 )
 
 interface StatsDao {
@@ -69,7 +70,13 @@ private data class StatsFile(
     val listens: List<ListenEntity> = emptyList(),
     val waveEvents: List<WaveEventEntity> = emptyList(),
     val artistsSeen: List<ArtistSeenEntity> = emptyList(),
-)
+) {
+    /** Верхняя граница размера: файл переписывается целиком, поэтому самые старые записи уходят. */
+    fun capped() = if (listens.size <= MAX_LISTENS && waveEvents.size <= MAX_WAVE_EVENTS) this
+        else copy(listens = listens.takeLast(MAX_LISTENS), waveEvents = waveEvents.takeLast(MAX_WAVE_EVENTS))
+
+    companion object { const val MAX_LISTENS = 100_000; const val MAX_WAVE_EVENTS = 50_000 }
+}
 
 /**
  * Статистика в одном JSON-файле. Запись атомарная ([com.volna.music.desktop.data.SafeFiles]) и отложенная: изменения
@@ -81,7 +88,7 @@ class FileStatsDao(
     private val log: (String) -> Unit = {},
     private val saveDelayMs: Long = 1_000L,
 ) : StatsDao, AutoCloseable {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val state = MutableStateFlow(load())
     private var nextEventId = state.value.waveEvents.maxOfOrNull { it.id }?.plus(1) ?: 1L
 
@@ -91,14 +98,29 @@ class FileStatsDao(
     private val writer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lyra-stats-writer").apply { isDaemon = true } }
     private var scheduled: java.util.concurrent.ScheduledFuture<*>? = null
 
-    private fun load(): StatsFile =
-        com.volna.music.desktop.data.SafeFiles.readParsed(file, log) { json.decodeFromString(StatsFile.serializer(), it) } ?: StatsFile()
+    private fun load(): StatsFile {
+        com.volna.music.desktop.data.SafeFiles.cleanStaleTemps(file)
+        return com.volna.music.desktop.data.SafeFiles.readParsed(file, log) { parseTolerant(it) }?.also { lastBytes = file.length() } ?: StatsFile()
+    }
+
+    /** Другая версия формата не повод откладывать файл: неизвестные поля пропускаются, пропавшие берут значения по умолчанию, неразборчивая запись отбрасывается по одной. */
+    private fun parseTolerant(text: String): StatsFile {
+        val root = json.parseToJsonElement(text).jsonObject
+        fun <T> list(key: String, ser: kotlinx.serialization.KSerializer<T>): List<T> =
+            (root[key] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { runCatching { json.decodeFromJsonElement(ser, it) }.getOrNull() }.orEmpty()
+        return StatsFile(list("listens", ListenEntity.serializer()), list("waveEvents", WaveEventEntity.serializer()), list("artistsSeen", ArtistSeenEntity.serializer()))
+    }
+
+    @Volatile private var lastBytes = 0L
+
+    /** Чем больше файл, тем реже его переписываем: 1 с до ~100 КБ, далее +1 с на каждые 100 КБ, не больше 30 с (выход и close() пишут сразу). */
+    private fun writeDelayMs(): Long = (saveDelayMs + (lastBytes / 100_000) * 1_000L).coerceAtMost(maxOf(saveDelayMs, 30_000L))
 
     @Synchronized private fun update(f: (StatsFile) -> StatsFile) {
-        state.value = f(state.value)
+        state.value = f(state.value).capped()
         synchronized(lock) {
             dirty = true
-            if (!closed && scheduled?.isDone != false) scheduled = writer.schedule({ flush() }, saveDelayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!closed && scheduled?.isDone != false) scheduled = writer.schedule({ flush() }, writeDelayMs(), java.util.concurrent.TimeUnit.MILLISECONDS)
         }
     }
 
@@ -107,7 +129,9 @@ class FileStatsDao(
         val snapshot: StatsFile
         synchronized(lock) { if (!dirty) return; dirty = false; snapshot = state.value }
         try {
-            com.volna.music.desktop.data.SafeFiles.writeAtomic(file, json.encodeToString(StatsFile.serializer(), snapshot))
+            val text = json.encodeToString(StatsFile.serializer(), snapshot)
+            com.volna.music.desktop.data.SafeFiles.writeAtomic(file, text)
+            lastBytes = text.length.toLong()
         } catch (e: Exception) {
             synchronized(lock) { dirty = true }
             log("статистика: не удалось записать файл (${e.javaClass.simpleName})")

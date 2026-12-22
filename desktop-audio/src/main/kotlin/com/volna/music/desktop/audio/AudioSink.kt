@@ -23,6 +23,9 @@ internal interface AudioSink : AutoCloseable {
     val latencyFrames: Int
 }
 
+/** Вывод не работает (нет линии, устройство пропало); движок закрывает приёмник и повторяет попытку позже. */
+class AudioSinkException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
 internal interface SinkFactory {
     fun outputs(): List<OutputDevice>
     /** [deviceId] == null — системное устройство по умолчанию. */
@@ -157,9 +160,10 @@ internal class JavaSoundSink(private val deviceId: String?, private val log: (St
         convert(samples, frames)
         var off = 0
         val total = frames * 4
+        var reopened = false
         while (off < total && !closed) {
             try {
-                val l = line ?: run { reopen(); line ?: throw IllegalStateException("нет линии") }
+                val l = line ?: throw AudioSinkException("нет линии вывода")
                 if (!started) start()
                 val room = (l.available() / 4) * 4
                 if (room > 0) {
@@ -172,19 +176,27 @@ internal class JavaSoundSink(private val deviceId: String?, private val log: (St
                 val pos = l.longFramePosition
                 if (pos != lastPos) { lastPos = pos; lastProgressNs = System.nanoTime() }
                 else if (started && System.nanoTime() - lastProgressNs > STALL_NS) {
-                    // устройство перестало потреблять данные (отключено): продолжаем на устройстве по умолчанию
+                    // устройство перестало потреблять данные (отключено): одна попытка на устройстве по умолчанию, иначе сообщаем движку
+                    if (reopened) throw AudioSinkException("вывод завис")
                     log("sink: вывод завис, переоткрываю на устройстве по умолчанию")
+                    reopened = true
                     reopen(fallbackToDefault = true)
                 }
+            } catch (e: AudioSinkException) {
+                throw e
             } catch (e: Throwable) {
                 if (closed) break
+                // ровно одна попытка переоткрыть; не вышло — возвращаем управление движку (команды не блокируются)
+                if (reopened) throw AudioSinkException("ошибка вывода: ${e.javaClass.simpleName}", e)
                 log("sink: ошибка вывода (${e.javaClass.simpleName}), переоткрываю")
+                reopened = true
                 reopen(fallbackToDefault = true)
             }
         }
         written += frames
     }
 
+    /** Открывает линию заново; при неудаче бросает [AudioSinkException] (без ожиданий внутри). */
     private fun reopen(fallbackToDefault: Boolean = false) {
         val wasStarted = started
         if (fallbackToDefault) deviceFallback = true
@@ -192,9 +204,7 @@ internal class JavaSoundSink(private val deviceId: String?, private val log: (St
             openLine()
             if (fallbackToDefault && deviceId != null) log("sink: выбранное устройство недоступно, использую системное")
         } catch (e: Throwable) {
-            log("sink: не удалось переоткрыть вывод: ${e.message}")
-            LockSupport.parkNanos(200_000_000)
-            return
+            throw AudioSinkException("не удалось переоткрыть вывод: ${e.message}", e)
         }
         if (wasStarted) start()
     }
