@@ -36,7 +36,7 @@ data class RadioConfig(
     val badKnownSkipFactor: Double = 0.3,
     val badDislike: Double = 3.0,
     /** Поток без недавних попаданий (good < muteGoodBelow) и с таким «минусом» — направление отброшено (поток заглушён). */
-    val muteBad: Double = 3.0,
+    val muteBad: Double = 2.4,
     val muteGoodBelow: Double = 0.5,
     /** Затухание обратной связи потока на каждый новый исход (0.8 — пять исходов назад весят треть). */
     val feedbackDecay: Double = 0.8,
@@ -56,8 +56,17 @@ data class RadioConfig(
     val continueBelow: Int = 4,
     /** Сколько продолжений (страниц) запрашивать у одного потока. */
     val maxContinuations: Int = 4,
+    /** Радио с хотя бы столькими треками, где в стиле меньше [continueMinInStyle], не продолжаем (продолжение уходит от сида ещё дальше). */
+    val continueMinItems: Int = 20,
+    val continueMinInStyle: Int = 3,
+    /** Не больше стольких продолжений радио одновременно. */
+    val maxContinuationsInFlight: Int = 3,
+    /** Исчерпанное радио лайка сменяется радио другого лайка не чаще раза в столько треков (экономия запросов). */
+    val reseedEvery: Int = 2,
     /** Сколько подходящих кандидатов во всех потоках держать (меньше — открываем новые сиды). */
     val minAvailable: Int = 25,
+    /** В запасе должно быть разных артистов не меньше стольких зазоров артиста. */
+    val supplyArtistGaps: Double = 1.6,
     /** Кэш списков радио в Room: моложе — поток восстанавливается без сети (быстрый старт). */
     val cacheFreshHours: Int = 12,
 
@@ -94,9 +103,42 @@ data class RadioConfig(
     val mmrWindow: Int = 3,
     val mmrLambda: Double = 0.15,
 
+    // ───── «мой ли это стиль» (StyleIndex: согласие радио между собой) ─────
+    /** Сколько первых треков радио — свидетельство о стиле (дальше выдача уходит от сида). */
+    val styleListSize: Int = 50,
+    /** Сколько радио (в т.ч. прошлых дней из базы) помнить как свидетельства. */
+    val styleMaxLists: Int = 150,
+    /** Сколько первых треков каждого радио читать из базы при старте (и так хранится только [styleListSize]). */
+    val styleLoadRanks: Int = 60,
+    /** core считается, если хотя бы в одном радио нашлось столько других лайков (иначе все радио равны). */
+    val styleMinHits: Int = 2,
+    /** core радио = доля лайков в нём / (styleCoreFull · доля в лучших трёх радио), не больше 1. */
+    val styleCoreFull: Double = 0.6,
+    /** …или, если лайков нашлось не меньше стольких, доля / [styleTasteShare]: второй, менее «дружный» вкус — тоже вкус. */
+    val styleTasteHits: Int = 3,
+    val styleTasteShare: Double = 0.05,
+    /** Вес радио «Мне нравится» как свидетельства: оно смешивает все вкусы сразу. */
+    val styleMixWeight: Double = 0.5,
+    /** В чужом радио есть не сам трек, а его артист — слабее. */
+    val styleArtistWeight: Double = 0.6,
+    /** О стиле судим, когда радио (не считая «Мне нравится») не меньше стольких… */
+    val styleMinRadios: Int = 3,
+    /** …и хотя бы такая доля их треков подтверждена другими радио. */
+    val styleMinAgreement: Double = 0.15,
+    /** Незнакомому треку нужно свидетельств не меньше этого (≈ его артист есть в ещё одном радио с хорошим core)… */
+    val styleMinEvidence: Double = 0.5,
+    /** …и не меньше этой доли от «типично своих» треков того же радио. Уровни 0–1; на уровне 2 — половина, на 3 — без проверки. */
+    val styleTypicalShare: Double = 0.35,
+    /** Нижняя граница веса радио с низким core (чужого вкусу) при выборе потока. */
+    val styleCoreFloor: Double = 0.1,
+    /** Артист с такой аффинити — «свой», стиль его треков не проверяем. */
+    val styleArtistAffinity: Double = 0.35,
+    /** Пока судить рано (мало радио), берём только первые столько треков радио — они ближе всего к сиду. */
+    val styleBlindHead: Int = 12,
+
     // ───── вкус сессии и долгий профиль в переранжировании ─────
-    val aSupport: Double = 0.25,
-    val supportCap: Int = 3,
+    val aSupport: Double = 0.15,
+    val supportCap: Int = 4,
     val aArtist: Double = 0.5,
     val aSessionArtist: Double = 0.6,
     val aTrack: Double = 0.3,

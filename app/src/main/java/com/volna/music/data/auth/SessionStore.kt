@@ -38,7 +38,7 @@ class SessionStore(private val file: File, private val box: SecretBox, private v
     fun load(): StoredSession? {
         if (!file.exists()) return null
         return try {
-            json.decodeFromString(StoredSession.serializer(), String(box.decrypt(file.readBytes()), Charsets.UTF_8))
+            json.decodeFromString(StoredSession.serializer(), String(box.decrypt(com.volna.music.util.readFileShared(file)), Charsets.UTF_8))
         } catch (e: Exception) {
             if (e.isPermanent()) file.delete()
             null

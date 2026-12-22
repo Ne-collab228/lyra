@@ -133,8 +133,8 @@ class FileStatsDao(
             com.volna.music.desktop.data.SafeFiles.writeAtomic(file, text)
             lastBytes = text.length.toLong()
         } catch (e: Exception) {
-            synchronized(lock) { dirty = true }
-            log("статистика: не удалось записать файл (${e.javaClass.simpleName})")
+            synchronized(lock) { dirty = true; if (!closed) scheduled = writer.schedule({ flush() }, 5_000, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            log("статистика: не удалось записать файл (${e.javaClass.simpleName}), повторю через 5 с")
         }
     }
 

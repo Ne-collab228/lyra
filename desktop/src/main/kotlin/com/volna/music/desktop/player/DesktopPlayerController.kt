@@ -554,13 +554,12 @@ class DesktopPlayerController(
         } else if (!trailingPublish) {
             // последнее значение позиции не должно потеряться, если новых обновлений движка не будет
             trailingPublish = true
-            scope.launch { delay(tuning.publishMs); trailingPublish = false; if (nowMsSince(lastPublishAt) >= tuning.publishMs) { lastPublishAt = System.currentTimeMillis(); publish() } }
+            scope.launch { delay(tuning.publishMs); trailingPublish = false; lastPublishAt = System.currentTimeMillis(); publish() }
         }
         persist()
     }
 
     private var trailingPublish = false
-    private fun nowMsSince(t: Long) = System.currentTimeMillis() - t
     private var lastEngineSig = 0
     private var lastPublishAt = 0L
     private var lastPublishedPos = 0L

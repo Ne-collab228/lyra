@@ -125,6 +125,7 @@ class DiagnosticsViewModel @Inject constructor(
             loggedIn = s.auth is AuthState.LoggedIn,
             dateText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date()),
         )
-        return DiagnosticsReport.build(env, s.reports)
+        val w = wave.value
+        return DiagnosticsReport.build(env, s.reports, if (w.refillCount == 0 && w.served.isEmpty()) "" else w.reportText())
     }
 }
