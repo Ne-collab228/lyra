@@ -48,6 +48,9 @@ class RangeTrackBytes(
             pos = -1L
             if (closed) throw IOException("Источник закрыт", e)
             throw e
+        } finally {
+            // close() мог прийти из другого потока посреди запроса: ответ, полученный уже после него, нельзя оставлять открытым
+            if (closed) reader.close()
         }
     }
 

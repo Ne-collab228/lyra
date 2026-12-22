@@ -245,6 +245,8 @@ class AppContainer(
         runCatching { audio.close() }
         runCatching { mediaControls.close() }
         // дописать отложенные записи данных
+        // последние записи прослушиваний ещё в очереди рекордера: дождаться, затем сбросить файл
+        runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(3_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
         runCatching { registry.get<FileStatsDao>().close() }
         runCatching { registry.get<FileWaveStore>().close() }
         runCatching { DesktopPrefs.flushAll() }

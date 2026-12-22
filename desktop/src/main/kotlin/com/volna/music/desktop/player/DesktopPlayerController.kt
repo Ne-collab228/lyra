@@ -788,7 +788,12 @@ class DesktopPlayerController(
 
     override fun close() {
         runCatching { tracker.interrupted(engine.state.value.positionMs, engine.state.value.durationMs ?: 0) }
-        persist(force = true)
+        // сохранение очереди при выходе — синхронно (фоновая запись не успела бы до отмены scope)
+        val store = snapshots
+        if (store != null && !queue.isEmpty) runCatching {
+            val pos = if (engineId == queue.current?.videoId) engine.state.value.positionMs else restoredPositionMs
+            store.save(QueueSnapshot.of(queue.tracks, queue.currentIndex, pos, queue.shuffle, queue.repeat, source, waveSettings))
+        }
         scope.coroutineContext[Job]?.cancel()
     }
 
