@@ -1,5 +1,9 @@
 package com.volna.music.desktop.platform
 
+import com.sun.jna.platform.win32.User32
+import com.sun.jna.platform.win32.WinDef
+import com.sun.jna.platform.win32.WinUser
+import com.sun.jna.ptr.IntByReference
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -58,23 +62,33 @@ class WindowsEdgeLoginTest {
     @After fun tearDown() {
         if (!::server.isInitialized) return
         server.stop(0)
+        killEdge(dataDir) // остатки упавшего теста: только процессы с профилем внутри временной папки теста
         logs.forEach { println("  журнал: $it") }
         dataDir.toFile().deleteRecursively()
     }
 
-    private fun cfg(path: String, prevent: Boolean = true, browser: Path = edge!!) = LoginConfig(
+    private fun cfg(path: String, prevent: Boolean = true, browser: Path = edge!!, timeoutMs: Long = 90_000) = LoginConfig(
         loginUrl = base + path, cookieHost = "127.0.0.1", rejectedUrlFragment = "/signin/rejected", browsers = { listOf(browser) },
-        timeoutMs = 90_000, pollMs = 500, settleMs = 500, preventCompatRelaunch = prevent, environment = compat,
+        timeoutMs = timeoutMs, pollMs = 500, settleMs = 500, preventCompatRelaunch = prevent, environment = compat,
     )
 
     /** Сколько процессов msedge.exe работает с профилями внутри [dir]. */
-    private fun edgeProcesses(dir: Path): Int {
-        val script = "@(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object { \$_.CommandLine -like '*${dir.fileName}*' }).Count"
+    private fun edgeProcesses(dir: Path): Int = powershell("@(${edgeQuery(dir)}).Count").lines().last().trim().toInt()
+
+    /** Завершает процессы msedge.exe с профилями внутри [dir]; обычный браузер пользователя под условие не попадает. */
+    private fun killEdge(dir: Path) {
+        powershell("${edgeQuery(dir)} | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    }
+
+    private fun edgeQuery(dir: Path) =
+        "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | Where-Object { \$_.CommandLine -like '*${dir.fileName}*' }"
+
+    private fun powershell(script: String): String {
         val p = ProcessBuilder("powershell", "-NoProfile", "-EncodedCommand", java.util.Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE)))
             .redirectError(ProcessBuilder.Redirect.DISCARD).start()
         val out = p.inputStream.bufferedReader().readText().trim()
         p.waitFor(60, TimeUnit.SECONDS)
-        return out.lines().last().trim().toInt()
+        return out
     }
 
     /** Вход на локальном сайте; затем окно закрывается так же, как пользователем (WM_CLOSE). Рядом работает посторонний Edge. */
@@ -130,7 +144,8 @@ class WindowsEdgeLoginTest {
             reader.destroyForcibly()
             assertTrue("старое поведение должно было не получить порт отладки", !port)
         } finally {
-            ProfileBrowser(profile).processes().forEach { it.destroyForcibly() }
+            // у скрытой копии нет окна профиля, а после перезапуска она уже не потомок: ищем по командной строке
+            killEdge(dataDir)
             first.destroyForcibly()
             Thread.sleep(1_000)
         }
@@ -145,6 +160,127 @@ class WindowsEdgeLoginTest {
         val stub = dataDir.resolve("launcher.cmd")
         Files.writeString(stub, "@start \"\" \"$edge\" %*\r\n@exit /b 0\r\n")
         signInAndClose(cfg("/login", browser = stub))
+    }
+
+    /** Видимые окна верхнего уровня процессов [pids]. */
+    private fun visibleWindows(pids: Set<Long>): List<WinDef.HWND> {
+        val out = mutableListOf<WinDef.HWND>()
+        User32.INSTANCE.EnumWindows(WinUser.WNDENUMPROC { hwnd: WinDef.HWND, _ ->
+            val pid = IntByReference()
+            User32.INSTANCE.GetWindowThreadProcessId(hwnd, pid)
+            if (pid.value.toLong() in pids && User32.INSTANCE.IsWindowVisible(hwnd)) out += hwnd
+            true
+        }, null)
+        return out
+    }
+
+    private fun assertCleanedUp() {
+        assertFalse("профиль входа удалён", Files.exists(dataDir.resolve("login-profile")))
+        assertEquals("не осталось процессов входа", 0, edgeProcesses(dataDir))
+    }
+
+    /** Ждёт, пока откроется окно входа (профиль занят и есть видимое окно). */
+    private suspend fun awaitWindow(browser: ProfileBrowser) =
+        withTimeout(30_000) { while (visibleWindows(browser.processes().map { it.pid() }.toSet()).isEmpty()) delay(100) }
+
+    @Test fun coroutineCancellation_closesBrowserAndDeletesProfile() {
+        val browser = ProfileBrowser(dataDir.resolve("login-profile"))
+        runBlocking {
+            val job = async(Dispatchers.Default) { BrowserGoogleLogin(dataDir, { logs += it }, cfg("/never")).login {} }
+            awaitWindow(browser)
+            job.cancel()
+            withTimeout(30_000) { job.join() }
+        }
+        assertCleanedUp()
+    }
+
+    @Test fun signInAgainRightAfterCancel_works() {
+        val browser = ProfileBrowser(dataDir.resolve("login-profile"))
+        val login = BrowserGoogleLogin(dataDir, { logs += it }, cfg("/login"))
+        val result = runBlocking {
+            val first = async(Dispatchers.Default) { login.login {} }
+            awaitWindow(browser)
+            val oldPid = browser.pid()
+            first.cancel() // без join: уборка прошлого входа ещё идёт
+            homeHits.set(0)
+            val second = async(Dispatchers.Default) { login.login {} }
+            withTimeout(60_000) { while ((homeHits.get() == 0 || browser.pid() == oldPid) && !second.isCompleted) delay(100) }
+            delay(4_000)
+            assertFalse("новое окно открыто, вход не должен заканчиваться", second.isCompleted)
+            browser.requestClose()
+            withTimeout(90_000) { second.await() }
+        }
+        assertTrue("ожидали Success, получили $result", result is LoginResult.Success)
+        assertCleanedUp()
+    }
+
+    @Test fun timeout_closesBrowserAndDeletesProfile() {
+        val config = cfg("/never", timeoutMs = 8_000)
+        val result = runBlocking { withTimeout(60_000) { BrowserGoogleLogin(dataDir, { logs += it }, config).login {} } }
+        assertTrue("$result", result is LoginResult.Failed && result.reason == "timeout")
+        assertCleanedUp()
+    }
+
+    /** Окна спрятаны, а процесс жив (Edge в фоне): вежливо закрыть нечего, cookie всё равно не должны пропасть. */
+    @Test fun windowsGoneButBrowserAlive_waitsForCookies() {
+        val browser = ProfileBrowser(dataDir.resolve("login-profile"))
+        val statuses = CopyOnWriteArrayList<LoginStatus>()
+        val result = runBlocking {
+            homeHits.set(0)
+            val job = async(Dispatchers.Default) { BrowserGoogleLogin(dataDir, { logs += it }, cfg("/login")).login { statuses += it } }
+            awaitWindow(browser)
+            withTimeout(30_000) { while (homeHits.get() == 0) delay(100) }
+            val windows = visibleWindows(browser.processes().map { it.pid() }.toSet())
+            windows.forEach { User32.INSTANCE.ShowWindow(it, WinUser.SW_HIDE) }
+            withTimeout(30_000) { while (statuses.lastOrNull() != LoginStatus.ReadingSession) delay(100) }
+            windows.forEach { User32.INSTANCE.ShowWindow(it, WinUser.SW_SHOW) }
+            withTimeout(10_000) { while (statuses.lastOrNull() != LoginStatus.WaitingForUser) delay(100) }
+            assertFalse("окно вернулось, вход продолжается", job.isCompleted)
+            windows.forEach { User32.INSTANCE.ShowWindow(it, WinUser.SW_HIDE) }
+            withTimeout(90_000) { job.await() }
+        }
+        assertTrue("ожидали Success, получили $result", result is LoginResult.Success)
+        assertCleanedUp()
+    }
+
+    /** То, что делает shutdown hook при закрытии приложения посреди входа. */
+    @Test fun emergencyCleanup_killsBrowserAndDeletesProfileWithinBudget() {
+        val browser = ProfileBrowser(dataDir.resolve("login-profile"))
+        val login = BrowserGoogleLogin(dataDir, { logs += it }, cfg("/never"))
+        runBlocking {
+            val job = async(Dispatchers.Default) { login.login {} }
+            awaitWindow(browser)
+            val started = System.nanoTime()
+            login.emergencyCleanup()
+            val ms = (System.nanoTime() - started) / 1_000_000
+            println("аварийная уборка: $ms мс")
+            assertTrue("уборка должна укладываться в сторож выхода (3 с): $ms мс", ms < 2_800)
+            assertCleanedUp()
+            job.cancel()
+            withTimeout(30_000) { job.join() }
+        }
+    }
+
+    /** Приложение убито, скрытая копия для чтения cookie осталась: следующий запуск убирает её и профиль, чужой Edge цел. */
+    @Test fun cleanupLeftovers_killsHiddenEdgeOfOurProfileOnly() {
+        fun hidden(dir: Path) = ProcessBuilder(edge.toString(), "--user-data-dir=$dir", "--no-first-run", "--no-default-browser-check",
+            "--edge-skip-compat-layer-relaunch", "--headless=new", "--remote-debugging-port=0", "about:blank")
+            .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+        val ours = dataDir.resolve("login-profile")
+        val neighbour = dataDir.resolve("login-profile other") // путь начинается так же, как наш
+        val a = hidden(ours)
+        val b = hidden(neighbour)
+        try {
+            runBlocking { withTimeout(30_000) { while (!Files.exists(ours.resolve("DevToolsActivePort")) || !Files.exists(neighbour.resolve("DevToolsActivePort"))) delay(200) } }
+            cleanupLoginLeftovers(dataDir) { logs += it }
+            assertFalse("профиль входа удалён", Files.exists(ours))
+            assertFalse("скрытая копия завершена", a.isAlive)
+            assertTrue("чужой Edge не тронут", b.isAlive && ProfileBrowser(neighbour).inUse())
+        } finally {
+            killEdge(dataDir)
+            a.destroyForcibly(); b.destroyForcibly()
+            Thread.sleep(1_000)
+        }
     }
 
     @Test fun closingWithoutSignIn_isCancelled() {

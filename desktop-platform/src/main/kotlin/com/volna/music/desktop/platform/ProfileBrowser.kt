@@ -50,7 +50,7 @@ internal class ProfileBrowser(private val profileDir: Path) {
 
     private fun messageWindowPid(): Long? = runCatching {
         val u = User32.INSTANCE
-        val messageOnly = WinDef.HWND(Pointer.createConstant(-3))
+        val messageOnly = WinDef.HWND(Pointer.createConstant(-3L))
         var hwnd = u.FindWindowEx(messageOnly, null, "Chrome_MessageWindow", null)
         val title = CharArray(2048)
         while (hwnd != null) {

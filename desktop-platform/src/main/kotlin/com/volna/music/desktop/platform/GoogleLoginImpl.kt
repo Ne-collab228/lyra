@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -29,6 +31,8 @@ internal class LoginConfig(
     val mode: LoginMode = LoginMode.CLOSE_THEN_READ,
     /** Через сколько секунд без видимых окон браузера (процесс при этом жив) считать окно закрытым. 0 — не проверять. */
     val noWindowSeconds: Int = 10,
+    /** Edge остался в фоне без окон: сколько ждать с их исчезновения до принудительного завершения (cookie пишутся на диск раз в ~30 с). */
+    val flushWaitMs: Long = 31_000L,
     /** Сколько ждать появления браузера в профиле после выхода запущенного процесса. */
     val appearMs: Long = 8_000L,
     /** Запретить Edge перезапуск из-за слоя совместимости (ключ и удаление __COMPAT_LAYER). Выключается только в тестах. */
@@ -69,6 +73,24 @@ internal enum class LoginMode {
     LIVE,
 }
 
+/** Следит за случаем «окон нет, а браузер жив». Время — в наносекундах, как у [System.nanoTime]. */
+internal class NoWindowWait(private val noticeNs: Long, private val giveUpNs: Long) {
+    /** OPEN — окна есть или пропали недавно; GONE — пропали, ждём записи cookie; EXPIRED — ждать больше нечего. */
+    enum class State { OPEN, GONE, EXPIRED }
+
+    private var since: Long? = null
+
+    fun update(now: Long, sawWindow: Boolean, windows: Int): State {
+        if (noticeNs <= 0 || !sawWindow || windows != 0) { since = null; return State.OPEN }
+        val gone = now - (since ?: now.also { since = it })
+        return when {
+            gone >= maxOf(giveUpNs, noticeNs) -> State.EXPIRED
+            gone >= noticeNs -> State.GONE
+            else -> State.OPEN
+        }
+    }
+}
+
 private val SIGNING = listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
 
 /**
@@ -83,9 +105,37 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
      * Безопасно вызывать из потока интерфейса: вся работа (запуск браузера, ожидание, закрытие, удаление профиля) идёт на Dispatchers.IO.
      * [onStatus] вызывается из потока IO.
      */
-    override suspend fun login(onStatus: (LoginStatus) -> Unit): LoginResult = withContext(Dispatchers.IO) { loginOnIo(onStatus) }
+    override suspend fun login(onStatus: (LoginStatus) -> Unit): LoginResult =
+        // профиль один: повторный вход ждёт, пока прошлый (отменённый) закроет свой браузер и уберёт за собой
+        withContext(Dispatchers.IO) { mutex.withLock { loginOnIo(onStatus) } }
 
+    private val mutex = Mutex()
     private val presence = ProfileBrowser(profileDir)
+
+    /** Последний запущенный нами процесс (окно входа или скрытая копия): для уборки при закрытии приложения. */
+    @Volatile private var launched: Process? = null
+    @Volatile private var shuttingDown = false
+
+    /**
+     * Уборка из shutdown hook: завершить браузер входа и удалить профиль. Всё укладывается в [budgetMs]:
+     * сторож выхода приложения убивает процесс через 3 с.
+     */
+    internal fun emergencyCleanup(budgetMs: Long = 2_000L) {
+        shuttingDown = true
+        val deadline = System.nanoTime() + budgetMs * 1_000_000
+        val all = LinkedHashSet<ProcessHandle>()
+        do {
+            all += presence.processes()
+            launched?.takeIf { it.isAlive }?.let { p -> all += p.descendants().toList(); all += p.toHandle() }
+            all.forEach { it.destroyForcibly() }
+            if (all.none { it.isAlive }) {
+                deleteProfileQuietly()
+                if (!Files.exists(profileDir)) return
+            }
+            Thread.sleep(100)
+        } while (System.nanoTime() < deadline)
+        deleteProfileQuietly()
+    }
 
     private suspend fun loginOnIo(onStatus: (LoginStatus) -> Unit): LoginResult {
         onStatus(LoginStatus.OpeningBrowser)
@@ -96,7 +146,8 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         // остаток от прошлого запуска, если он оборвался: вторая копия сессии на диске не нужна
         shutdown(null)
         deleteProfile()
-        val hook = Thread { presence.processes().forEach { it.destroyForcibly() }; deleteProfileQuietly() }
+        shuttingDown = false
+        val hook = Thread { emergencyCleanup() }
         runCatching { Runtime.getRuntime().addShutdownHook(hook) }
         try {
             var result: LoginResult = windowExited
@@ -142,11 +193,12 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         // для тестов: дополнительные флаги (--no-sandbox и т. п.); в продакшене пусто
         cmd += cfg.extraArgs.filter { !(headless && it.startsWith("--headless")) }
         cmd += url
+        if (shuttingDown) return null // приложение закрывается: новых процессов не заводим
         return try {
             val builder = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
             builder.environment().putAll(cfg.environment)
             if (cfg.preventCompatRelaunch) builder.environment().keys.removeIf { it.equals("__COMPAT_LAYER", ignoreCase = true) }
-            builder.start().also { run.process = it; log("вход: запущен ${browser.fileName} (отладка=$debug, скрыто=$headless)") }
+            builder.start().also { run.process = it; launched = it; log("вход: запущен ${browser.fileName} (отладка=$debug, скрыто=$headless)") }
         } catch (e: IOException) {
             log("браузер не запустился: ${e.javaClass.simpleName}")
             null
@@ -219,8 +271,12 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         var seenInUse = false
         var sawWindow = false
         var windows = -1
-        var noWindowSince = 0L
+        val noWindow = NoWindowWait(cfg.noWindowSeconds * 1_000_000_000L, cfg.flushWaitMs * 1_000_000)
+        var flushing = false // окон нет, браузер в фоне: ждём, пока он запишет cookie
         var goneSince = 0L
+        // Процессы профиля запоминаем, пока он занят: после освобождения профиля найти их уже не по чему,
+        // а дописывать cookie они ещё могут. Перед вторым запуском дожидаемся выхода всех.
+        val seen = HashSet<ProcessHandle>()
         // пока профиль занят, окно не считается закрытым, даже если запущенный нами процесс уже вышел
         while (true) {
             val now = System.nanoTime()
@@ -229,6 +285,7 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
             }
             val inUse = presence.inUse()
             if (inUse) seenInUse = true
+            seen += presence.processes()
             windows = windowCount(p)
             if (windows > 0) sawWindow = true
             if (inUse || (!seenInUse && p.isAlive)) goneSince = 0L
@@ -238,10 +295,16 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
                 if (now - goneSince > (if (seenInUse) 1_500L else cfg.appearMs) * 1_000_000) break
             }
             // Edge может остаться жить в фоне после закрытия окна: тогда ориентируемся на отсутствие видимых окон
-            if (cfg.noWindowSeconds > 0 && sawWindow && windows == 0) {
-                if (noWindowSince == 0L) noWindowSince = now
-                else if (now - noWindowSince >= cfg.noWindowSeconds * 1_000_000_000L) break
-            } else noWindowSince = 0L
+            // но вежливо закрыть его тогда нечем, а принудительно — только после того, как cookie попадут на диск
+            val state = noWindow.update(now, sawWindow, windows)
+            if (state == NoWindowWait.State.EXPIRED) break
+            if (state == NoWindowWait.State.GONE && !flushing) {
+                flushing = true
+                onStatus(LoginStatus.ReadingSession)
+            } else if (flushing && windows > 0) {
+                flushing = false // окно вернулось: вход продолжается
+                onStatus(LoginStatus.WaitingForUser)
+            }
             delay(300)
         }
         describe("окно", p, started, windows)
@@ -249,8 +312,8 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         // Windows: окна проверяемы (не -1); исчезнуть за 3 с, не показав окна, мог только сбой запуска
         if (!sawWindow && (!seenInUse || (windows >= 0 && lived < 3_000_000_000L))) return windowExited
 
-        onStatus(LoginStatus.ReadingSession)
-        stop(run) // дождаться освобождения профиля: cookie сбрасываются на диск при закрытии
+        if (!flushing) onStatus(LoginStatus.ReadingSession)
+        stop(run, seen) // дождаться выхода браузера: cookie сбрасываются на диск при закрытии
         if (presence.inUse()) {
             return LoginResult.Failed("browser_still_running", "Окно входа закрыто, но браузер не завершил работу. Попробуйте ещё раз или вставьте cookie вручную.")
         }
@@ -326,16 +389,16 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
                 .map { it["url"]?.jsonPrimitive?.content.orEmpty() }
         }
 
-    private suspend fun stop(run: Run) {
+    private suspend fun stop(run: Run, known: Collection<ProcessHandle> = emptyList()) {
         run.cdp?.let { c -> runCatching { c.call("Browser.close", timeoutMs = 1500) }; c.close() }
         run.cdp = null
-        shutdown(run.process)
+        shutdown(run.process, known)
         run.process = null
     }
 
     /** Закрывает браузер нашего профиля (и запущенный нами процесс): сначала вежливо, потом принудительно. */
-    private suspend fun shutdown(p: Process?) {
-        val all = LinkedHashSet<ProcessHandle>()
+    private suspend fun shutdown(p: Process?, known: Collection<ProcessHandle> = emptyList()) {
+        val all = LinkedHashSet<ProcessHandle>(known)
         fun collect() {
             all += presence.processes()
             if (p != null && p.isAlive) { all += p.toHandle(); all += p.descendants().toList() }

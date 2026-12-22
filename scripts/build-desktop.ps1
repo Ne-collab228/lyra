@@ -45,7 +45,8 @@ if (-not $javaExe) {
 } else {
     $jdkBin = Split-Path -Parent $javaExe
     if (-not (Test-Path (Join-Path $jdkBin 'jpackage.exe'))) { $missing.Add("В $jdkBin нет jpackage.exe: нужен полный JDK, а не JRE.") }
-    $ver = (& $javaExe -version 2>&1 | Select-Object -First 1) -replace '.*"(\d+)[\."].*', '$1'
+    # PowerShell 5.1 при Stop считает вывод java -version (он идёт в stderr) ошибкой, поэтому Continue только здесь
+    $ver = (& { $ErrorActionPreference = 'Continue'; & $javaExe -version 2>&1 | Select-Object -First 1 | ForEach-Object { "$_" } }) -replace '.*"(\d+)[\."].*', '$1'
     if ($ver -match '^\d+$' -and [int]$ver -lt 17) { $missing.Add("Java ${ver} слишком старая, нужна 17 или новее.") }
 }
 
