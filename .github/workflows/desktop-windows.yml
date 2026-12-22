@@ -50,17 +50,23 @@ jobs:
         run: ./scripts/build-desktop.ps1 -Stage Tests
 
       - name: Дистрибутив (createDistributable)
+        # падение тестов не должно скрывать результат сборки и проверки установки; итог задачи всё равно красный
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./scripts/build-desktop.ps1 -Stage Dist
 
       # Inno Setup на runner'е не гарантирован; ставим закреплённую версию (контрольные суммы проверяет Chocolatey)
       - name: Inno Setup
+        # падение тестов не должно скрывать результат сборки и проверки установки; итог задачи всё равно красный
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           choco install innosetup --version 6.7.1 --no-progress -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Установщик
+        # падение тестов не должно скрывать результат сборки и проверки установки; итог задачи всё равно красный
+        if: ${{ !cancelled() }}
         id: installer
         shell: pwsh
         run: ./scripts/build-desktop.ps1 -Stage Installer
@@ -69,6 +75,7 @@ jobs:
       # (только для CI, у пользователей проверка «нужна Windows 11» остаётся включённой).
       - name: Проверка установки, обычная папка
         id: smoke_ascii
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Ascii
 
