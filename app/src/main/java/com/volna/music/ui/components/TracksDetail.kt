@@ -68,7 +68,7 @@ class OverflowAction(val label: String, val onClick: () -> Unit)
 @Composable
 fun FloatingIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
-        modifier.size(46.dp).glass(CircleShape, density = 0.5f),
+        modifier.size(46.dp).glass(CircleShape, density = 0.5f, onMedia = true),
         contentAlignment = Alignment.Center,
     ) { IconButton(onClick = onClick, Modifier.size(46.dp)) { content() } }
 }
@@ -158,7 +158,8 @@ fun TracksHeader(
         )
         if (!subtitle.isNullOrBlank()) {
             Text(
-                subtitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.volna.onMediaVariant,
+                subtitle, style = MaterialTheme.typography.titleMedium,
+                color = if (MaterialTheme.volna.isDark) MaterialTheme.volna.onMediaVariant else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = (if (onSubtitleClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSubtitleClick) else Modifier)
                     .padding(horizontal = 24.dp, vertical = 4.dp),
@@ -326,7 +327,8 @@ private fun TracksHeaderWide(
         )
         if (!subtitle.isNullOrBlank()) {
             Text(
-                subtitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.volna.onMediaVariant,
+                subtitle, style = MaterialTheme.typography.titleMedium,
+                color = if (MaterialTheme.volna.isDark) MaterialTheme.volna.onMediaVariant else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = (if (onSubtitleClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSubtitleClick) else Modifier).padding(vertical = 4.dp),
             )

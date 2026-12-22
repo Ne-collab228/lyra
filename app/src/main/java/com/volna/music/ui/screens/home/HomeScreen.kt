@@ -30,6 +30,7 @@ import com.volna.music.ui.components.GlassCapsule
 import com.volna.music.ui.components.PillChip
 import com.volna.music.ui.components.brandBrush
 import com.volna.music.ui.components.glass
+import com.volna.music.ui.components.glassContentColor
 import com.volna.music.ui.components.fadeEdge
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -331,11 +332,11 @@ private fun HomeTopBar(
         GlassCapsule(Modifier.height(44.dp)) {
             Icon(
                 Icons.Rounded.Add, "Новый плейлист", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onNewPlaylist).padding(9.dp),
-                tint = Color.White,
+                tint = glassContentColor,
             )
             if (!desktop) Icon(
                 Icons.Rounded.Settings, "Настройки", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onSettings).padding(9.dp),
-                tint = Color.White,
+                tint = glassContentColor,
             )
         }
     }
@@ -355,7 +356,7 @@ private fun QuickAccess(onClick: (QuickTarget) -> Unit) {
             ) {
                 Icon(
                     t.icon, null, Modifier.size(20.dp),
-                    tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.colorScheme.primary,
+                    tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.volna.accentText,
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(t.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
@@ -374,7 +375,7 @@ private fun QuickAccessGrid(onClick: (QuickTarget) -> Unit) {
                 Modifier.height(48.dp).glass(CircleShape, density = 0.45f).clickableScale { onClick(t) }.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(t.icon, null, Modifier.size(20.dp), tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.colorScheme.primary)
+                Icon(t.icon, null, Modifier.size(20.dp), tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.volna.accentText)
                 Spacer(Modifier.width(10.dp))
                 Text(t.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
             }

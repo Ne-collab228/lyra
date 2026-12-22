@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.volna.music.ui.theme.volna
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -196,9 +197,9 @@ fun ArtistContent(
                                 Modifier.height(52.dp).glass(CircleShape, density = 0.45f).clickable { onWave(artist) }.padding(horizontal = 20.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(com.volna.music.ui.components.WaveIcon, null, Modifier.size(22.dp), tint = Color.White)
+                                Icon(com.volna.music.ui.components.WaveIcon, null, Modifier.size(22.dp), tint = com.volna.music.ui.components.glassContentColor)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Волна артиста", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                Text("Волна артиста", style = MaterialTheme.typography.labelLarge, color = com.volna.music.ui.components.glassContentColor)
                             }
                             if (artist.isSubscribed) {
                                 androidx.compose.material3.OutlinedButton(onClick = onSubscribe, modifier = Modifier.height(48.dp)) { Text("Вы подписаны") }
@@ -257,6 +258,8 @@ fun ArtistContent(
 
 @Composable
 private fun ArtistHero(artist: Artist, listState: LazyListState) {
+    // светлая тема: фото не растворяется в светлый фон (белое имя пропадало), а темнеет книзу
+    val dark = MaterialTheme.volna.isDark
     Box(Modifier.fillMaxWidth().height(if (com.volna.music.ui.LocalWideRows.current) 320.dp else 380.dp)) {
         // фото растворяется в фон снизу
         Box(
@@ -264,10 +267,11 @@ private fun ArtistHero(artist: Artist, listState: LazyListState) {
                 .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    drawRect(
+                    if (dark) drawRect(
                         Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black, 1f to Color.Transparent),
                         blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
                     )
+                    else drawRect(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f)))
                 },
         ) {
             Cover(

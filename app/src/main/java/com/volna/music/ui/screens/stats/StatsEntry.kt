@@ -97,6 +97,8 @@ private fun MiniBars(p: Float, modifier: Modifier = Modifier) {
 /** Заметная строка «Статистика» во вкладке «Коллекция». */
 @Composable
 fun StatsEntryCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    // градиент полупрозрачный: в светлой теме он пастельный, белый текст на нём не виден
+    val text = com.volna.music.ui.components.glassContentColor
     Row(
         modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(26.dp))
             .background(Brush.horizontalGradient(listOf(Lagoon.Violet.copy(alpha = 0.38f), Lagoon.Blue.copy(alpha = 0.30f), Lagoon.Aqua.copy(alpha = 0.26f))))
@@ -104,8 +106,8 @@ fun StatsEntryCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Статистика", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = Color.White)
-            Text("Часы, любимые исполнители и итоги волны", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Статистика", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = text)
+            Text("Часы, любимые исполнители и итоги волны", style = MaterialTheme.typography.bodySmall, color = text.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(12.dp))
         val hs = listOf(0.45f, 0.75f, 0.55f, 1f, 0.65f)

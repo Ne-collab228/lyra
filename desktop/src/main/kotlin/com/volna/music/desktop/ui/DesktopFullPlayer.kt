@@ -58,10 +58,24 @@ import com.volna.music.ui.screens.player.QueueSheetContent
 import com.volna.music.ui.screens.player.SeekBar
 import com.volna.music.ui.screens.player.SleepTimerDialog
 import com.volna.music.ui.screens.player.label
+import com.volna.music.ui.theme.volna
+import com.volna.music.ui.theme.VolnaTheme
+import com.volna.music.domain.ThemeMode
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
 
 /** Полный плеер для широкого окна: слева обложка и управление, справа переключаемые «Очередь» и «Текст». */
 @Composable
 fun DesktopFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel = hiltViewModel()) {
+    // Фон плеера тёмный во всех темах (как на телефоне), поэтому в светлой теме содержимое берёт тёмную схему.
+    if (MaterialTheme.volna.isDark) DarkFullPlayer(onCollapse, vm)
+    else VolnaTheme(ThemeMode.AURA) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { DarkFullPlayer(onCollapse, vm) }
+    }
+}
+
+@Composable
+private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val container = LocalDesktopContainer.current

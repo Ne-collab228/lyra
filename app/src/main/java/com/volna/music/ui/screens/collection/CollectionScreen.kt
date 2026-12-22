@@ -200,7 +200,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(30.dp))
-                .glass(RoundedCornerShape(30.dp), density = 0.35f)
+                .glass(RoundedCornerShape(30.dp), density = 0.35f, onMedia = true)
                 .background(Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.50f) }))
                 .clickableScale(onClick = onOpen).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +228,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(WaveIcon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(WaveIcon, null, Modifier.size(18.dp), tint = MaterialTheme.volna.accentText)
                 Spacer(Modifier.width(8.dp))
                 Text("Волна по любимому", style = MaterialTheme.typography.labelLarge)
             }

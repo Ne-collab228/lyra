@@ -68,6 +68,7 @@ import com.volna.music.ui.components.clickableScale
 import com.volna.music.ui.components.rememberCoverPalette
 import com.volna.music.ui.theme.Aura
 import com.volna.music.ui.theme.Lagoon
+import com.volna.music.ui.theme.volna
 import com.volna.music.ui.theme.Motion
 
 private val Sun = Color(0xFFFFC045)
@@ -302,6 +303,8 @@ fun FeatureCard(
 // ───────────── Топы ─────────────
 
 private val rankColors = listOf(Sun, Color(0xFFD0D4DC), Color(0xFFE59A5E))
+/** Те же золото, серебро и бронза для светлой темы: контраст с карточкой не ниже 4,5:1. */
+private val rankColorsLight = listOf(Color(0xFF855600), Color(0xFF565E70), Color(0xFF9A4A14))
 
 @Composable
 private fun RankRow(
@@ -311,7 +314,7 @@ private fun RankRow(
     Row(modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "$rank", style = TnumStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold),
-            color = rankColors.getOrNull(rank - 1) ?: MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            color = (if (MaterialTheme.volna.isDark) rankColors else rankColorsLight).getOrNull(rank - 1) ?: MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             modifier = Modifier.width(30.dp),
         )
         Cover(coverUrl, seed, Modifier.size(48.dp), shape = if (circle) CircleShape else RoundedCornerShape(12.dp))

@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.volna.music.ui.theme.volna
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.model.ArtistSummary
@@ -95,7 +96,12 @@ fun OnboardingContent(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AuraBackground(BrandAura, modifier.fillMaxSize()) {
+    // в светлой теме текст тёмный — фон берём из темы и приглушаем цветные пятна
+    val light = !MaterialTheme.volna.isDark
+    AuraBackground(
+        BrandAura, modifier.fillMaxSize(), intensity = if (light) 0.25f else 1f,
+        base = if (light) MaterialTheme.colorScheme.background else null,
+    ) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
