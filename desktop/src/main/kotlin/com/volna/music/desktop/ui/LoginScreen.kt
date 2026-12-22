@@ -82,7 +82,7 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
             }
             Text(
                 "Откроется отдельное окно Microsoft Edge с профилем «Lyra». Войдите в свой аккаунт Google так же, как на сайте. " +
-                    "Когда вход завершится, окно закроется само, а Lyra получит доступ к вашей музыке на YouTube Music.",
+                    "Когда вход будет выполнен, закройте это окно: Lyra получит доступ к вашей музыке на YouTube Music.",
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
@@ -96,7 +96,7 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                     Text(
                         when (p.status) {
                             LoginStatus.OpeningBrowser -> "Открываю Microsoft Edge…"
-                            LoginStatus.WaitingForUser -> "Войдите в аккаунт Google в открывшемся окне. Это окно закроется само."
+                            LoginStatus.WaitingForUser -> "Войдите в аккаунт в открывшемся окне Edge и закройте это окно."
                             LoginStatus.ReadingSession -> "Завершаю вход…"
                         },
                         style = MaterialTheme.typography.bodyLarge,
@@ -114,7 +114,7 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                         job = scope.launch {
                             when (val r = container.googleLogin.login { s -> phase = Phase.Running(s) }) {
                                 is LoginResult.Success -> finish(r.cookieHeader)
-                                LoginResult.Cancelled -> phase = Phase.Idle
+                                LoginResult.Cancelled -> phase = Phase.Error("Окно входа закрыто, но вход не выполнен. Нажмите «Войти через браузер», чтобы попробовать снова.")
                                 is LoginResult.Failed -> { AppLog.w("Login", "Вход через браузер: ${r.reason}"); phase = Phase.Error(r.userMessage); manual = true }
                             }
                         }

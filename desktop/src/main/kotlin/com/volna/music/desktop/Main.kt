@@ -42,6 +42,7 @@ fun main() {
     val icon = BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icons/lyra-logo.png")!!.use { loadImageBitmap(it) })
     val back = BackDispatcher()
 
+    com.volna.music.desktop.debug.AutoDriver.startIfRequested()
     AppLog.i("Lyra", "Запускаю окно")
     application(exitProcessOnExit = false) {
         val state = remember { WindowPrefs.load().toState() }
