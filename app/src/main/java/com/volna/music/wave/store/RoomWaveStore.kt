@@ -120,6 +120,9 @@ class RoomWaveStore @Inject constructor(private val db: WaveDatabase) : WaveStor
     override suspend fun loadRadioEdges(minAt: Long): Map<String, List<String>> =
         dao.edges(minAt).groupBy({ it.seedId }, { it.neighborId })
 
+    override suspend fun loadRadioLists(minAt: Long, maxRank: Int): List<Pair<String, List<String>>> =
+        dao.edgesRecent(minAt, maxRank).groupBy({ it.seedId }, { it.neighborId }).toList()
+
     override suspend fun pruneRadioEdges(olderThan: Long) = dao.pruneEdges(olderThan)
 
     override suspend fun saveSession(s: SessionSnapshot) {

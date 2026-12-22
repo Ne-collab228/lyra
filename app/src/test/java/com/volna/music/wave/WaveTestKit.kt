@@ -144,6 +144,22 @@ class FakeMusicRepository(
     /** Радио по этим ключам (playlistId/videoId) «висит» 2 минуты — проверка, что старт не ждёт медленный поток. */
     var slowRadio: Set<String> = emptySet()
 
+    /**
+     * Доля чужого (других жанров) в радио по страницам: у настоящих радио YouTube она растёт с продолжениями
+     * (замер 22.12: у радио MONTAGEM XONADA вне стиля 16% → 27% → 45% → 45%). Чужое своё у каждого радио, часть — общие хиты.
+     */
+    var alienShare: (page: Int) -> Double = { 0.0 }
+    /** То же для радио «Мне нравится». */
+    var alienShareLikedMix: Double = 0.0
+
+    private fun withAliens(key: String, own: Set<String>, list: List<Catalog.CTrack>, share: Double): List<Catalog.CTrack> {
+        if (share <= 0.0) return list
+        val r = Random(key.hashCode() * 31L + list.size)
+        val aliens = catalog.tracks.filter { it.artist.genre !in own }
+        val hits = aliens.sortedByDescending { it.pop }.take(150)
+        return list.map { if (r.nextDouble() < share) (if (r.nextDouble() < 0.3) hits else aliens).random(r) else it }.distinctBy { it.track.videoId }
+    }
+
     private fun mark(t: Track): Track = when {
         t.videoId in dislikedIds -> t.copy(likeStatus = LikeStatus.DISLIKE)
         t.videoId in likedIds -> t.copy(likeStatus = LikeStatus.LIKE)
@@ -157,7 +173,7 @@ class FakeMusicRepository(
         val out = LinkedHashSet<Catalog.CTrack>()
         for (i in 0 until 12) for (l in lists) l.getOrNull(i)?.let { out += it }
         for (t in recent.drop(page * 4).take(4)) out += t
-        return out.toList()
+        return withAliens("LM#$page", recent.mapTo(HashSet()) { it.artist.genre }, out.toList(), alienShareLikedMix)
     }
 
     override suspend fun radio(videoId: String?, playlistId: String?, continuation: String?): Page<Track> {
@@ -167,7 +183,7 @@ class FakeMusicRepository(
             val page = pageS.toInt()
             val items = if (key == "LM") likedMix(emptySet(), page) else {
                 val ct = catalog.byId[key] ?: return Page(emptyList())
-                neighbours(ct.vec, setOf(key), 50 * (page + 1)).drop(50 * page)
+                withAliens("$key#$page", setOf(ct.artist.genre), neighbours(ct.vec, setOf(key), 50 * (page + 1)).drop(50 * page), alienShare(page))
             }
             return Page(items.map { mark(it.track) }, if (page < 3 && items.isNotEmpty()) "$key|${page + 1}" else null)
         }
@@ -184,7 +200,7 @@ class FakeMusicRepository(
         val vec = if (seed == null) ctrack.artist.vec else ctrack.vec
         val out = ArrayList<Catalog.CTrack>()
         out += ctrack
-        out += neighbours(vec, setOf(ctrack.track.videoId), 49)
+        out += withAliens(ctrack.track.videoId, setOf(ctrack.artist.genre), neighbours(vec, setOf(ctrack.track.videoId), 49), alienShare(0))
         return Page(out.map { mark(it.track) }, if (seed != null) "${seed.track.videoId}|1" else null)
     }
 

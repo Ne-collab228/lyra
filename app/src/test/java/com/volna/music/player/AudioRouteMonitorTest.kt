@@ -113,6 +113,15 @@ class AudioRouteMonitorTest {
         assertEquals("Bluetooth-наушники", outputOf(c, emptyList(), Probe.None("x"), setOf("nic-lx1")).name)
     }
 
+    @Test fun `empty bluetooth name does not borrow the name of another device`() {
+        val active = Dev(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, "", id = 1)
+        val other = Dev(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, "Чужие уши", id = 2)
+        val c = RouteChoice(active, "routed")
+        assertEquals("Bluetooth-наушники", outputOf(c, listOf(active, other), Probe.Devices(listOf(Dev(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, "Чужие уши"))), emptySet()).name)
+        val same = Dev(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, "Buds", id = 1)
+        assertEquals("Buds", outputOf(c, listOf(same, other), Probe.None("x"), emptySet()).name)
+    }
+
     @Test fun `released track falls back and listener is closed`() {
         val bt = device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
         shadow.setAudioDevicesForAttributes(attrs, ImmutableList.of(device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)))

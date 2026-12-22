@@ -57,4 +57,17 @@ class DiagnosticsReportTest {
         assertTrue(withAlt.contains("до первого звука 450 мс"))
         assertTrue(withAlt.contains("резолв 900 мс"))
     }
+
+    @Test fun waveTracksAreInTheReportEvenWithoutPlaybackChecks() {
+        val env = ReportEnv("Google Pixel 8", "15 (API 35)", "0.1.0", true, "2026-12-22")
+        val wave = com.volna.music.wave.WaveDiagSnapshot(refillCount = 3, served = listOf(
+            com.volna.music.wave.WaveServedTrack("a", "Первый", "A", "лайк: MONTAGEM", radios = 2, artistRadios = 5, outcome = com.volna.music.wave.WaveServedOutcome.SKIPPED),
+            com.volna.music.wave.WaveServedTrack("b", "Второй", "B", "мои лайки", liked = true, outcome = com.volna.music.wave.WaveServedOutcome.COMPLETED),
+        ))
+        val text = DiagnosticsReport.build(env, emptyList(), wave.reportText())
+        assertTrue(text, text.contains("Первый — A | лайк: MONTAGEM | в радио: 2, артист: 5 | пропущен"))
+        assertTrue(text, text.contains("Второй — B | мои лайки | ваш лайк | дослушан"))
+        assertTrue("новые сверху", text.indexOf("Второй") < text.indexOf("Первый"))
+        assertTrue("проверку не запускали — таблицы и итога нет", "Итог:" !in text && "Таблица" !in text)
+    }
 }

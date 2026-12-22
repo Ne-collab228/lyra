@@ -69,7 +69,13 @@ class ControllerTest {
     private fun wait(what: String, ms: Long = 5_000, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) { if (cond()) return; Thread.sleep(10) }
-        fail("Не дождались: $what; журнал: ${logs.takeLast(6)}")
+        fail("Не дождались: $what; журнал: ${logs.takeLast(6)}; состояние=${controller?.state?.value?.let { "pos=${it.positionMs} play=${it.isPlaying} cur=${it.current?.videoId}" }} движок=${engine.state.value.let { "${it.trackId} ${it.status} ${it.positionMs}" }}")
+    }
+
+    /** Трек действительно передан движку (а не только «загружается»): иначе play() позже перезапишет позицию, выставленную тестом. */
+    private fun playing(c: DesktopPlayerController, plays: Int = 1) {
+        wait("движок получил play") { engine.plays.size >= plays && engine.state.value.trackId == engine.plays.last().id }
+        wait("играет") { c.state.value.isPlaying }
     }
 
     private fun queue(vararg ids: String) = ids.map { tr(it) }
@@ -91,7 +97,7 @@ class ControllerTest {
         kotlinx.coroutines.runBlocking { settings.update { it.copy(crossfadeSeconds = 6) } }
         val c = make()
         c.playQueue(queue("a", "b", "c"), 0, QueueSource.Other)
-        wait("a играет") { c.state.value.isPlaying }
+        playing(c)
         engine.position("a", 30_000)
         wait("позиция") { c.state.value.positionMs == 30_000L }
         c.next()
@@ -109,7 +115,7 @@ class ControllerTest {
         engine.durationMs = 100_000
         val c = make()
         c.playQueue(queue("a", "b", "c"), 0, QueueSource.Other)
-        wait("играет") { c.state.value.isPlaying }
+        playing(c)
         engine.position("a", 98_000); wait("поз") { c.state.value.positionMs == 98_000L }
         c.next(); wait("b") { engine.plays.any { it.id == "b" } }
         assertEquals(2_000, engine.plays.first { it.id == "b" }.crossfadeMs)
@@ -212,7 +218,7 @@ class ControllerTest {
     @Test fun dislikeOfUpcomingTrackJustRemovesIt() {
         val c = make()
         c.playQueue(queue("a", "b", "c", "d"), 0, QueueSource.Other)
-        wait("играет") { c.state.value.isPlaying }
+        playing(c)
         likes.recordRated("b", LikeStatus.DISLIKE)
         wait("b убран") { c.state.value.queue.map { it.videoId } == listOf("a", "c", "d") }
         assertEquals("a", c.state.value.current?.videoId)
@@ -222,7 +228,7 @@ class ControllerTest {
     @Test fun likeStatusFromStoreIsShownOnCurrentTrack() {
         val c = make()
         c.playQueue(queue("a", "b"), 0, QueueSource.Other)
-        wait("играет") { c.state.value.isPlaying }
+        playing(c)
         likes.recordRated("a", LikeStatus.LIKE)
         wait("лайк в состоянии") { c.state.value.current?.likeStatus == LikeStatus.LIKE }
     }
@@ -264,7 +270,7 @@ class ControllerTest {
     @Test fun sleepTimerEndOfTrackStopsAfterTheTrackAndLoadsNextPaused() {
         val c = make()
         c.playQueue(queue("a", "b"), 0, QueueSource.Other)
-        wait("играет") { c.state.value.isPlaying }
+        playing(c)
         wait("b подготовлен") { engine.nexts.contains("b") }
         sleep.startEndOfTrack()
         wait("подготовка следующего снята") { engine.nexts.lastOrNull() == null }
@@ -340,7 +346,7 @@ class ControllerTest {
         c.playQueue(queue("a", "b", "c"), 0, QueueSource.Other)
         wait("a") { engine.plays.isNotEmpty() }
         engine.startedPlaying("a", 30_000)
-        wait("играет") { c.state.value.isPlaying }
+        playing(c)
         // монитор сети ещё считает, что сеть есть (после сна ПК), но связи нет
         probeOk = false
         repeat(5) { engine.fail("a", "Unable to resolve host"); Thread.sleep(150) }
@@ -354,9 +360,10 @@ class ControllerTest {
     }
 
     @Test fun missingOutputDeviceIsShownAndIsNotTreatedAsStalledTrack() {
+        engine.ticking = true
         val c = make(tuning = stalling)
         c.playQueue(queue("a", "b"), 0, QueueSource.Other)
-        wait("играет") { c.state.value.isPlaying }
+        playing(c)
         engine.set(engine.state.value.copy(status = EngineStatus.BUFFERING, outputError = "нет устройства вывода"))
         wait("сообщение в состоянии") { c.state.value.error?.contains("устройства вывода") == true }
         Thread.sleep(1_200)
@@ -366,7 +373,7 @@ class ControllerTest {
     @Test fun positionIsPublishedAboutFourTimesPerSecondAndQueueIsNotCopiedEachTime() {
         val c = make()
         c.playQueue(queue("a", "b", "c"), 0, QueueSource.Other)
-        wait("играет") { c.state.value.isPlaying }
+        playing(c)
         val seen = java.util.concurrent.atomic.AtomicInteger()
         val queues = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
         val job = kotlinx.coroutines.GlobalScope.launch { c.state.collect { seen.incrementAndGet(); synchronized(queues) { queues.add(it.queue) } } }

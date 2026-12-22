@@ -239,6 +239,12 @@ class AppContainer(
         }
     }
 
+    /** Текст «Скопировать отчёт о волне» (экран диагностики на desktop исключён): источники, пул, доли слотов, последние 30 выданных треков. */
+    fun waveReportText(): String {
+        val w = registry.get<com.volna.music.wave.WaveDiagnostics>().snapshot.value
+        return if (w.refillCount == 0 && w.served.isEmpty()) "Волна ещё не запускалась" else w.reportText()
+    }
+
     /**
      * Завершение за ~3 с: сначала данные (очередь, статистика, волна, настройки), потом остановка звука и медиа-панели.
      * Всё выполняется в отдельном потоке-демоне; что не успело — бросается, процесс завершает вызывающий (exitProcess).

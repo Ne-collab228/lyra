@@ -79,14 +79,17 @@ object DiagnosticsReport {
         return "  ${a.client}: $st$itags $range ${a.timeMs}мс$err"
     }
 
-    fun build(env: ReportEnv, reports: List<TrackReport>): String = buildString {
+    /** [wave] — текст карточки «Волна» (последние треки и откуда они), пусто — волну не запускали. */
+    fun build(env: ReportEnv, reports: List<TrackReport>, wave: String = ""): String = buildString {
         appendLine("Lyra · проверка воспроизведения")
         appendLine("Дата: ${env.dateText}")
         appendLine("Устройство: ${env.device}")
         appendLine("Android: ${env.android}")
         appendLine("Приложение: ${env.appVersion}")
         appendLine("Вход в аккаунт: ${if (env.loggedIn) "да" else "нет"}")
-        appendLine("Итог: ${summary(reports)}")
+        if (reports.isNotEmpty()) appendLine("Итог: ${summary(reports)}")
+        if (wave.isNotEmpty()) { appendLine(); appendLine(wave) }
+        if (reports.isEmpty()) return@buildString
         appendLine()
         appendLine("Таблица (✓ работает, ~ URL есть но Range отклонён, ✗ ошибка):")
         appendLine(table(reports))

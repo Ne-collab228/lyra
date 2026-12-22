@@ -28,4 +28,27 @@ class AtomicFileTest {
         stop.set(true); reader.join()
         assertEquals(0, missing.get())
     }
+
+    // Имитация занятого файла Windows: пока на месте цели лежит непустая папка, перенос не удаётся; потом путь освобождается.
+    @Test fun replaceRetriesWhileTheTargetIsBusyAndSucceedsAfterwards() {
+        val target = File(tmp.root, "busy.bin")
+        target.mkdirs(); File(target, "x").writeText("x")
+        Thread { Thread.sleep(80); File(target, "x").delete(); target.delete() }.start()
+        writeFileAtomically(target, "new".toByteArray())
+        assertEquals("new", target.readText())
+        assertFalse(File(tmp.root, "busy.bin.tmp").exists())
+    }
+
+    @Test fun whenEveryAttemptFailsTheTemporaryFileIsRemovedAndTheNextWriteWorks() {
+        val target = File(tmp.root, "stuck.bin")
+        target.mkdirs(); File(target, "x").writeText("x")
+        var failed = false
+        try { writeFileAtomically(target, "new".toByteArray()) } catch (_: java.io.IOException) { failed = true }
+        assertEquals(true, failed)
+        assertFalse(File(tmp.root, "stuck.bin.tmp").exists())
+        assertEquals("x", File(target, "x").readText()) // прежнее содержимое цело
+        File(target, "x").delete(); target.delete()
+        writeFileAtomically(target, "ok".toByteArray())
+        assertEquals("ok", target.readText())
+    }
 }
