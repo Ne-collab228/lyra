@@ -368,7 +368,7 @@ private fun Screen(k: ScreenKey, nav: AppNavState) {
         null -> when (k.tab) {
             Tab.Home -> HomeScreen()
             Tab.Search -> SearchScreen()
-            Tab.Collection -> Capped(1100) { CollectionScreen() }
+            Tab.Collection -> CollectionScreen() // ширину колонок/сетки выбирает сам экран (LocalDesktopUi)
             Tab.Profile -> DesktopSettingsScreen()
         }
         is Route.Artist -> ArtistScreen(r.id)
