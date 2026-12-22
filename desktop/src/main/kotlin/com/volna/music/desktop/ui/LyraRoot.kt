@@ -195,12 +195,16 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
     val isDark = MaterialTheme.volna.isDark
     val backdrop = rememberBackdrop()
     val chromeVisible = !nav.hidesChrome
+    val onWave = nav.top == Route.Wave
+    val sidebarVisible = chromeVisible || onWave // на «Волне» боковая панель остаётся, нижней панели плеера нет
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
         LocalChromeBottomPadding provides 16.dp,
         LocalReselectTick provides nav.reselectTick,
         LocalCoverAccent provides coverAccent,
+        com.volna.music.ui.screens.wave.LocalWaveLogoFit provides true,
+        com.volna.music.ui.screens.wave.LocalWaveLevelsOverride provides DebugWave.levels,
     ) {
         Box(Modifier.fillMaxSize().onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.input.pointer.PointerEventPass.Initial) { e ->
             if (e.buttons.isBackPressed) back.dispatch()
@@ -210,7 +214,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {
-                            if (chromeVisible) Sidebar(
+                            if (sidebarVisible) Sidebar(
                                 tab = nav.tab, top = nav.top, waveActive = wave.active,
                                 onTab = { t -> playerOpen = false; nav.select(t) },
                                 onWave = { playerOpen = false; if (!wave.active) waveVm.playPause(); nav.push(Route.Wave) },
@@ -219,7 +223,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                             )
                             Box(Modifier.weight(1f).fillMaxSize()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                    BoxWithConstraints(Modifier.widthIn(max = 1240.dp).fillMaxSize()) {
+                                    BoxWithConstraints(if (onWave) Modifier.fillMaxSize() else Modifier.widthIn(max = 1240.dp).fillMaxSize()) {
                                         CompositionLocalProvider(com.volna.music.ui.LocalWideRows provides (maxWidth >= 760.dp)) { NavContent(nav) }
                                     }
                                 }
@@ -319,4 +323,10 @@ private fun PlayerOverlay(visible: Boolean, content: @Composable () -> Unit) {
         enter = slideInVertically(tween(Motion.Medium, easing = Motion.Emphasized)) { it / 3 } + fadeIn(tween(Motion.Short)),
         exit = slideOutVertically(tween(Motion.Short, easing = Motion.Emphasized)) { it / 3 } + fadeOut(tween(Motion.Fast)),
     ) { content() }
+}
+
+/** Только для проверочных кадров: `-Dlyra.wavePeak=1` держит бас на максимуме. */
+private object DebugWave {
+    val levels: com.volna.music.domain.Bands? =
+        if (System.getProperty("lyra.wavePeak") == "1") com.volna.music.domain.Bands(1f, 0.6f, 0.8f) else null
 }

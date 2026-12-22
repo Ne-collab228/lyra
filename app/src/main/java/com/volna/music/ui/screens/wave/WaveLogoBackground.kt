@@ -102,6 +102,12 @@ private class WaveBrushes(accent: CoverAccent) {
     val glow = unit(Color.White)
 }
 
+/** true — масштабировать звезду по меньшей стороне и держать целиком в окне (desktop); на телефоне false. */
+val LocalWaveLogoFit = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Подмена уровней звука (для проверочных кадров desktop, например пик баса). На телефоне всегда null. */
+val LocalWaveLevelsOverride = androidx.compose.runtime.staticCompositionLocalOf<Bands?> { null }
+
 /**
  * Живой логотип Lyra на фоне экрана «Волна»: цветные пятна (цвета обложки), звезда и лучи.
  * Бас — раздувает звезду и пятна, верха — мерцание лучей, тишина/пауза — спокойное мягкое свечение.
@@ -121,6 +127,8 @@ fun WaveLogoBackground(
     /** Центр логотипа по вертикали, доля высоты. */
     centerY: () -> Float = { 0.4f },
 ) {
+    val fit = LocalWaveLogoFit.current
+    val forced = LocalWaveLevelsOverride.current
     val energy by animateFloatAsState(if (playing) 1f else 0f, tween(1200), label = "waveBgEnergy")
     val painter = painterResource(R.drawable.ic_launcher_monochrome)
     val smoother = remember { BandSmoother() }
@@ -135,13 +143,16 @@ fun WaveLogoBackground(
             val nowNs = System.nanoTime()
             val dtMs = if (lastNs[0] == 0L) 0f else (nowNs - lastNs[0]) / 1e6f
             lastNs[0] = nowNs
-            val s = smoother.update(if (e > 0.01f) levels() else Bands.Silent, dtMs)
+            val s = smoother.update(if (e > 0.01f) (forced ?: levels()) else Bands.Silent, dtMs)
             val bass = s.bass * e
             val treble = s.treble * e
             val mid = s.mid * e
             val bst = boost()
             val cy = centerY()
             val c = Offset(w * 0.5f, h * cy)
+            // единица размера звезды, лучей и ореола: на телефоне — ширина (как раньше); на desktop — меньшая сторона,
+            // с запасом, чтобы лучи при пике баса не вышли за окно
+            val u = if (fit) minOf(minOf(w, h), 0.97f * minOf(cy, 1f - cy) * h / 0.70f) else w
             val swell = 1f + 0.20f * bass + 0.18f * bst + 0.03f * sin(p * 3f)
 
             // кисть единичного радиуса в начале координат; позицию и размер задаёт трансформация — без аллокаций на кадр
@@ -160,18 +171,18 @@ fun WaveLogoBackground(
             blob(brushes.b4, 3, 1, 4.4f, 5.0f, 0.30f, 0.14f, 0.46f, a * 0.55f)
 
             // мягкий белый ореол под звездой
-            val glowR = w * 0.62f * swell
+            val glowR = u * 0.62f * swell
             withTransform({ translate(c.x, c.y); scale(glowR, glowR, Offset.Zero) }) {
                 drawCircle(brushes.glow, 1f, Offset.Zero, alpha = (0.20f + 0.16f * bass).coerceIn(0f, 1f))
             }
             // лучи: мерцают от верхних частот; у каждого свой сдвиг фазы
-            val inner = w * 0.40f * (1f + 0.08f * bass)
+            val inner = u * 0.40f * (1f + 0.08f * bass)
             val stroke = 2.5f.dp.toPx()
             val shimmerMul = (0.20f + 0.80f * treble)
             for (i in 0 until RAYS) {
                 val ang = TWO_PI * i / RAYS + p * 0.05f
                 val sh = 0.5f + 0.5f * sin(p * 6f + i * 2.399f)
-                val len = w * (0.07f + 0.17f * shimmerMul * sh) * (if (i % 2 == 0) 1f else 0.6f)
+                val len = u * (0.07f + 0.17f * shimmerMul * sh) * (if (i % 2 == 0) 1f else 0.6f)
                 val alpha = ((0.16f + 0.60f * treble * sh) * (0.5f + 0.5f * e)) * (1f - 0.6f * starHide())
                 val dx = cos(ang)
                 val dy = sin(ang)
@@ -182,7 +193,7 @@ fun WaveLogoBackground(
                 )
             }
             // звезда Lyra
-            val sz = w * 1.6f * (1f + 0.10f * bass + 0.08f * bst)
+            val sz = u * 1.6f * (1f + 0.10f * bass + 0.08f * bst)
             val starA = (0.30f + 0.08f * e + 0.18f * bass) * (1f - starHide())
             if (starA > 0.01f) {
                 translate(c.x - sz / 2f, c.y - sz / 2f) {
