@@ -124,6 +124,16 @@ fun DesktopSettingsScreen() {
             Group("Данные") {
                 Row2("«Моя волна»", "Сбросить всё, что Lyra узнала о ваших вкусах") { OutlinedButton(onClick = { dialog = "resetWave" }) { Text("Сбросить") } }
                 Divider()
+                var copied by remember { mutableStateOf(false) }
+                Row2("Отчёт о волне", if (copied) "Скопировано в буфер обмена" else "Сведения о работе «Моей волны» без личных данных, чтобы приложить к сообщению об ошибке") {
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(container.waveReportText()), null)
+                            copied = true
+                        }
+                    }) { Text("Скопировать отчёт о волне") }
+                }
+                Divider()
                 Row2("Статистика прослушиваний", "Хранится только на этом компьютере") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { dialog = "exportStats" }) { Text("Экспорт") }
