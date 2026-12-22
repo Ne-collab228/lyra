@@ -97,9 +97,16 @@ private fun typeName(type: Int) = when (type) {
     else -> "type$type"
 }
 
-internal fun Probe.describe(): String = when (this) {
+/** Имена устройств в журнал не попадают (могут содержать имя владельца): только статус. */
+internal fun nameStatus(name: String?, phoneNames: Set<String>): String = when {
+    name.isNullOrBlank() -> "имя пусто"
+    name.trim().lowercase() in phoneNames -> "имя=модель телефона"
+    else -> "имя есть"
+}
+
+internal fun Probe.describe(phoneNames: Set<String>): String = when (this) {
     is Probe.Devices -> if (list.isEmpty()) "[] (пусто)" else list.joinToString(prefix = "[", postfix = "]") {
-        "${typeName(it.type)}#${it.id}${it.product?.let { p -> " '$p'" }.orEmpty()}"
+        "${typeName(it.type)}#${it.id}(${nameStatus(it.product, phoneNames)})"
     }
     is Probe.Failed -> "ОШИБКА $error"
     is Probe.None -> "нет ($why)"
@@ -267,8 +274,8 @@ internal class AudioRouteMonitor(
         val router = runCatching(routerProbe).getOrElse { Probe.Failed("${it.javaClass.simpleName}: ${it.message}") }
         val choice = chooseRoute(routed, attrs, outputs, router)
         val out = outputOf(choice, (outputs.devices() + attrs.devices()).filter { it.kind() == AudioOutputKind.BLUETOOTH }, router, phoneNames)
-        val raw = "routed=${routed.describe()} attrs=${attrs.describe()} outputs=${outputs.describe()} router=${router.describe()} → " +
-            "${out.kind} '${out.name}' (${choice.reason})"
+        val raw = "routed=${routed.describe(phoneNames)} attrs=${attrs.describe(phoneNames)} outputs=${outputs.describe(phoneNames)} " +
+            "router=${router.describe(phoneNames)} → ${out.kind} (${choice.reason}, ${nameStatus(choice.dev?.product, phoneNames)})"
         if (force || raw != lastRaw) {
             val msg = (if (why.isNotEmpty()) "[$why] " else "") + raw
             if (choice.dev == null) DiagLog.w("Route", msg) else DiagLog.d("Route", msg)
@@ -325,7 +332,7 @@ internal class AudioRouteMonitor(
                     else -> null
                 }
                 val name = route.getName(context)?.toString()
-                if (type == null) Probe.None("deviceType=${route.deviceType} '$name'") else Probe.Devices(listOf(Dev(type, name)))
+                if (type == null) Probe.None("deviceType=${route.deviceType}") else Probe.Devices(listOf(Dev(type, name)))
             }
         }
     }

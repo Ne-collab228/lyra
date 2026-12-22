@@ -171,4 +171,15 @@ class AudioRouteMonitorTest {
         assertEquals(AudioOutputKind.SPEAKER, monitor.current().kind)
         assertTrue(changes > 0)
     }
+
+    @Test fun `log text contains no device names`() {
+        val names = setOf("nic-lx1")
+        val probes = listOf(
+            Probe.Devices(listOf(Dev(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, "Ivan's Buds"), Dev(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "NIC-LX1"))),
+            Probe.Devices(listOf(Dev(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, null))),
+        )
+        val text = probes.joinToString { it.describe(names) }
+        assertTrue(text, !text.contains("Ivan") && !text.contains("Buds") && !text.contains("NIC-LX1"))
+        assertTrue(text, text.contains("имя есть") && text.contains("имя=модель телефона") && text.contains("имя пусто"))
+    }
 }

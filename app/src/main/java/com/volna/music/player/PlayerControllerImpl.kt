@@ -143,7 +143,7 @@ class PlayerControllerImpl @Inject constructor(
     val sessionPlayer: Player = SessionPlayer(player)
 
     private val audioRoute: AudioRouteMonitor = AudioRouteMonitor(context, tap = audioTap, onChanged = {
-        DiagLog.d("Route", "маршрут звука изменился: ${audioRoute.current()}")
+        DiagLog.d("Route", "маршрут звука изменился: ${audioRoute.current().kind}")
         publish()
     })
 
