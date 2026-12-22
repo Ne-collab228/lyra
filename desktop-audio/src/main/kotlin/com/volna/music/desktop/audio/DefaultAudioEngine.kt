@@ -348,10 +348,18 @@ internal class DefaultAudioEngine(
         }
     }
 
+    private var lastSinkError: String? = null
+
     private fun tryOpenSink(): AudioSink? = try {
-        sinkFactory.create(selectedOutput)
+        sinkFactory.create(selectedOutput).also {
+            if (lastSinkError != null) log("audio: вывод снова доступен")
+            lastSinkError = null
+        }
     } catch (t: Throwable) {
-        log("audio: не удалось открыть вывод (${t.javaClass.simpleName}: ${t.message})")
+        val reason = "${t.javaClass.simpleName}: ${t.message}"
+        // не засорять журнал: одно сообщение, пока причина не изменилась
+        if (reason != lastSinkError) log("audio: не удалось открыть вывод ($reason)")
+        lastSinkError = reason
         null
     }
 
