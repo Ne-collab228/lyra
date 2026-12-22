@@ -37,3 +37,4 @@
 -com/volna/music/ui/components/NotificationPermission.kt
 -com/volna/music/ui/components/OutputSwitcher.kt
 -com/volna/music/ui/screens/settings/SettingsScreen.kt
++com/volna/music/player/source/ChunkedRangeReader.kt

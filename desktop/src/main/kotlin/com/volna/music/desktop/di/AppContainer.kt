@@ -1,0 +1,273 @@
+package com.volna.music.desktop.di
+
+import android.content.Context
+import android.content.Intent
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import com.volna.music.data.auth.AesGcmBox
+import com.volna.music.data.auth.AuthRepositoryImpl
+import com.volna.music.data.auth.SecretBox
+import com.volna.music.data.auth.SessionStore
+import com.volna.music.data.innertube.InnertubeConfig
+import com.volna.music.data.innertube.InnertubeMusicRepository
+import com.volna.music.data.settings.SearchHistoryStore
+import com.volna.music.data.settings.SearchHistoryStoreImpl
+import com.volna.music.data.settings.SettingsRepositoryImpl
+import com.volna.music.data.stats.FileStatsDao
+import com.volna.music.data.stats.ListenSink
+import com.volna.music.data.stats.StatsDao
+import com.volna.music.data.stats.StatsRecorder
+import com.volna.music.data.stats.StatsRepository
+import com.volna.music.data.stats.TrackTagsProvider
+import com.volna.music.data.stats.WaveTrackTags
+import com.volna.music.data.stream.ClientHealth
+import com.volna.music.data.stream.AlternativeStore
+import com.volna.music.data.stream.MusicAlternativeFinder
+import com.volna.music.data.stream.NewPipeJsPlayer
+import com.volna.music.data.stream.NewPipeSource
+import com.volna.music.data.stream.NoPoTokenProvider
+import com.volna.music.data.stream.PlaybackReporterImpl
+import com.volna.music.data.stream.PlayerApi
+import com.volna.music.data.stream.PoTokenProvider
+import com.volna.music.data.stream.RangeProbe
+import com.volna.music.data.stream.StreamResolverExtras
+import com.volna.music.data.stream.StreamResolverImpl
+import com.volna.music.data.stream.JsPlayer
+import com.volna.music.desktop.AppPaths
+import com.volna.music.desktop.audio.AudioEngine
+import com.volna.music.desktop.audio.createAudioEngine
+import com.volna.music.desktop.data.DesktopNetworkMonitor
+import com.volna.music.desktop.data.NoDownloads
+import com.volna.music.desktop.log.AppLog
+import com.volna.music.desktop.platform.GoogleLogin
+import com.volna.music.desktop.platform.MediaControls
+import com.volna.music.desktop.platform.SecretStore
+import com.volna.music.desktop.platform.createGoogleLogin
+import com.volna.music.desktop.platform.createMediaControls
+import com.volna.music.desktop.platform.createSecretStore
+import com.volna.music.desktop.player.DesktopPlayerController
+import com.volna.music.desktop.player.EngineAudioLevels
+import com.volna.music.di.AppScope
+import com.volna.music.domain.AudioLevels
+import com.volna.music.domain.AuthRepository
+import com.volna.music.domain.DownloadRepository
+import com.volna.music.domain.MusicRepository
+import com.volna.music.domain.NetworkMonitor
+import com.volna.music.domain.PlaybackEventBus
+import com.volna.music.domain.PlaybackEventBusImpl
+import com.volna.music.domain.PlaybackReporter
+import com.volna.music.domain.PlayerController
+import com.volna.music.domain.SettingsRepository
+import com.volna.music.domain.StreamResolver
+import com.volna.music.domain.ThemeMode
+import com.volna.music.domain.WaveEngine
+import com.volna.music.player.QueueSnapshotStore
+import com.volna.music.player.SleepTimer
+import com.volna.music.wave.WaveConfig
+import com.volna.music.wave.WaveEngineImpl
+import com.volna.music.wave.store.InMemoryWaveStore
+import com.volna.music.wave.store.WaveStore
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Сборка графа зависимостей desktop-приложения (вместо Hilt-модулей Android-версии). Привязки повторяют
+ * `*Module.kt` из app/src/main/java; остальное создаётся по `@Inject`-конструкторам через [ServiceRegistry].
+ */
+class AppContainer(
+    val log: (String) -> Unit = AppLog.logger,
+    val secrets: SecretStore = createSecretStore(AppPaths.dataDir, AppLog.logger),
+    val googleLogin: GoogleLogin = createGoogleLogin(AppPaths.dataDir, AppLog.logger),
+    val audio: AudioEngine = createAudioEngine(AppLog.logger),
+    val mediaControls: MediaControls = createMediaControls(AppLog.logger),
+) : AutoCloseable {
+    val appScope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> AppLog.e("AppScope", "Необработанное исключение в корутине", e) },
+    )
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+    val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true; isLenient = true }
+    val context = Context(AppPaths.filesDir).apply { intentHandler = DesktopIntents }
+
+    private fun innerTubeClient() = http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+
+    val registry = ServiceRegistry().apply {
+        bind<OkHttpClient> { http }
+        bind<Json> { json }
+        bind<CoroutineScope> { appScope }
+        bind<Context> { context }
+        bind<PlaybackEventBus> { get<PlaybackEventBusImpl>() }
+
+        // вход: сессия хранится зашифрованной (ключ — под защитой SecretStore/DPAPI)
+        bind<AuthRepositoryImpl> {
+            AuthRepositoryImpl(context, http, json, SessionStore(File(AppPaths.filesDir, "volna_session.bin"), SecretStoreBox(secrets), json))
+        }
+        bind<AuthRepository> { get<AuthRepositoryImpl>() }
+
+        bind<InnertubeConfig> { InnertubeConfig() }
+        bind<MusicRepository> { get<InnertubeMusicRepository>() }
+
+        // воспроизведение: цепочка клиентов InnerTube → NewPipe
+        bind<PoTokenProvider> { NoPoTokenProvider }
+        bind<JsPlayer> { NewPipeJsPlayer(http) }
+        bind<PlayerApi> { PlayerApi(innerTubeClient(), json, get(), get(), get()) }
+        bind<ClientHealth> {
+            val prefs = context.getSharedPreferences("volna_stream_health", Context.MODE_PRIVATE)
+            ClientHealth(object : ClientHealth.Persistence {
+                override fun load(): String? = prefs.getString("stats", null)
+                override fun save(text: String) { prefs.edit().putString("stats", text).apply() }
+            })
+        }
+        bind<StreamResolverImpl> {
+            val music = get<MusicRepository>()
+            StreamResolverImpl(
+                get<PlayerApi>(), RangeProbe(innerTubeClient()), NewPipeSource(innerTubeClient()), get<AuthRepository>(), get<ClientHealth>(),
+                get<PoTokenProvider>(), get<JsPlayer>(), MusicAlternativeFinder { music }, alternativeStore(), appScope,
+            )
+        }
+        bind<StreamResolver> { get<StreamResolverImpl>() }
+        bind<StreamResolverExtras> { get<StreamResolverImpl>() }
+        bind<PlaybackReporter> { PlaybackReporterImpl(innerTubeClient(), get<PlayerApi>(), get<AuthRepository>()) }
+
+        // настройки
+        bind<DataStore<Preferences>> {
+            PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            ) { File(AppPaths.filesDir, "volna_ui.preferences_pb") }
+        }
+        bind<SettingsRepository> { SettingsRepositoryImpl(get(), appScope) }
+        bind<SearchHistoryStore> { SearchHistoryStoreImpl(get()) }
+
+        bind<NetworkMonitor> { DesktopNetworkMonitor(appScope) }
+        bind<DownloadRepository> { NoDownloads() }
+
+        // «Волна» (профиль пока в памяти: постоянное хранилище для desktop — задача следующего этапа)
+        bind<WaveConfig> { WaveConfig() }
+        bind<WaveStore> { InMemoryWaveStore() }
+        bind<WaveEngine> { get<WaveEngineImpl>() }
+
+        // статистика
+        bind<StatsDao> { FileStatsDao(File(AppPaths.filesDir, "stats.json")) }
+        bind<TrackTagsProvider> { get<WaveTrackTags>() }
+        bind<ListenSink> { get<StatsRecorder>() }
+        bind<StatsRepository> { StatsRepository(get(), get(), AppPaths.exportsDir) }
+
+        // плеер
+        bind<AudioEngine> { audio }
+        bind<SleepTimer> { SleepTimer(appScope) }
+        bind<DesktopPlayerController> {
+            DesktopPlayerController(
+                engine = audio, resolver = get(), settings = get(), bus = get(), waveEngine = get(), network = get(),
+                reporter = get(), listens = get(), likeResolver = get(), http = http, sleepTimer = get(),
+                snapshots = QueueSnapshotStore(File(AppPaths.filesDir, "player/queue.json").also { it.parentFile.mkdirs() }, json),
+                appScope = appScope, log = log,
+            )
+        }
+        bind<PlayerController> { get<DesktopPlayerController>() }
+        bind<AudioLevels> { EngineAudioLevels(audio, appScope) }
+    }
+
+    private fun alternativeStore(): AlternativeStore {
+        val prefs = context.getSharedPreferences("volna_stream_alt", Context.MODE_PRIVATE)
+        val timePrefix = "t:"
+        return object : AlternativeStore {
+            override fun load(): Map<String, String> = prefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+            override fun save(map: Map<String, String>) {
+                val times = prefs.all.filterKeys { it.startsWith(timePrefix) }
+                prefs.edit().apply { clear(); times.forEach { (k, v) -> (v as? Long)?.let { putLong(k, it) } }; map.forEach { (k, v) -> putString(k, v) } }.apply()
+            }
+            override fun loadTimes(): Map<String, Long> =
+                prefs.all.mapNotNull { (k, v) -> if (k.startsWith(timePrefix) && v is Long) k.removePrefix(timePrefix) to v else null }.toMap()
+            override fun saveTimes(times: Map<String, Long>) {
+                prefs.edit().apply { prefs.all.keys.filter { it.startsWith(timePrefix) }.forEach(::remove); times.forEach { (k, v) -> putLong(timePrefix + k, v) } }.apply()
+            }
+        }
+    }
+
+    val player: DesktopPlayerController get() = registry.get()
+    val auth: AuthRepositoryImpl get() = registry.get()
+    val settings: SettingsRepository get() = registry.get()
+
+    /** Первый запуск: тема «Аура» (в Android по умолчанию «Чёрная»). Выполняется один раз. */
+    fun applyFirstRunDefaults() {
+        val prefs = DesktopPrefs(context)
+        audio.setNormalization(prefs.normalize)
+        prefs.output?.let { runCatching { audio.selectOutput(it) } }
+        player.setVolume(prefs.volumePercent / 100f)
+        appScope.launch {
+            val s = settings
+            s.loaded.first { it }
+            val prefs = context.getSharedPreferences("lyra_desktop", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("defaults_applied", false)) {
+                s.update { it.copy(theme = ThemeMode.AURA) }
+                prefs.edit().putBoolean("defaults_applied", true).apply()
+            }
+        }
+    }
+
+    override fun close() {
+        runCatching { player.close() }
+        runCatching { audio.close() }
+        runCatching { mediaControls.close() }
+        appScope.cancel()
+    }
+}
+
+/** Настройки, которых нет в общих AppSettings (только desktop): громкость, нормализация, устройство вывода. */
+class DesktopPrefs(context: Context) {
+    private val p = context.getSharedPreferences("lyra_desktop", Context.MODE_PRIVATE)
+    var normalize: Boolean
+        get() = p.getBoolean("normalize", true)
+        set(v) { p.edit().putBoolean("normalize", v).apply() }
+    var output: String?
+        get() = p.getString("output", null)
+        set(v) { p.edit().putString("output", v).apply() }
+    var volumePercent: Int
+        get() = p.getInt("volume", 100)
+        set(v) { p.edit().putInt("volume", v).apply() }
+}
+
+/** SecretBox для файла сессии: AES-GCM, ключ (32 случайных байта) хранится в [SecretStore] (на Windows — DPAPI текущего пользователя). */
+class SecretStoreBox(private val store: SecretStore, private val name: String = "session-key") : SecretBox {
+    private val delegate: SecretBox by lazy {
+        val key = store.load(name)?.takeIf { it.size == 32 } ?: ByteArray(32).also { java.security.SecureRandom().nextBytes(it); store.save(name, it) }
+        AesGcmBox { javax.crypto.spec.SecretKeySpec(key, "AES") }
+    }
+    override fun encrypt(plain: ByteArray) = delegate.encrypt(plain)
+    override fun decrypt(blob: ByteArray) = delegate.decrypt(blob)
+}
+
+/** Куда ведёт «startActivity» из общего кода: ссылки — в браузер, файлы — в Проводник, «Поделиться» — в буфер обмена. */
+object DesktopIntents : android.content.IntentHandler {
+    override fun handle(intent: Intent) {
+        val data = intent.dataString
+        when {
+            intent.action == Intent.ACTION_SEND -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+                runCatching { java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(text), null) }
+            }
+            data != null && File(data).exists() -> runCatching {
+                if (System.getProperty("os.name").lowercase().contains("win")) ProcessBuilder("explorer.exe", "/select,", data).start()
+                else java.awt.Desktop.getDesktop().open(File(data).parentFile)
+            }
+            data != null && data.startsWith("ms-settings:") -> runCatching { ProcessBuilder("cmd", "/c", "start", "", data).start() }
+            data != null && (data.startsWith("https://") || data.startsWith("http://")) -> runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(data)) }
+        }
+    }
+}

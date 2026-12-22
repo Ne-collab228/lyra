@@ -91,6 +91,7 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.volna.music.desktop.MainKt"
+        jvmArgs += listOf("-Dlyra.version=$desktopVersion", "-Dfile.encoding=UTF-8", "-Xmx768m")
         nativeDistributions {
             targetFormats(TargetFormat.AppImage)
             packageName = "Lyra"

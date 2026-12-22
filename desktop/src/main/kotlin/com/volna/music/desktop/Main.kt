@@ -1,3 +1,71 @@
 package com.volna.music.desktop
 
-fun main() {}
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.loadImageBitmap
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import com.volna.music.desktop.di.AppContainer
+import com.volna.music.desktop.log.AppLog
+import com.volna.music.desktop.platform.acquireSingleInstance
+import com.volna.music.desktop.ui.BackDispatcher
+import com.volna.music.desktop.ui.LyraRoot
+import com.volna.music.desktop.ui.WindowPrefs
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import java.awt.Dimension
+import kotlin.system.exitProcess
+
+@OptIn(FlowPreview::class)
+fun main() {
+    AppLog.init(AppPaths.logsDir)
+    Thread.setDefaultUncaughtExceptionHandler { t, e -> AppLog.e("Crash", "Необработанное исключение в потоке ${t.name}", e) }
+    AppLog.i("Lyra", "Запуск, версия ${com.volna.music.BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java ${System.getProperty("java.version")}")
+
+    val instance = acquireSingleInstance(AppPaths.dataDir)
+    if (!instance.isPrimary) {
+        AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
+        exitProcess(0)
+    }
+    val container = AppContainer()
+    container.applyFirstRunDefaults()
+    val icon = BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icons/lyra-logo.png")!!.use { loadImageBitmap(it) })
+    val back = BackDispatcher()
+
+    application(exitProcessOnExit = false) {
+        val state = remember { WindowPrefs.load().toState() }
+        LaunchedEffect(state) {
+            snapshotFlow { WindowPrefs.of(state) }.debounce(500).collect { WindowPrefs.save(it) }
+        }
+        Window(
+            onCloseRequest = {
+                WindowPrefs.save(WindowPrefs.of(state))
+                exitApplication()
+            },
+            state = state,
+            title = "Lyra",
+            icon = icon,
+            onPreviewKeyEvent = { e ->
+                // Esc и Alt+← — «назад»
+                val isBack = e.type == KeyEventType.KeyDown && (e.key == Key.Escape || (e.isAltPressed && e.key == Key.DirectionLeft))
+                isBack && back.dispatch()
+            },
+        ) {
+            window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
+            LaunchedEffect(Unit) { instance.onActivate { window.isMinimized = false; window.toFront(); window.requestFocus() } }
+            LyraRoot(container, back)
+        }
+    }
+    container.close()
+    instance.close()
+    AppLog.i("Lyra", "Выход")
+    exitProcess(0)
+}
