@@ -71,34 +71,33 @@ jobs:
         shell: pwsh
         run: ./scripts/build-desktop.ps1 -Stage Installer
 
-      # windows-latest — Windows Server, не Windows 11: ключ -AllowOldWindows передаёт установщику /ALLOWOLDWINDOWS=1
-      # (только для CI, у пользователей проверка «нужна Windows 11» остаётся включённой).
+      # windows-latest — Windows Server со сборкой новее 19041, поэтому проверку версии в установщике он проходит без особых ключей
       - name: Проверка установки, обычная папка
         id: smoke_ascii
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         shell: pwsh
-        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Ascii
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Ascii
 
       # установка, обновление и удаление не должны трогать чужие файлы в выбранной папке
       - name: Проверка установки, чужие файлы в папке
         id: smoke_foreign
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         shell: pwsh
-        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Foreign
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Foreign
 
       # символы вне ASCII, но в системной кодовой странице: доказывает, что дело именно в непредставимых символах
       - name: Проверка установки, символы кодовой страницы 1252
         id: smoke_latin1
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         shell: pwsh
-        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Latin1
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Latin1
 
       # отдельным шагом, чтобы провал с кириллицей в пути не скрывал результат обычной установки и наоборот
       - name: Проверка установки, кириллица и пробелы в путях
         id: smoke_cyrillic
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         shell: pwsh
-        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Cyrillic
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Cyrillic
 
       - name: Артефакт — установщик
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}

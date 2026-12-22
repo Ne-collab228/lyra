@@ -5,8 +5,7 @@
 ; Тихая установка:     Lyra-Setup-X.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="C:\Папка" [/TASKS=desktopicon]
 ; Для всех пользователей: /ALLUSERS (нужны права администратора)
 ; Тихое удаление:      unins000.exe /VERYSILENT /SUPPRESSMSGBOXES [/REMOVEUSERDATA=1]  (без ключа данные пользователя остаются)
-; Только для CI: /ALLOWOLDWINDOWS=1 снимает проверку «Windows 11». У runner'а windows-latest это Windows Server;
-; обычному пользователю ключ не нужен, на Windows 10 установка без него остановится с понятным сообщением.
+; Нужна 64-битная Windows 10 версии 2004 (сборка 19041) или новее, в том числе Windows 11; на более старых — понятный отказ.
 
 #ifndef AppVersion
   #define AppVersion "0.1.0"
@@ -35,7 +34,7 @@ VersionInfoVersion={#AppVersion}.0
 VersionInfoProductName={#AppName}
 VersionInfoDescription=Установщик Lyra for Windows
 
-; Windows 11 проверяется в коде (см. InitializeSetup), чтобы для CI оставить явный ключ /ALLOWOLDWINDOWS=1.
+; Сборка Windows проверяется в коде (см. InitializeSetup): там сообщение называет нужную версию.
 MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -74,8 +73,8 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-russian.NeedWindows11=Lyra for Windows работает только в Windows 11 (10.0.22000 и новее). Установка прервана.
-english.NeedWindows11=Lyra for Windows requires Windows 11 (10.0.22000 or later). Setup will now exit.
+russian.WindowsTooOld=Для Lyra нужна 64-битная Windows 10 версии 2004 (сборка 19041) или новее, либо Windows 11. Обновите Windows. Установка прервана.
+english.WindowsTooOld=Lyra requires 64-bit Windows 10 version 2004 (build 19041) or later, or Windows 11. Please update Windows. Setup will now exit.
 russian.DirIsUserData=Эта папка предназначена для данных Lyra (%LOCALAPPDATA%\Lyra). Выберите другую папку для программы.
 english.DirIsUserData=This folder is used for Lyra user data (%LOCALAPPDATA%\Lyra). Please choose another folder for the program.
 russian.RemoveUserData=Удалить также данные пользователя: настройки, кэш, журналы и сохранённый вход в аккаунт (%LOCALAPPDATA%\Lyra)?%n%nЕсли нажать «Нет», они сохранятся для следующей установки.
@@ -119,8 +118,8 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 const
-  // Windows 11 = 10.0.22000. GetWindowsVersion: старший байт — major, следующий — minor, младшие 16 бит — build.
-  Win11Version = $0A0055F0;
+  // Windows 10 2004 = 10.0.19041. GetWindowsVersion: старший байт — major, следующий — minor, младшие 16 бит — build.
+  MinWindowsVersion = $0A004A61;
 
 function UserDataDir: String;
 begin
@@ -182,9 +181,9 @@ end;
 function InitializeSetup: Boolean;
 begin
   Result := True;
-  if (GetWindowsVersion < Win11Version) and (ExpandConstant('{param:ALLOWOLDWINDOWS|0}') <> '1') then
+  if GetWindowsVersion < MinWindowsVersion then
   begin
-    SuppressibleMsgBox(CustomMessage('NeedWindows11'), mbCriticalError, MB_OK, IDOK);
+    SuppressibleMsgBox(CustomMessage('WindowsTooOld'), mbCriticalError, MB_OK, IDOK);
     Result := False;
   end;
 end;

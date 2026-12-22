@@ -50,7 +50,7 @@ internal class LoginConfig(
             mode = if (System.getenv("LYRA_LOGIN_LIVE") == "1") LoginMode.LIVE else LoginMode.CLOSE_THEN_READ,
         )
 
-        /** Edge есть в каждой Windows 11, поэтому он первый; Chrome — запасной. Путь можно задать переменной LYRA_BROWSER. */
+        /** Edge штатно есть в Windows 10 и 11, поэтому он первый; Chrome — запасной. Путь можно задать переменной LYRA_BROWSER. */
         private fun windowsBrowsers(): List<Path> {
             val out = mutableListOf<Path>()
             System.getenv("LYRA_BROWSER")?.takeIf { it.isNotBlank() }?.let { out.add(Path.of(it)) }
