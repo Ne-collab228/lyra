@@ -4,3 +4,6 @@ package com.volna.music.ui
 object Features {
     @JvmField @Volatile var downloads: Boolean = true
 }
+
+/** true в широком окне (desktop): в строке трека показывается альбом. */
+val LocalWideRows = androidx.compose.runtime.staticCompositionLocalOf { false }

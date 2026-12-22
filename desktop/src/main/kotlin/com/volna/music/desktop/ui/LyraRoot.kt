@@ -219,7 +219,9 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                             )
                             Box(Modifier.weight(1f).fillMaxSize()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                    Box(Modifier.widthIn(max = 1240.dp).fillMaxSize()) { NavContent(nav) }
+                                    BoxWithConstraints(Modifier.widthIn(max = 1240.dp).fillMaxSize()) {
+                                        CompositionLocalProvider(com.volna.music.ui.LocalWideRows provides (maxWidth >= 760.dp)) { NavContent(nav) }
+                                    }
                                 }
                                 PlayerOverlay(playerOpen) {
                                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

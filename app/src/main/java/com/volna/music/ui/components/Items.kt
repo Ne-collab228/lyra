@@ -291,6 +291,7 @@ fun TrackRow(
     Row(
         modifier.fillMaxWidth()
             .clickable(onClick = onClick)
+            .let { m -> if (onMore != null) m.onSecondaryClick(onMore) else m }
             .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -339,6 +340,13 @@ fun TrackRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        if (com.volna.music.ui.LocalWideRows.current && trailing == null) {
+            val albumTitle = track.album?.title
+            if (albumTitle != null) Text(
+                albumTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.8f).padding(horizontal = 12.dp),
+            ) else Spacer(Modifier.weight(0.8f))
         }
         if (track.durationMs != null && trailing == null) {
             Text(
