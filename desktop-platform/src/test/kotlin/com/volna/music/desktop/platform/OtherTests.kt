@@ -142,12 +142,6 @@ class MediaControlsTest {
         assertEquals(listOf(MediaCommand.NEXT, MediaCommand.NEXT, MediaCommand.TOGGLE), got)
     }
 
-    @Test fun helperScriptIsBundled() {
-        val s = PowerShellSmtc.SCRIPT
-        assertTrue("SystemMediaTransportControls" in s && "ButtonPressed" in s)
-        assertEquals(s.count { it == '{' }, s.count { it == '}' })
-    }
-
     /** Только Windows (CI): клавиша «Play/Pause» должна дойти до подписчика через RegisterHotKey. */
     @Test fun windowsMediaKeyReachesSubscriber() = runBlocking {
         assumeTrue(isWindows())
@@ -167,17 +161,66 @@ class MediaControlsTest {
         } finally { mc.close() }
     }
 
-    /** Только Windows (CI): помощник SMTC стартует и отвечает READY либо UNSUPPORTED; приложение при этом не падает. */
-    @Test fun windowsSmtcHelperStarts() {
+    @Test fun buttonMapping_andDelegateIid() {
+        assertEquals(MediaCommand.NEXT, WinRtSmtc.buttonToCommand(6)); assertEquals(MediaCommand.PREVIOUS, WinRtSmtc.buttonToCommand(7))
+        assertEquals(MediaCommand.PLAY, WinRtSmtc.buttonToCommand(0)); assertEquals(null, WinRtSmtc.buttonToCommand(3))
+        println("IID делегата ButtonPressed: " + WinRtSmtc.delegateIid())
+        assertEquals(16, WinRtSmtc.guidBytes(WinRtSmtc.delegateIid()).size)
+        // GUID в памяти: Data1 little-endian
+        assertEquals(listOf<Byte>(0x2d, 0x47, 0xb0.toByte(), 0xdd.toByte()), WinRtSmtc.guidBytes("{ddb0472d-c911-4a1f-86d9-dc3d71a95f5a}").take(4))
+    }
+
+    /**
+     * Только Windows (CI): сессия SMTC, созданная прямыми вызовами WinRT, видна в GlobalSystemMediaTransportControlsSessionManager
+     * с названием трека и состоянием кнопок. Окно процесса — настоящее окно Swing.
+     */
+    @Test fun windowsSmtcSessionIsVisibleToSystem() {
         assumeTrue(isWindows())
+        com.sun.jna.platform.win32.Shell32.INSTANCE.SetCurrentProcessExplicitAppUserModelID(com.sun.jna.WString("Lyra.Desktop"))
         val logs = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val mc = createMediaControls { logs += it; println("media: $it") }
+        var frame: javax.swing.JFrame? = null
+        javax.swing.SwingUtilities.invokeAndWait { frame = javax.swing.JFrame("Lyra SMTC test").apply { setSize(300, 200); isVisible = true } }
+        val smtc = WinRtSmtc({ logs += it; println("smtc: $it") })
+        val received = java.util.concurrent.CopyOnWriteArrayList<MediaCommand>()
+        smtc.onCommand = { received += it }
         try {
-            mc.update(NowPlaying("t", "a", "al", null, true, 0, 1000, true, true))
-            val t0 = System.currentTimeMillis()
-            while (logs.none { it.startsWith("SMTC:") } && System.currentTimeMillis() - t0 < 30_000) Thread.sleep(200)
-            assertTrue("помощник SMTC не ответил: $logs", logs.any { it.startsWith("SMTC: READY") || it.startsWith("SMTC: UNSUPPORTED") })
-        } finally { mc.close() }
+            smtc.publish(NowPlaying("Тест SMTC", "Исполнитель", "Альбом", null, true, 0, 1000, true, false))
+            Thread.sleep(3000)
+            assertTrue("панель отключилась: $logs", logs.none { it.contains("отключён") })
+            val out = querySessions()
+            println("сессии системы: $out")
+            assertTrue("сессия с названием трека не найдена: $out", out.contains("Тест SMTC"))
+            assertTrue("следующий должен быть доступен: $out", Regex("\"title\":\"Тест SMTC\"[^}]*\"next\":true").containsMatchIn(out))
+            assertTrue("предыдущий должен быть недоступен: $out", Regex("\"title\":\"Тест SMTC\"[^}]*\"prev\":false").containsMatchIn(out))
+            // мягкая проверка кнопок: системная клавиша «Следующий трек» должна дойти до ButtonPressed (или до окна как команда)
+            val u = com.sun.jna.Native.load("user32", KeyApi::class.java)
+            u.keybd_event(Win32MediaKeys.VK_MEDIA_NEXT_TRACK.toByte(), 0, 1, null); u.keybd_event(Win32MediaKeys.VK_MEDIA_NEXT_TRACK.toByte(), 0, 3, null)
+            Thread.sleep(3000)
+            println("ButtonPressed получено: $received")
+        } finally {
+            smtc.close()
+            javax.swing.SwingUtilities.invokeAndWait { frame?.dispose() }
+        }
+    }
+
+    private fun querySessions(): String {
+        val script = java.nio.file.Files.createTempFile("gsmtc-", ".ps1")
+        try {
+            Files.writeString(script, MediaControlsTest::class.java.getResourceAsStream("/gsmtc-query.ps1")!!.readBytes().toString(Charsets.UTF_8), Charsets.UTF_8)
+            val bytes = Files.readAllBytes(script)
+            Files.write(script, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + bytes)
+            val p = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script.toString()).redirectErrorStream(true).start()
+            val text = p.inputStream.readBytes().toString(Charsets.UTF_8)
+            p.waitFor(60, TimeUnit.SECONDS)
+            return text
+        } finally { Files.deleteIfExists(script) }
+    }
+
+    /** Только Windows (CI): медиа-клавиши и SMTC вместе через createMediaControls не ломают приложение. */
+    @Test fun windowsFullControlsSurviveWithoutWindow() {
+        assumeTrue(isWindows())
+        val mc = createMediaControls { println("media: $it") }
+        mc.update(NowPlaying("t", "a", null, null, true, 0, 1000, true, true)); Thread.sleep(1500); mc.update(null); mc.close()
     }
 }
 

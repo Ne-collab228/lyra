@@ -84,7 +84,17 @@ function Gradle([string[]]$tasks) {
 
 if ($want.Tests) {
     Step 'Тесты desktop-audio, desktop-platform и desktop'
-    Gradle @(':desktop-audio:test', ':desktop-platform:test', ':desktop:test')
+    # модули, которых ещё нет в settings.gradle.kts (например, desktop-audio до слияния), пропускаются с заметкой
+    $included = @(Select-String -Path (Join-Path $repo 'settings.gradle.kts') -Pattern 'include\(\s*"(:[^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    $tasks = @()
+    foreach ($m in ':desktop-audio', ':desktop-platform', ':desktop') {
+        if ($included -contains $m) { $tasks += "${m}:test" }
+        else {
+            Write-Host "ПРОПУЩЕНО: модуля $m нет в settings.gradle.kts, его тесты не запускаются." -ForegroundColor Yellow
+            Write-Host "::notice::Модуль $m отсутствует в settings.gradle.kts, тесты пропущены"
+        }
+    }
+    Gradle $tasks
 }
 
 if ($want.Dist) {

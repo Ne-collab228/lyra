@@ -88,7 +88,7 @@ class GoogleLoginTest {
         val r = runBlocking {
             val job = async(Dispatchers.Default) { BrowserGoogleLogin(dataDir, { logs += it }, cfg("/login")).login { statuses += it } }
             withTimeout(30_000) { while (homeHits.get() == 0) delay(100) } // сайт выдал cookie и перенаправил на /home
-            delay(1000); closeWindow()
+            delay(3000); closeWindow()
             withTimeout(60_000) { job.await() }
         }
         assertSuccess(r, statuses)

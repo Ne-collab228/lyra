@@ -20,5 +20,5 @@ tasks.test {
     useJUnit()
     // браузер для теста входа: по умолчанию Chromium из окружения, на CI задаётся явно
     systemProperty("lyra.test.browser", System.getProperty("lyra.test.browser") ?: System.getenv("LYRA_TEST_BROWSER") ?: "")
-    testLogging { events("passed", "skipped", "failed"); showStandardStreams = false }
+    testLogging { events("passed", "skipped", "failed"); showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

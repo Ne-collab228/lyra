@@ -9,13 +9,15 @@
 .PARAMETER Installer         Lyra-Setup-<версия>.exe
 .PARAMETER OutDir            Куда класть скриншот и журналы
 .PARAMETER AliveSeconds      Сколько секунд программа должна непрерывно проработать с окном
+.PARAMETER RequireSelfTest   Требовать, чтобы `Lyra.exe --self-test` существовал и завершился кодом 0 (иначе только предупреждение)
 .PARAMETER AllowOldWindows   Только CI: передать установщику /ALLOWOLDWINDOWS=1 (windows-latest — это Windows Server)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Installer,
     [string]$OutDir = (Join-Path (Get-Location) 'smoke-out'),
     [int]$AliveSeconds = 20,
-    [switch]$AllowOldWindows
+    [switch]$AllowOldWindows,
+    [switch]$RequireSelfTest
 )
 $ErrorActionPreference = 'Stop'
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
@@ -23,8 +25,10 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 
 $root       = Join-Path ([IO.Path]::GetTempPath()) ('LyraSmoke-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-$installDir = Join-Path $root 'Установка Lyra'          # пробелы и кириллица в пути — как у пользователей
-$fakeLocal  = Join-Path $root 'local'
+# пробелы и кириллица и в папке программы, и в папке данных — как у пользователей с русским именем в Windows
+$installTop = Join-Path $env:SystemDrive 'Тест Лира'
+$installDir = Join-Path $installTop 'Lyra'
+$fakeLocal  = Join-Path $root 'Данные Лира'
 $dataDir    = Join-Path $fakeLocal 'Lyra'
 $marker     = Join-Path $dataDir 'smoke-marker.txt'
 $appId      = '{4C592AD3-E7C9-4FE8-8DD4-03281DBDF12C}_is1'
@@ -32,6 +36,7 @@ $uninstKey  = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$appId"
 $startLnk   = Join-Path ([Environment]::GetFolderPath('Programs')) 'Lyra.lnk'
 $deskLnk    = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Lyra.lnk'
 New-Item -ItemType Directory -Force -Path $installDir, $dataDir | Out-Null
+Write-Host "папка программы: $installDir; данные: $dataDir"
 
 $script:failures = New-Object System.Collections.Generic.List[string]
 function Step($t)  { Write-Host "`n=== $t" -ForegroundColor Cyan }
@@ -92,13 +97,43 @@ try {
     $reg = Get-ItemProperty -Path $uninstKey -ErrorAction SilentlyContinue
     Check ($null -ne $reg -and $reg.DisplayName -eq 'Lyra') 'запись об удалении в настройках Windows (HKCU Uninstall)'
 
+    Step '2b. Самопроверка: нативные библиотеки FFmpeg и декодирование Opus и AAC в пути с кириллицей'
+    $st = Start-Process -FilePath (Join-Path $installDir 'Lyra.exe') -ArgumentList '--self-test' -WorkingDirectory $installDir -PassThru
+    if (-not $st.WaitForExit($(if ($RequireSelfTest) { 180000 } else { 30000 }))) {
+        Get-Process -Name 'Lyra' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+        if ($RequireSelfTest) { Fail 'Lyra.exe --self-test не завершилась вовремя' } else { Warn 'Lyra.exe --self-test не завершилась за 30 с (ключ, видимо, ещё не реализован)' }
+    }
+    else {
+        $resFile = Join-Path $dataDir 'self-test.txt'
+        if (Test-Path -LiteralPath $resFile) { Copy-Item -LiteralPath $resFile -Destination (Join-Path $OutDir 'self-test.txt') -Force; Get-Content -LiteralPath $resFile | ForEach-Object { Write-Host "   $_" } }
+        if ($st.ExitCode -eq 0) { Write-Host 'ok: самопроверка прошла' }
+        elseif ($RequireSelfTest) { Fail "самопроверка не пройдена (код $($st.ExitCode)); подробности в self-test.txt" }
+        else { Warn "самопроверка не пройдена или не реализована (код $($st.ExitCode)) — пока не обязательна" }
+    }
+
     Step "3. Запуск: процесс и окно должны продержаться $AliveSeconds с"
     Set-Content -LiteralPath $marker -Value 'данные пользователя' -Encoding UTF8
-    Start-Process -FilePath (Join-Path $installDir 'Lyra.exe') -WorkingDirectory $installDir | Out-Null
+    $launched = Start-Process -FilePath (Join-Path $installDir 'Lyra.exe') -WorkingDirectory $installDir -PassThru
     # jpackage может запускать JVM в дочернем процессе, поэтому ищем процесс Lyra с окном по пути установки, а не держимся за PID
     function Lyra-Window { @(Lyra-Processes | Where-Object { $_.Refresh(); -not $_.HasExited -and $_.MainWindowHandle -ne [IntPtr]::Zero }).Count -gt 0 }
     $hasWindow = Wait-Until { Lyra-Window } 90
     Check $hasWindow 'у программы появилось главное окно (за 90 с)'
+    if (-not $hasWindow) {
+        # диагностика: что стало с процессом, что в папке данных, и запуск того же через java.exe с выводом в файл
+        $launched.Refresh()
+        Write-Host ("   процесс запуска: завершён=$($launched.HasExited)" + $(if ($launched.HasExited) { ", код=$($launched.ExitCode)" }))
+        Get-ChildItem -LiteralPath $dataDir -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "   данные: $($_.FullName)" }
+        Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Host "   процесс: $($_.Name) $($_.Id)" }
+        Get-Process -Name 'Lyra' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        $cfg = Join-Path $installDir 'app\Lyra.cfg'
+        if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination (Join-Path $OutDir 'Lyra.cfg') -Force }
+        $out = Join-Path $OutDir 'app-console.txt'; $err = Join-Path $OutDir 'app-console-err.txt'
+        $dbg = Start-Process -FilePath (Join-Path $installDir 'runtime\bin\java.exe') -ArgumentList '-Dfile.encoding=UTF-8', '-cp', "`"$installDir\app\*`"", 'com.volna.music.desktop.MainKt' -WorkingDirectory $installDir -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+        [void]$dbg.WaitForExit(25000)
+        if (-not $dbg.HasExited) { Stop-Process -Id $dbg.Id -Force -ErrorAction SilentlyContinue; Write-Host '   java.exe: за 25 с не завершилась (окно, возможно, было)' } else { Write-Host "   java.exe завершилась с кодом $($dbg.ExitCode)" }
+        foreach ($f in $out, $err) { if (Test-Path $f) { Get-Content -LiteralPath $f -TotalCount 60 | ForEach-Object { Write-Host "   > $_" } } }
+        Take-Screenshot (Join-Path $OutDir 'desktop-java.png')
+    }
     if ($hasWindow) {
         $until = (Get-Date).AddSeconds($AliveSeconds)
         $stable = $true
@@ -155,6 +190,7 @@ finally {
     if (Test-Path -LiteralPath $u) { Start-Process -FilePath $u -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait | Out-Null; Start-Sleep -Seconds 5 }
     $env:LOCALAPPDATA = $realLocal
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $installTop -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if ($script:failures.Count -gt 0) {
