@@ -365,7 +365,11 @@ class WaveProfile(private val cfg: WaveConfig) {
 
     /** Многократно дослушанное ([min] раз и больше, чаще, чем пропущенное) — вкус пользователя, у которого мало лайков. */
     fun frequentlyCompleted(min: Int): List<String> =
-        tracks.entries.filter { (_, t) -> !t.liked && t.skips < maxOf(t.completions, t.plays) && (t.completions >= min || t.imported && t.plays >= min) }.map { it.key }
+        tracks.entries.filter { (_, t) -> !t.liked && t.skips < maxOf(t.completions, t.plays) && (t.completions >= min || t.imported && t.plays >= min) }
+            // детерминированно: чаще дослушанное, затем свежее, затем по id — при малом числе лайков это и есть вкус
+            .sortedWith(compareByDescending<Map.Entry<String, TrackState>> { maxOf(it.value.completions, if (it.value.imported) it.value.plays else 0) }
+                .thenByDescending { it.value.lastPlayedAt ?: 0L }.thenBy { it.key })
+            .map { it.key }
 
     /** Баны треков (дизлайки) — переживают сброс статистики волны: дизлайк — явное слово пользователя, а не статистика. */
     fun trackBans(): Map<String, Long?> = bans.filterKeys { it.startsWith("t:") || it.startsWith("n:") }

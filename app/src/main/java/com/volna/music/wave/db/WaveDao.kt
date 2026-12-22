@@ -43,8 +43,8 @@ interface WaveDao {
     @Upsert suspend fun upsertCandidates(list: List<CandidateEntity>)
     @Query("SELECT * FROM candidate WHERE fetchedAt >= :min") suspend fun candidates(min: Long): List<CandidateEntity>
     @Query("DELETE FROM candidate WHERE fetchedAt < :olderThan") suspend fun pruneCandidates(olderThan: Long)
-    /** Треки без кандидатов и без статистики — мусор. */
-    @Query("DELETE FROM track WHERE fetchedAt < :olderThan AND videoId NOT IN (SELECT videoId FROM candidate) AND videoId NOT IN (SELECT videoId FROM track_stat)")
+    /** Треки без кандидатов, без статистики и не из радио, которые ещё хранятся (индекс стиля), — мусор. */
+    @Query("DELETE FROM track WHERE fetchedAt < :olderThan AND videoId NOT IN (SELECT videoId FROM candidate) AND videoId NOT IN (SELECT videoId FROM track_stat) AND videoId NOT IN (SELECT neighborId FROM radio_edge) AND videoId NOT IN (SELECT seedId FROM radio_edge)")
     suspend fun pruneTracks(olderThan: Long)
     @Query("DELETE FROM track_tag WHERE videoId NOT IN (SELECT videoId FROM track)") suspend fun pruneOrphanTags()
 
@@ -52,6 +52,8 @@ interface WaveDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertEdges(list: List<RadioEdgeEntity>)
     @Query("DELETE FROM radio_edge WHERE seedId IN (:seeds)") suspend fun deleteEdgesOf(seeds: List<String>)
     @Query("SELECT * FROM radio_edge WHERE fetchedAt >= :min ORDER BY seedId, rank") suspend fun edges(min: Long): List<RadioEdgeEntity>
+    /** Радио от старых к новым; у списка все строки с одним fetchedAt, так что списки идут подряд. */
+    @Query("SELECT * FROM radio_edge WHERE fetchedAt >= :min AND rank < :maxRank ORDER BY fetchedAt, seedId, rank") suspend fun edgesRecent(min: Long, maxRank: Int): List<RadioEdgeEntity>
     @Query("DELETE FROM radio_edge WHERE fetchedAt < :olderThan") suspend fun pruneEdges(olderThan: Long)
 
     // сессия

@@ -148,9 +148,13 @@ internal fun outputOf(choice: RouteChoice, allBluetooth: List<Dev>, router: Prob
         AudioOutputKind.SPEAKER -> AudioOutput("Динамик телефона", kind)
         AudioOutputKind.WIRED -> AudioOutput("Проводные наушники", kind)
         AudioOutputKind.BLUETOOTH -> {
+            // имя — только того же устройства (тот же id); чужое имя другого подключённого устройства не подставляем.
+            // У выбранного маршрута MediaRouter id нет: его имя годится, лишь когда подключено не больше одного BT-устройства.
+            val sameDevice = if (d.id != 0) allBluetooth.filter { it.id == d.id } else emptyList()
+            val onlyOne = allBluetooth.map { it.id }.distinct().size <= 1
             val name = useful(d.product)
-                ?: allBluetooth.firstNotNullOfOrNull { useful(it.product) }
-                ?: router.devices().firstNotNullOfOrNull { useful(it.product) }
+                ?: sameDevice.firstNotNullOfOrNull { useful(it.product) }
+                ?: if (onlyOne) router.devices().firstNotNullOfOrNull { useful(it.product) } else null
             AudioOutput(name ?: "Bluetooth-наушники", kind)
         }
         else -> AudioOutput(useful(d.product) ?: "Внешнее устройство", kind)

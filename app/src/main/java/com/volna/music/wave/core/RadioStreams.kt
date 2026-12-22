@@ -58,6 +58,10 @@ class RadioStream(
     var continuations = 0
     var fetchedAtMs = 0L
     var fetching = false
+    /** Идущий запрос — продолжение (а не первая страница). */
+    var fetchingContinuation = false
+    /** Радио получено (из сети или из кэша): только такое может считаться «потраченным»; не загрузившееся из-за сети — нет. */
+    val loaded: Boolean get() = fetches > 0 || items.isNotEmpty()
     var fetches = 0
     var lastError: String? = null
     var lastFetchMs = 0L

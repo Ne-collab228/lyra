@@ -45,8 +45,17 @@ class StyleIndex(private val rc: RadioConfig) {
         if (id != null) for (k in listOf(StreamKind.LIKED, StreamKind.RECENT)) lists.remove(k.key(id))
         lists.remove(key)
         lists[key] = RadioList(key, kind, id, anchor?.let(::artistKeysOf).orEmpty(), head.map { it.videoId }, head.map(::artistKeysOf))
-        while (lists.size > rc.styleMaxLists) lists.remove(lists.keys.first())
+        while (lists.size > rc.styleMaxLists) lists.remove(evictionVictim(lists.keys) ?: break)
         cached = null
+    }
+
+    companion object {
+        /**
+         * Какое радио вытеснить, когда мест нет ([keys] — от старых к новым): сначала самое старое радио дослушанного,
+         * радио лайков (и «Мне нравится») — основа вкуса — уходят, только когда дослушанного не осталось.
+         */
+        fun evictionVictim(keys: Iterable<String>): String? =
+            keys.firstOrNull { StreamKind.ofKey(it) == StreamKind.RECENT } ?: keys.firstOrNull()
     }
 
     /** Трек дизлайкнут — его радио больше не довод «это мой стиль». */
@@ -60,25 +69,36 @@ class StyleIndex(private val rc: RadioConfig) {
         return Snapshot(likes).also { cached = it; cachedTaste = likes }
     }
 
+    /** Список индексов без боксинга (какие радио содержат трек/артиста; порядок — как в [lists]). */
+    private class Ints {
+        var a = IntArray(2); var n = 0
+        fun add(x: Int) { if (n == a.size) a = a.copyOf(n * 2); a[n++] = x }
+    }
+
     inner class Snapshot(likes: Map<String, Set<String>>) {
-        private val byTrack = HashMap<String, ArrayList<RadioList>>()
-        private val byArtist = HashMap<String, ArrayList<RadioList>>()
+        /** Радио на момент снимка; дальше везде индекс в этом массиве (без строковых ключей и временных множеств). */
+        private val arr: Array<RadioList> = lists.values.toTypedArray()
+        private val indexOf = HashMap<String, Int>(arr.size * 2)
+        private val byTrack = HashMap<String, Ints>()
+        private val byArtist = HashMap<String, Ints>()
         /** Сколько других лайков есть в радио (сам трек или его артист), доля от всех. */
-        private val coverage = HashMap<String, Double>()
-        private val hits = HashMap<String, Int>()
+        private val coverage = DoubleArray(arr.size)
+        private val hits = IntArray(arr.size)
         /** Доля лайков в лучших радио; null — лайки в радио почти не узнаются (лайков мало), все радио считаем равными. */
         private val ref: Double?
-        /** Можно ли судить о стиле: радио хотя бы три и они согласуются между собой (не «сколько лайков, столько жанров»). */
-        val informative: Boolean
+        /** Вес радио как свидетельства (core · вес «Мне нравится»); считается один раз на снимок. */
+        private val weights: DoubleArray
+        private val stamp = IntArray(arr.size)
+        private var stampNow = 0
 
         init {
-            for (l in lists.values) {
-                for (id in l.ids) byTrack.getOrPut(id) { ArrayList() } += l
-                for (a in l.artists) byArtist.getOrPut(a) { ArrayList() } += l
+            for ((i, l) in arr.withIndex()) {
+                indexOf[l.key] = i
+                for (id in l.ids) byTrack.getOrPut(id) { Ints() }.add(i)
+                for (a in l.artists) byArtist.getOrPut(a) { Ints() }.add(i)
             }
             var hitsMax = 0
-            val seeded = lists.values.filter { it.kind != StreamKind.LIKED_MIX }
-            for (l in lists.values) {
+            for ((i, l) in arr.withIndex()) {
                 val ids = l.ids.toHashSet()
                 var hit = 0; var n = 0
                 for ((id, arts) in likes) {
@@ -86,63 +106,90 @@ class StyleIndex(private val rc: RadioConfig) {
                     n++
                     if (id in ids || arts.any { it in l.artists }) hit++
                 }
-                hits[l.key] = hit
-                coverage[l.key] = if (n == 0) 0.0 else hit.toDouble() / n
+                hits[i] = hit
+                coverage[i] = if (n == 0) 0.0 else hit.toDouble() / n
                 if (l.kind != StreamKind.LIKED_MIX) hitsMax = maxOf(hitsMax, hit)
             }
-            ref = if (hitsMax < rc.styleMinHits) null else seeded.map { coverage.getValue(it.key) }.sortedDescending().take(3).average()
+            ref = if (hitsMax < rc.styleMinHits) null else arr.indices.filter { arr[it].kind != StreamKind.LIKED_MIX }.map { coverage[it] }.sortedDescending().take(3).average()
+            weights = DoubleArray(arr.size) { (core(it) ?: 1.0) * (if (arr[it].kind == StreamKind.LIKED_MIX) rc.styleMixWeight else 1.0) }
+        }
+
+        /**
+         * Можно ли судить о стиле: радио хотя бы три и они согласуются между собой (не «сколько лайков, столько жанров»).
+         * Считается при первом обращении: оценка каждого трека каждого радио — самая дорогая часть снимка.
+         */
+        val informative: Boolean by lazy(LazyThreadSafetyMode.NONE) {
             var agreed = 0; var all = 0
-            if (seeded.size >= rc.styleMinRadios) for (l in seeded) for (i in l.ids.indices) {
-                all++
-                if (score(l.ids[i], l.artistsOf[i], l.key) >= rc.styleMinEvidence) agreed++
+            val seeded = arr.count { it.kind != StreamKind.LIKED_MIX }
+            if (seeded >= rc.styleMinRadios) for ((i, l) in arr.withIndex()) {
+                if (l.kind == StreamKind.LIKED_MIX) continue
+                for (j in l.ids.indices) {
+                    all++
+                    if (score(l.ids[j], l.artistsOf[j], i) >= rc.styleMinEvidence) agreed++
+                }
             }
-            informative = all > 0 && agreed.toDouble() / all >= rc.styleMinAgreement
+            all > 0 && agreed.toDouble() / all >= rc.styleMinAgreement
+        }
+
+        private fun core(i: Int): Double? {
+            val best = ref ?: return null
+            val c = coverage[i]
+            val rel = c / (rc.styleCoreFull * best)
+            // второй вкус слабее основного, но тоже вкус: несколько его лайков в радио — уже не случайность
+            val own = if (hits[i] >= rc.styleTasteHits) c / rc.styleTasteShare else 0.0
+            return min(1.0, maxOf(rel, own))
         }
 
         /** Насколько радио — про основной вкус пользователя (0..1); null — радио неизвестно или судить рано. */
-        fun core(key: String): Double? {
-            val c = coverage[key] ?: return null
-            val best = ref ?: return null
-            val rel = c / (rc.styleCoreFull * best)
-            // второй вкус слабее основного, но тоже вкус: несколько его лайков в радио — уже не случайность
-            val own = if ((hits[key] ?: 0) >= rc.styleTasteHits) c / rc.styleTasteShare else 0.0
-            return min(1.0, maxOf(rel, own))
-        }
+        fun core(key: String): Double? = indexOf[key]?.let { core(it) }
 
         /**
          * Насколько лайк [id] похож на остальные лайки (0..1) — для выбора, чьё радио открывать: своё радио уже известно —
          * его core; нет — встречается ли лайк (или его артист) в радио других лайков. null — ничего не известно.
          */
         fun likeCore(id: String, artists: Set<String>): Double? {
-            if (lists.isEmpty()) return null
+            if (arr.isEmpty()) return null
             for (k in listOf(StreamKind.LIKED, StreamKind.RECENT)) core(k.key(id))?.let { return it }
             var x = 0.0
-            val seen = HashSet<String>()
-            for (l in byTrack[id].orEmpty()) if (l.kind != StreamKind.LIKED_MIX && seen.add(l.key)) x += weight(l)
-            for (a in artists) for (l in byArtist[a].orEmpty()) if (l.kind != StreamKind.LIKED_MIX && a !in l.anchorArtists && seen.add(l.key)) x += weight(l) * rc.styleArtistWeight
+            val st = ++stampNow
+            byTrack[id]?.let { for (j in 0 until it.n) { val i = it.a[j]; if (arr[i].kind != StreamKind.LIKED_MIX && stamp[i] != st) { stamp[i] = st; x += weights[i] } } }
+            for (a in artists) byArtist[a]?.let { for (j in 0 until it.n) {
+                val i = it.a[j]
+                if (arr[i].kind != StreamKind.LIKED_MIX && a !in arr[i].anchorArtists && stamp[i] != st) { stamp[i] = st; x += weights[i] * rc.styleArtistWeight }
+            } }
             return if (x == 0.0 && ref == null) null else min(1.0, x)
         }
 
-        private fun weight(l: RadioList): Double = (core(l.key) ?: 1.0) * (if (l.kind == StreamKind.LIKED_MIX) rc.styleMixWeight else 1.0)
-
-        /** Σ core радио (кроме [ownKey]), где есть трек, + слабее — где есть только его артист. */
-        private fun score(videoId: String, artists: Set<String>, ownKey: String?): Double {
+        /** Σ core радио (кроме [own]), где есть трек, + слабее — где есть только его артист. Без выделения памяти. */
+        private fun score(videoId: String, artists: Set<String>, own: Int): Double {
             var score = 0.0
-            val seen = HashSet<String>()
-            for (l in byTrack[videoId].orEmpty()) if (seen.add(l.key) && l.key != ownKey) score += weight(l)
-            for (a in artists) for (l in byArtist[a].orEmpty())
-                if (l.key != ownKey && a !in l.anchorArtists && seen.add(l.key)) score += weight(l) * rc.styleArtistWeight
+            val st = ++stampNow
+            byTrack[videoId]?.let { for (j in 0 until it.n) { val i = it.a[j]; if (stamp[i] != st) { stamp[i] = st; if (i != own) score += weights[i] } } }
+            for (a in artists) byArtist[a]?.let { for (j in 0 until it.n) {
+                val i = it.a[j]
+                if (i != own && a !in arr[i].anchorArtists && stamp[i] != st) { stamp[i] = st; score += weights[i] * rc.styleArtistWeight }
+            } }
             return score
         }
 
         /** Свидетельства за трек, взятый из радио [ownKey] (своё радио не считается). */
-        fun evidence(m: TrackMeta, ownKey: String?): Double = score(m.videoId, artistKeysOf(m), ownKey)
+        fun evidence(m: TrackMeta, ownKey: String?): Double = score(m.videoId, artistKeysOf(m), ownKey?.let { indexOf[it] } ?: -1)
+
+        private val ratioMemo = HashMap<String, HashMap<String, Double>>()
+
+        /**
+         * [evidence] относительно [required] радио [key] (≥ 1 — подходит). Запоминается в снимке: он живёт, пока не изменились
+         * радио и вкус, поэтому повторные проверки между выдачами ничего не пересчитывают.
+         */
+        fun evidenceRatio(m: TrackMeta, key: String?): Double =
+            ratioMemo.getOrPut(key.orEmpty()) { HashMap() }.getOrPut(m.videoId) { evidence(m, key) / required(key.orEmpty()) }
 
         /** Для диагностики: в скольких радио есть сам трек и в скольких — он или его артист. */
         fun radiosWith(m: TrackMeta): Pair<Int, Int> {
-            val t = byTrack[m.videoId].orEmpty().mapTo(HashSet()) { it.key }
+            val t = HashSet<Int>()
+            byTrack[m.videoId]?.let { for (j in 0 until it.n) t += it.a[j] }
             val a = HashSet(t)
-            for (x in artistKeysOf(m)) byArtist[x].orEmpty().mapTo(a) { it.key }
+            for (x in artistKeysOf(m)) byArtist[x]?.let { for (j in 0 until it.n) a += it.a[j] }
             return t.size to a.size
         }
 
@@ -154,8 +201,9 @@ class StyleIndex(private val rc: RadioConfig) {
          * у меньшего из двух вкусов меньше и радио, и порог.
          */
         fun required(key: String): Double = typicalMemo.getOrPut(key) {
-            val l = lists[key] ?: return@getOrPut rc.styleMinEvidence
-            val all = l.ids.indices.map { score(l.ids[it], l.artistsOf[it], key) }.sorted()
+            val i = indexOf[key] ?: return@getOrPut rc.styleMinEvidence
+            val l = arr[i]
+            val all = l.ids.indices.map { score(l.ids[it], l.artistsOf[it], i) }.sorted()
             maxOf(rc.styleMinEvidence, rc.styleTypicalShare * all[(all.size * 0.8).toInt().coerceAtMost(all.size - 1)])
         }
     }

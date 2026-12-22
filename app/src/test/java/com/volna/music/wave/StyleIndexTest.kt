@@ -66,6 +66,55 @@ class StyleIndexTest {
         assertFalse(StyleIndex(RadioConfig()).snapshot(emptyMap()).informative)
     }
 
+    @Test fun fullIndexEvictsTheOldestFinishedRadioBeforeAnyLike() {
+        val rc = RadioConfig(styleMaxLists = 5)
+        val ix = StyleIndex(rc)
+        // порядок вставки = от старых к новым: сначала лайки, потом дослушанное
+        for (i in 0..2) ix.put("lik:l$i", m("l$i", "L$i"), (0..9).map { m("x$i-$it", "X$i-$it") })
+        for (i in 0..4) ix.put("rec:r$i", m("r$i", "R$i"), (0..9).map { m("y$i-$it", "Y$i-$it") })
+        val s = ix.snapshot(emptyMap())
+        for (i in 0..2) assertNotNull("радио лайка l$i на месте", s.radiosWith(m("x$i-0", "X$i-0")).takeIf { it.first > 0 })
+        assertEquals("старейшие радио дослушанного ушли", 0, s.radiosWith(m("y0-0", "Y0-0")).first)
+        assertEquals(0, s.radiosWith(m("y2-0", "Y2-0")).first)
+        assertEquals("новые остались", 1, s.radiosWith(m("y4-0", "Y4-0")).first)
+    }
+
+    @Test fun victimIsTheOldestRecentElseTheOldest() {
+        assertEquals("rec:b", StyleIndex.evictionVictim(listOf("lik:a", "rec:b", "lik:c", "rec:d")))
+        assertEquals("lik:a", StyleIndex.evictionVictim(listOf("lik:a", "lmx", "lik:c")))
+    }
+
+    @Test fun skipAtSixtyPercentIsLoggedAsSkipped() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
+        rig.engine.importFromAccount()
+        rig.engine.start(WaveSeed.MyWave, WaveSettings())
+        rig.play(40)
+        val t = rig.engine.next(1).first(); rig.started(t)
+        rig.skipped(t, (t.durationMs ?: 200_000) * 6 / 10)
+        assertEquals(WaveServedOutcome.SKIPPED, rig.diag.snapshot.value.served.last().outcome)
+    }
+
+
+    @Test fun storedRadiosLoadOldestFirstAndTruncated() = kotlinx.coroutines.test.runTest {
+        val st = com.volna.music.wave.store.InMemoryWaveStore()
+        st.saveRadioEdges(mapOf("lik:b" to (0..99).map { "t$it" }), 200)
+        st.saveRadioEdges(mapOf("rec:a" to listOf("u1", "u2")), 100)
+        st.saveRadioEdges(mapOf("lik:c" to listOf("v1")), 50)
+        val got = st.loadRadioLists(60, 60)
+        assertEquals(listOf("rec:a", "lik:b"), got.map { it.first })
+        assertEquals(60, got[1].second.size)
+    }
+
+    @Test fun frequentlyCompletedIsOrderedByCompletionsThenRecency() {
+        val cfg = WaveConfig()
+        fun profile(order: List<String>) = WaveProfile(cfg).also { p ->
+            val data = mapOf("b" to (2 to 100L), "a" to (2 to 100L), "many" to (5 to 1L), "recent" to (2 to 900L), "once" to (1 to 999L))
+            for (id in order) data.getValue(id).let { (c, at) -> p.updateTrack(id, id) { it.copy(plays = c, completions = c, lastPlayedAt = at) } }
+        }
+        val expected = listOf("many", "recent", "a", "b")
+        assertEquals(expected, profile(listOf("a", "b", "many", "recent", "once")).frequentlyCompleted(2))
+        assertEquals(expected, profile(listOf("recent", "once", "b", "many", "a")).frequentlyCompleted(2))
+    }
+
     @Test fun lastTracksAreShownWithTheSeedTitleAndTheOutcome() = rigTest(likedIds = { likesIn(it, "rock", "jazz") }) { rig ->
         rig.engine.importFromAccount()
         rig.engine.start(WaveSeed.MyWave, WaveSettings())

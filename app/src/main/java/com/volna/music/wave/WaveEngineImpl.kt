@@ -277,7 +277,10 @@ class WaveEngineImpl internal constructor(
             if (queue.size < n && !offline) maintainLocked(force = true)
             s
         }
-        if (lock.withLock { queue.size < n && !offline }) {
+        // продолжений радио одновременно ограниченное число: когда идущие закончились, а треков всё ещё мало, запускаем следующие
+        var rounds = 0
+        while (rounds++ < rc.maxContinuations && lock.withLock { queue.size < n && !offline }) {
+            if (rounds > 1) lock.withLock { if (session === s0) maintainLocked(force = true) }
             _state.value = _state.value.copy(loading = true)
             awaitFetches(rc.fetchTimeoutMs) { lock.withLock { session !== s0 || run { fillQueueLocked(); queue.size >= n } } }
         }
@@ -560,13 +563,20 @@ class WaveEngineImpl internal constructor(
             moodCats = store.loadMoodCategories()
             cachedLists = store.loadRadioEdges(now - rc.cacheFreshHours * HOUR_MS).filterKeys { StreamKind.ofKey(it) != null }
             // радио прошлых дней для старта уже старые, но как свидетельства о стиле годятся
-            val known = store.loadRadioEdges(now - cfg.radioGraphTtlDays * DAY_MS)
+            // радио для индекса стиля: от старых к новым, первые треки каждого; не помещающиеся — вытесняются самые старые
+            // (радио лайков при этом остаются: StyleIndex.evictionVictim), поэтому лишнее не читаем вовсе
+            val known = ArrayList(store.loadRadioLists(now - cfg.radioGraphTtlDays * DAY_MS, rc.styleLoadRanks).filter { StreamKind.ofKey(it.first) != null })
+            while (known.size > rc.styleMaxLists) known.removeAt(known.indexOfFirst { StreamKind.ofKey(it.first) == StreamKind.RECENT }.takeIf { it >= 0 } ?: 0)
             val cands = store.loadCandidates(now - cfg.candidateTtlDays * DAY_MS)
             val likedMetas = store.loadMetas(likedOrder.take(LIKED_ORDER_MAX).filter { id -> cands.none { it.videoId == id } })
+            // метаданные треков радио старше срока кандидатов хранятся в базе (пока живёт само радио): читаем их отдельно, в кэш не кладём
+            val have = HashSet<String>().also { h -> cands.mapTo(h) { it.videoId }; h += likedMetas.keys }
+            val old = store.loadMetas(known.flatMap { (k, ids) -> ids + k.substringAfter(':', "") }.filter { it.isNotEmpty() && it !in have })
             lock.withLock {
                 for (c in cands) { langIndex.observe(c.meta); metaCache[c.videoId] = c.meta }
                 for ((id, m) in likedMetas) metaCache[id] = m
-                for ((key, ids) in known) if (!profile.isTrackBanned(key.substringAfter(':', ""), "", now)) style.put(key, metaCache[key.substringAfter(':', "")], ids.mapNotNull { metaCache[it] })
+                fun metaOf(id: String) = metaCache[id] ?: old[id]
+                for ((key, ids) in known) if (!profile.isTrackBanned(key.substringAfter(':', ""), "", now)) style.put(key, metaOf(key.substringAfter(':', "")), ids.mapNotNull(::metaOf))
             }
             writer.trySend { store.pruneEvents(now - cfg.eventRetentionDays * DAY_MS); store.pruneCandidates(now - cfg.candidateTtlDays * DAY_MS); store.pruneRadioEdges(now - cfg.radioGraphTtlDays * DAY_MS) }
         } catch (e: CancellationException) { throw e } catch (_: Exception) {
@@ -643,7 +653,8 @@ class WaveEngineImpl internal constructor(
                 val dur = if (e.durationMs > 0) e.durationMs else (e.track.durationMs ?: 0L)
                 val cold = profile.totalEvents < cfg.coldStartEvents
                 val sig = Signals.skip(cfg, e.positionMs, dur, known, streak, character, cold, isWave)
-                if (ws != null) diag.recordOutcome(vid, if (sig.weight < 0 || sig.accidental) WaveServedOutcome.SKIPPED else WaveServedOutcome.COMPLETED)
+                // пропуск остаётся пропуском в журнале, даже если по доле (50–85 %) он не наказывается в профиле
+                if (ws != null) diag.recordOutcome(vid, WaveServedOutcome.SKIPPED)
                 profile.updateTrack(vid, meta.normKey) { it.copy(skips = it.skips + 1) }
                 if (sig.accidental) {
                     item?.outcome = Outcome.SKIPPED
@@ -1115,15 +1126,13 @@ class WaveEngineImpl internal constructor(
 
         /** Проверяем стиль только у «Моей волны» без разведки: волна «от» и «Популярное» — явный запрос другого. */
         private val myStyle = s.seed is WaveSeed.MyWave && s.exploreLeft == 0 && character != WaveCharacter.POPULAR
-        private val evidenceMemo = HashMap<String, Double>()
 
         /** Артист и так «свой»: лайкнут, любимый или его уже слушают. */
         private fun familiarArtist(m: TrackMeta): Boolean = artistKeysOf(m).any { profile.artistLiked(it) } ||
             profile.artistAffinity(m.artistKey, bucket, now) >= rc.styleArtistAffinity
 
         /** Свидетельства «это мой стиль» относительно нужного для этого радио (≥ 1 — подходит). */
-        private fun evidence(m: TrackMeta, key: String?): Double =
-            evidenceMemo.getOrPut(m.videoId + "@" + key) { snap.evidence(m, key) / snap.required(key.orEmpty()) }
+        private fun evidence(m: TrackMeta, key: String?): Double = snap.evidenceRatio(m, key)
 
         /** Подходит ли трек по стилю на уровне ослабления [level] (лайки и свои артисты — всегда). */
         fun styleOk(m: TrackMeta, key: String?, level: Int): Boolean {
@@ -1139,6 +1148,9 @@ class WaveEngineImpl internal constructor(
         }
 
         fun coreOf(key: String): Double? = snap.core(key)
+
+        /** Сколько треков потока подходят по стилю (played/повторы не смотрим: это свойство самого радио). */
+        fun inStyleCount(st: RadioStream): Int = st.items.count { !styleReject(it, st, 1) }
 
         /** Трек можно поставить, не ослабляя правил стиля (разнообразие не проверяется) — запас потока. */
         fun eligible(c: Candidate, st: RadioStream): Boolean = hardOk(c, st) && !styleReject(c, st, 1)
@@ -1299,7 +1311,8 @@ class WaveEngineImpl internal constructor(
     private fun likedSeedsLocked(): List<String> {
         val now = clock()
         val fromYt = likedOrder
-        val local = profile.likedTrackIds().filter { it !in fromYt.toHashSet() }.sortedByDescending { profile.trackAffinity(it, now) }
+        val fromYtSet = fromYt.toHashSet()
+        val local = profile.likedTrackIds().filter { it !in fromYtSet }.sortedByDescending { profile.trackAffinity(it, now) }
         return (fromYt + local).filter { id ->
             val m = metaCache[id]
             !profile.isTrackBanned(id, m?.normKey ?: "", now) && likeStatuses.value[id] != LikeStatus.DISLIKE
@@ -1379,7 +1392,8 @@ class WaveEngineImpl internal constructor(
                 (if (it.muted) 0.0 else max(if (it.bad > it.good) 2.0 else 1.0, it.factor(rc)) * 10) + it.bornAt * 0.01 + (if (it.boostLeft > 0) 100 else 0)
             } ?: return
             streams.remove(weakest.key)
-            if (weakest.muted || weakest.bad > weakest.good) weakest.anchorId?.let { session?.spentSeeds?.add(it) }
+            // «потрачено» — только радио, которое действительно загрузилось: не открывшееся из-за сети попробуем снова
+            if (weakest.loaded && (weakest.muted || weakest.bad > weakest.good)) weakest.anchorId?.let { session?.spentSeeds?.add(it) }
         }
     }
 
@@ -1431,23 +1445,32 @@ class WaveEngineImpl internal constructor(
     private fun maintainLocked(force: Boolean = false) {
         val s = session ?: return
         if (offline) return
+        inForceMaintain = force
         val rules = MixRules(s, clock())
         fun left(st: RadioStream) = st.items.count { rules.eligible(it, st) }
         // Продолжение радио уходит от сида, а стоит столько же, сколько радио ещё одного лайка: пока есть неоткрытые лайки, открываем их
         val anchors = streams.values.mapNotNull { it.anchorId }.toHashSet()
         val moreSeeds = s.seed is WaveSeed.MyWave && likedSeedsLocked().count { it !in anchors && it !in s.spentSeeds } >= rc.maxLikedStreams
         fun pagesOf(st: RadioStream) = if (moreSeeds && (st.kind == StreamKind.LIKED || st.kind == StreamKind.RECENT)) 0 else rc.maxContinuations
+        // радио, где почти ничего нет в стиле, продолжением не исправить: оно уходит от сида ещё дальше
+        fun offStyle(st: RadioStream) = st.items.size >= rc.continueMinItems && rules.inStyleCount(st) < rc.continueMinInStyle
+        // продолжений одновременно немного ([RadioConfig.maxContinuationsInFlight]): сначала самые близкие ко вкусу и наименее продолжённые
+        fun continueInOrder(list: List<RadioStream>) {
+            for (st in list.sortedWith(compareByDescending<RadioStream> { rules.coreOf(it.key) ?: 1.0 }.thenBy { it.continuations })) launchFetchLocked(st, continuation = true)
+        }
+        val wanted = ArrayList<RadioStream>()
         for (st in streams.values.toList()) {
             if (st.muted || st.fetching || st.kind == StreamKind.OFFLINE) continue
             if (left(st) >= rc.continueBelow) continue
             when {
-                st.continuation != null && st.continuations < pagesOf(st) -> launchFetchLocked(st, continuation = true)
+                st.continuation != null && st.continuations < pagesOf(st) && !offStyle(st) -> wanted += st
                 st.fetches == 0 -> launchFetchLocked(st, continuation = false)
             }
         }
+        continueInOrder(wanted)
         if (force) {
             // голодание (на мягких правилах выбрать нечего): продолжения всех потоков и разведочные источники
-            for (st in streams.values.toList()) if (!st.muted && !st.fetching && st.continuation != null && st.continuations < pagesOf(st)) launchFetchLocked(st, continuation = true)
+            continueInOrder(streams.values.filter { !it.muted && !it.fetching && it.continuation != null && it.continuations < pagesOf(it) && !offStyle(it) })
             if (rc.kindBase(s.settings.character, StreamKind.CONTEXT) > 0.0 || s.settings.activity != null || s.settings.mood != null || s.settings.language != null) {
                 ensureStreamLocked(s, StreamKind.CONTEXT, "mood")
                 ensureStreamLocked(s, StreamKind.CONTEXT, "new")
@@ -1470,11 +1493,11 @@ class WaveEngineImpl internal constructor(
             if (liked.size < rc.maxLikedStreams) { if (loading < want) openLikedStreamsLocked(s, want - loading, fresh = false) }
             else if (loading == 0 && moreSeeds && (force || s.handedOut - s.lastReseedAt >= rc.reseedEvery)) {
                 // все места заняты, а подходящего мало: радио, где почти ничего не осталось, уступает место радио другого лайка
-                val spent = liked.filter { it.boostLeft == 0 && it.bad <= it.good && left(it) < rc.continueBelow }.minByOrNull { left(it) }
+                val spent = liked.filter { it.loaded && it.boostLeft == 0 && it.bad <= it.good && left(it) < rc.continueBelow }.minByOrNull { left(it) }
                 s.lastReseedAt = s.handedOut
                 if (spent != null) { streams.remove(spent.key); spent.anchorId?.let { s.spentSeeds += it }; openLikedStreamsLocked(s, 1, fresh = false) }
                 // радио полны, но артисты в них одни и те же: идём глубже по самому близкому к вкусу
-                else streams.values.filter { (it.kind == StreamKind.LIKED || it.kind == StreamKind.RECENT) && !it.muted && !it.fetching && it.continuation != null && it.continuations < rc.maxContinuations }
+                else streams.values.filter { (it.kind == StreamKind.LIKED || it.kind == StreamKind.RECENT) && !it.muted && !it.fetching && it.continuation != null && it.continuations < rc.maxContinuations && !offStyle(it) }
                     .maxByOrNull { (rules.coreOf(it.key) ?: 1.0) - it.continuations }?.let { launchFetchLocked(it, continuation = true) }
             }
             if (avail < rc.minAvailable / 2) openArtistStreamsLocked(s, 1)
@@ -1491,11 +1514,19 @@ class WaveEngineImpl internal constructor(
         fetchState.value = (if (newData) v + 1 else v) to (n + dInFlight).coerceAtLeast(0)
     }
 
+    /** Продолжение не запущено из-за ограничения числа одновременных: после завершения любого запроса поддержка потоков повторится. */
+    private var continuationDeferred = false
+    private var deferredForce = false
+    private var inForceMaintain = false
+
     private fun launchFetchLocked(st: RadioStream, continuation: Boolean) {
         val now = clock()
         if (offline || st.fetching || now < st.downUntilMs) return
+        // продолжения дорогие и уходят от сида: одновременно не больше нескольких
+        if (continuation && streams.values.count { it.fetching && it.fetchingContinuation } >= rc.maxContinuationsInFlight) { continuationDeferred = true; deferredForce = deferredForce || inForceMaintain; return }
         val s = session
         st.fetching = true
+        st.fetchingContinuation = continuation
         bumpFetch(+1, false)
         val token = st.continuation
         scope.launch {
@@ -1514,6 +1545,8 @@ class WaveEngineImpl internal constructor(
                 st.fetching = false
                 guarded("поток ${st.key}") { mergeFetchLocked(s, st, page, error, continuation, clock() - t0) }
                 bumpFetch(-1, true)
+                // место под продолжение освободилось, а отложенные ждут — запускаем следующее
+                if (continuationDeferred && session === s && s != null) { val f = deferredForce; continuationDeferred = false; deferredForce = false; guarded("поддержка потоков") { maintainLocked(force = f) } }
             }
         }
     }
@@ -1545,6 +1578,7 @@ class WaveEngineImpl internal constructor(
         if (page == null) {
             val msg = error?.message ?: error?.let { it::class.simpleName } ?: "ошибка"
             st.lastError = if (error is NotLoggedInException) "нужен вход" else msg
+            // повтор не раньше чем через [RadioConfig.streamBackoffMs]; неудавшееся радио не «потрачено» и откроется снова
             st.downUntilMs = now + rc.streamBackoffMs
             if (error is NotLoggedInException) loginRequired += st.kind
             if (error !is NotLoggedInException) diag.recordError(now, "${st.title}: $msg")
