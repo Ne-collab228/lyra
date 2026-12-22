@@ -52,7 +52,7 @@ object AutoDriver {
                         }
                         "key" -> {
                             val parts = p[1].split("+")
-                            val codes = parts.map { KeyEvent::class.java.getField("VK_" + it.uppercase()).getInt(null) }
+                            val codes = parts.map { KeyEvent::class.java.getField("VK_" + when (val n = it.uppercase()) { "CTRL" -> "CONTROL"; "ESC" -> "ESCAPE"; else -> n }).getInt(null) }
                             codes.forEach { robot.keyPress(it); Thread.sleep(30) }
                             Thread.sleep(40)
                             codes.reversed().forEach { robot.keyRelease(it); Thread.sleep(20) }

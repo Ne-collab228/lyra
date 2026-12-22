@@ -152,6 +152,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
     val back = LocalBackDispatcher.current
     var playerOpen by remember { mutableStateOf(false) }
     var onboardingLogin by remember { mutableStateOf(false) }
+    val searchFocus = remember { com.volna.music.ui.SearchFocusRequest() }
 
     val navigator = remember(nav) {
         Navigator(push = nav::push, selectTab = nav::select, back = { nav.back() }, openPlayer = { playerOpen = true })
@@ -184,7 +185,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                 DesktopShortcuts.Action.Previous -> playerVm.previous()
                 DesktopShortcuts.Action.VolumeUp -> desktopPlayer.setVolume((desktopPlayer.volume.value + 0.05f).coerceAtMost(1f))
                 DesktopShortcuts.Action.VolumeDown -> desktopPlayer.setVolume((desktopPlayer.volume.value - 0.05f).coerceAtLeast(0f))
-                DesktopShortcuts.Action.Search -> { playerOpen = false; nav.select(Tab.Search) }
+                DesktopShortcuts.Action.Search -> { playerOpen = false; nav.select(Tab.Search); searchFocus.pending = true }
                 DesktopShortcuts.Action.Like -> playerVm.toggleLike()
             }
         }
@@ -204,6 +205,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
         LocalNavigator provides navigator,
         LocalChromeBottomPadding provides 36.dp,
         com.volna.music.ui.LocalDesktopUi provides true,
+        com.volna.music.ui.LocalSearchFocusRequest provides searchFocus,
         LocalReselectTick provides nav.reselectTick,
         LocalCoverAccent provides coverAccent,
         com.volna.music.ui.components.LocalHoverPrepare provides { id: String -> desktopPlayer.prepare(id) },

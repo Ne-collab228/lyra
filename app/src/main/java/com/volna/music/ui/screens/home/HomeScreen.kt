@@ -286,10 +286,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trendsItems(
 fun MoodGrid(moods: List<com.volna.music.domain.model.MoodCategory>, onClick: (com.volna.music.domain.model.MoodCategory) -> Unit, modifier: Modifier = Modifier) {
     val tiles = MaterialTheme.volna.genreTiles
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        moods.chunked(2).forEachIndexed { row, pair ->
+        val cols = if (com.volna.music.ui.LocalWideRows.current) 4 else 2
+        moods.chunked(cols).forEachIndexed { row, pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 pair.forEachIndexed { i, m ->
-                    val color = m.color?.let { androidx.compose.ui.graphics.Color(it.toInt() or 0xFF000000.toInt()) } ?: tiles[(row * 2 + i) % tiles.size]
+                    val color = m.color?.let { androidx.compose.ui.graphics.Color(it.toInt() or 0xFF000000.toInt()) } ?: tiles[(row * cols + i) % tiles.size]
                     GenreTile(m.title, color, { onClick(m) }, Modifier.weight(1f))
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))

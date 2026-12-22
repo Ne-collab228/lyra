@@ -164,6 +164,7 @@ fun ArtistContent(
 ) {
     val listState = rememberLazyListState()
     val bottom = LocalChromeBottomPadding.current
+    val twoCols = com.volna.music.ui.LocalWideRows.current && com.volna.music.ui.LocalCardWidth.current >= 184.dp
     Box(modifier.fillMaxSize()) {
         when (state) {
             Load.Loading -> ArtistSkeleton(onBack)
@@ -209,7 +210,25 @@ fun ArtistContent(
                     if (popular.isNotEmpty()) {
                         item(key = "popular_h") { SectionHeader("Популярное") }
                         val shown = if (allPopular) popular else popular.take(5)
-                        itemsIndexed(shown, key = { i, t -> "pop_${t.videoId}_$i" }) { i, t ->
+                        if (twoCols) {
+                            // desktop: популярные треки в две колонки
+                            itemsIndexed(shown.chunked(2), key = { i, r -> "pop_${r.first().videoId}_$i" }) { _, pair ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    androidx.compose.runtime.CompositionLocalProvider(com.volna.music.ui.LocalWideRows provides false) {
+                                        pair.forEach { t ->
+                                            Box(Modifier.weight(1f)) {
+                                                TrackRow(
+                                                    t, onClick = { onTrack(t, popular) }, onMore = { onTrackMenu(t) },
+                                                    isCurrent = t.videoId == currentVideoId, isPlaying = isPlaying,
+                                                    downloadStatus = downloadStatuses[t.videoId],
+                                                )
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        } else itemsIndexed(shown, key = { i, t -> "pop_${t.videoId}_$i" }) { i, t ->
                             TrackRow(
                                 t, onClick = { onTrack(t, popular) }, onMore = { onTrackMenu(t) },
                                 isCurrent = t.videoId == currentVideoId, isPlaying = isPlaying,
@@ -238,7 +257,7 @@ fun ArtistContent(
 
 @Composable
 private fun ArtistHero(artist: Artist, listState: LazyListState) {
-    Box(Modifier.fillMaxWidth().height(380.dp)) {
+    Box(Modifier.fillMaxWidth().height(if (com.volna.music.ui.LocalWideRows.current) 320.dp else 380.dp)) {
         // фото растворяется в фон снизу
         Box(
             Modifier.fillMaxSize()

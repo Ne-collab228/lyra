@@ -137,6 +137,12 @@ fun SearchContent(
     val tick = LocalReselectTick.current
     LaunchedEffect(tick) { if (tick > 0) { listState.animateScrollToItem(0); onClear() } }
     BackHandler(enabled = ui.query.isNotEmpty()) { onClear(); focus.clearFocus() }
+    // desktop: Ctrl+F ставит курсор в поле поиска
+    val fieldFocus = remember { FocusRequester() }
+    val focusToken = com.volna.music.ui.LocalSearchFocusRequest.current
+    LaunchedEffect(focusToken?.pending) {
+        if (focusToken != null && focusToken.pending) { runCatching { fieldFocus.requestFocus() }; focusToken.pending = false }
+    }
 
     Column(modifier.fillMaxSize().padding(top = top)) {
         com.volna.music.ui.components.ScreenTitle("Поиск")
@@ -145,6 +151,7 @@ fun SearchContent(
             onSubmit = { onSubmit(ui.query); keyboard?.hide(); focus.clearFocus() },
             onClear = { onClear() },
             modifier = Modifier.padding(horizontal = 16.dp),
+            focusRequester = fieldFocus,
         )
         Spacer(Modifier.height(12.dp))
 
@@ -161,6 +168,7 @@ fun SearchContent(
 @Composable
 fun SearchField(
     value: String, onValue: (String) -> Unit, onSubmit: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -177,7 +185,7 @@ fun SearchField(
                 cursorBrush = SolidColor(colors.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().let { m -> if (focusRequester != null) m.focusRequester(focusRequester) else m },
             )
         }
         if (value.isNotEmpty()) {
@@ -193,6 +201,7 @@ private fun IdleView(
     onRetry: () -> Unit, state: androidx.compose.foundation.lazy.LazyListState, bottom: androidx.compose.ui.unit.Dp,
 ) {
     val tiles = MaterialTheme.volna.genreTiles
+    val moodCols = if (com.volna.music.ui.LocalWideRows.current) 4 else 2
     LazyColumn(state = state, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
         if (ui.history.isNotEmpty()) {
             item(key = "hist_h") {
@@ -230,13 +239,13 @@ private fun IdleView(
             }
             is Load.Error -> item { ErrorState(m.message, onRetry) }
             is Load.Ready -> {
-                items(m.data.chunked(2).withIndex().toList(), key = { "mood_${it.index}" }) { (row, pair) ->
+                items(m.data.chunked(moodCols).withIndex().toList(), key = { "mood_${it.index}" }) { (row, pair) ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         pair.forEachIndexed { i, mood ->
-                            val color = mood.color?.let { androidx.compose.ui.graphics.Color(it.toInt() or 0xFF000000.toInt()) } ?: tiles[(row * 2 + i) % tiles.size]
+                            val color = mood.color?.let { androidx.compose.ui.graphics.Color(it.toInt() or 0xFF000000.toInt()) } ?: tiles[(row * moodCols + i) % tiles.size]
                             GenreTile(mood.title, color, { onMood(mood) }, Modifier.weight(1f))
                         }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
