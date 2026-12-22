@@ -102,6 +102,9 @@ if ($want.Tests) {
 if ($want.Dist) {
     Step 'Дистрибутив (:desktop:createDistributable)'
     Gradle @(':desktop:createDistributable')
+    # UTF-8 в манифесте лаунчера: без него Lyra.exe не запускается из папки с символами вне системной кодовой страницы
+    & (Join-Path $repo 'scripts\patch-launcher-manifest.ps1') -Exe (Join-Path $dist 'Lyra.exe')
+    if ($LASTEXITCODE -ne 0) { Die 'Не удалось поправить манифест Lyra.exe' }
 }
 if (($want.Installer -or $want.Smoke) -and -not (Test-Path (Join-Path $dist 'Lyra.exe'))) {
     Die "Нет $dist\Lyra.exe. Сначала выполните этап Dist (:desktop:createDistributable)."

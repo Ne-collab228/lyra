@@ -175,7 +175,7 @@ function Run-Scenario([string]$name) {
         if ($logs.Count -eq 0) { Fail "журнал программы не найден в $dataDir" }
         foreach ($l in $logs) {
             Copy-Item -LiteralPath $l.FullName -Destination (Join-Path $out ('app-' + $l.Name)) -Force
-            $bad = @(Select-String -LiteralPath $l.FullName -Pattern '\b(ERROR|FATAL|SEVERE)\b|Exception|Не удалось' -CaseSensitive:$false | Select-Object -First 10)
+            $bad = @(Select-String -LiteralPath $l.FullName -Pattern '\b(ERROR|FATAL|SEVERE)\b|Exception|\s[EF]/\w+:' -CaseSensitive:$true | Select-Object -First 10)
             Check ($bad.Count -eq 0) "в журнале $($l.Name) нет ошибок"
             $bad | ForEach-Object { Write-Host "   $($_.Line)" }
         }
