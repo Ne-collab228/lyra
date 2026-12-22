@@ -310,25 +310,25 @@ begin
     Safe := ResolveInstallDir(Dir);
     if Safe = '' then
     begin
-      MsgBox(FmtMessage(CustomMessage('DirForeign'), [Dir]), mbError, MB_OK);
+      SuppressibleMsgBox(FmtMessage(CustomMessage('DirForeign'), [Dir]), mbError, MB_OK, IDOK);
       Result := False;
       Exit;
     end;
     if CompareText(Safe, RemoveBackslashUnlessRoot(Dir)) <> 0 then
     begin
-      MsgBox(FmtMessage(CustomMessage('DirAppended'), [Safe]), mbInformation, MB_OK);
+      if not WizardSilent then MsgBox(FmtMessage(CustomMessage('DirAppended'), [Safe]), mbInformation, MB_OK);
       WizardForm.DirEdit.Text := Safe;
       Dir := Safe;
     end;
     if not PathUsableByLauncher(Dir) then
     begin
-      MsgBox(DirNotAnsiText(Dir), mbError, MB_OK);
+      SuppressibleMsgBox(DirNotAnsiText(Dir), mbError, MB_OK, IDOK);
       Result := False;
       Exit;
     end;
     if SamePath(Dir, UserDataDir) or IsUnder(Dir, UserDataDir) or IsUnder(UserDataDir, Dir) then
     begin
-      MsgBox(CustomMessage('DirIsUserData'), mbError, MB_OK);
+      SuppressibleMsgBox(CustomMessage('DirIsUserData'), mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;
