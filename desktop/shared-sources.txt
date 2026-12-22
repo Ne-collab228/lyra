@@ -38,5 +38,6 @@
 -com/volna/music/ui/components/OutputSwitcher.kt
 -com/volna/music/ui/components/SecondaryClick.kt
 -com/volna/music/ui/components/HoverRest.kt
+-com/volna/music/ui/components/DesktopScroll.kt
 -com/volna/music/ui/screens/settings/SettingsScreen.kt
 +com/volna/music/player/source/ChunkedRangeReader.kt

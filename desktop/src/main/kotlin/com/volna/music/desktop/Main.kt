@@ -47,6 +47,7 @@ fun main(args: Array<String>) {
     RenderMode.choose()
     AppLog.i("Lyra", "Создаю контейнер")
     val container = AppContainer()
+    com.volna.music.desktop.debug.DemoMode.install(container)
     AppLog.i("Lyra", "Контейнер создан")
     container.applyFirstRunDefaults()
     val icon = BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icons/lyra-logo.png")!!.use { loadImageBitmap(it) })

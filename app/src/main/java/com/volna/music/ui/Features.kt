@@ -7,3 +7,9 @@ object Features {
 
 /** true в широком окне (desktop): в строке трека показывается альбом. */
 val LocalWideRows = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** true в настольном окне: убираются дубли шапки (аватар и шестерёнка уже есть в боковой панели), добавляются стрелки у полок. */
+val LocalDesktopUi = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Ширина карточки обложки в полках; на телефоне 164 dp, на desktop растёт с окном. */
+val LocalCardWidth = androidx.compose.runtime.staticCompositionLocalOf { androidx.compose.ui.unit.Dp(164f) }

@@ -282,7 +282,7 @@ private fun ResultsView(
                 if (best != null) item(key = "best") { TopResult(best, r.data.first().items.mapNotNull { (it as? BrowseItem.TrackItem)?.track }, actions) }
                 r.data.forEachIndexed { si, section ->
                     val tracks = section.items.mapNotNull { (it as? BrowseItem.TrackItem)?.track }
-                    item(key = "h_$si") { SectionHeader(section.title, Modifier.padding(top = 16.dp, bottom = 4.dp)) }
+                    if (showSectionHeader(si, best != null, section.title)) item(key = "h_$si") { SectionHeader(section.title, Modifier.padding(top = 16.dp, bottom = 4.dp)) }
                     val list = if (si == 0 && best != null) section.items.drop(1) else section.items
                     items(list.size, key = { "r_${si}_$it" }) { i -> BrowseItemRow(list[i], tracks, actions) }
                 }
@@ -290,6 +290,10 @@ private fun ResultsView(
         }
     }
 }
+
+/** Заголовок полки не нужен, если это карточка «Лучший результат»: её заголовок уже нарисован над самой карточкой ([TopResult]). */
+internal fun showSectionHeader(index: Int, hasTopResult: Boolean, title: String): Boolean =
+    !(index == 0 && hasTopResult && title == com.volna.music.data.innertube.parse.ShelfParser.TOP_RESULT_TITLE)
 
 @Composable
 private fun TopResult(item: BrowseItem, queue: List<Track>, actions: ItemActions) {

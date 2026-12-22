@@ -127,16 +127,22 @@ fun Shelf(section: Section, actions: ItemActions, modifier: Modifier = Modifier)
             onMore = if (section.more != null) ({ actions.openMore(section) }) else null,
         )
         Spacer(Modifier.height(14.dp))
-        LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            itemsIndexed(section.items) { i, item ->
-                BrowseCard(
-                    item, tracks, actions,
-                    if (i < 5) Modifier.cascadeIn("shelf/${section.title}/${section.subtitle}/$i", i) else Modifier,
-                )
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+        Box {
+            LazyRow(
+                state = rowState,
+                modifier = Modifier.horizontalWheelScroll(rowState),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(section.items) { i, item ->
+                    BrowseCard(
+                        item, tracks, actions,
+                        if (i < 5) Modifier.cascadeIn("shelf/${section.title}/${section.subtitle}/$i", i) else Modifier,
+                    )
+                }
             }
+            ShelfArrows(rowState, Modifier.matchParentSize())
         }
     }
 }
@@ -176,7 +182,7 @@ fun BrowseCard(item: BrowseItem, queue: List<Track>, actions: ItemActions, modif
 @Composable
 fun CoverCard(
     url: String?, seed: String, title: String, subtitle: String?,
-    onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = 164.dp,
+    onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = com.volna.music.ui.LocalCardWidth.current,
     onLongClick: (() -> Unit)? = null,
     mosaic: Boolean = false,
 ) {
@@ -197,7 +203,7 @@ fun CoverCard(
 @Composable
 fun ArtistCircle(
     url: String?, name: String, subtitle: String?, onClick: () -> Unit,
-    modifier: Modifier = Modifier, size: Dp = 128.dp,
+    modifier: Modifier = Modifier, size: Dp = com.volna.music.ui.LocalCardWidth.current.let { if (it == 164.dp) 128.dp else it * 0.78f },
 ) {
     Column(
         modifier.width(size).clickableScale(onClick = onClick),

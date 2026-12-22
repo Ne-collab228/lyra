@@ -176,6 +176,7 @@ fun HomeContent(
     LaunchedEffect(tick) { if (tick > 0) listState.animateScrollToItem(0) }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = LocalChromeBottomPadding.current
+    val wideHome = com.volna.music.ui.LocalWideRows.current
 
     PullToRefreshBox(isRefreshing = ui.refreshing, onRefresh = onRefresh, modifier = modifier) {
         LazyColumn(
@@ -188,17 +189,32 @@ fun HomeContent(
                     HomeTopBar(ui.userName, ui.isGuest, ui.tab, onTab, onProfile, onNewPlaylist, onSettings)
                 }
             }
-            item(key = "hero") {
-                Box(Modifier.cascadeIn("home/hero", 1)) {
-                    WaveHero(
-                        wave, onWavePlay, onWaveSettings,
-                        Modifier.padding(horizontal = 16.dp).heroParallax(listState),
-                    )
+            if (wideHome) {
+                // desktop, широкое окно: «Моя волна» слева, справа месяц и быстрые разделы
+                item(key = "heroRow") {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Box(Modifier.weight(1.7f)) { WaveHero(wave, onWavePlay, onWaveSettings, Modifier) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            if (month != null) com.volna.music.ui.screens.stats.MonthCard(month, onOpenStats, Modifier)
+                            QuickAccessGrid(onQuick)
+                        }
+                    }
                 }
-            }
-            item(key = "quick") { Box(Modifier.cascadeIn("home/quick", 2)) { QuickAccess(onQuick) } }
-            if (month != null) item(key = "month") {
-                com.volna.music.ui.screens.stats.MonthCard(month, onOpenStats, Modifier.padding(horizontal = 16.dp).cascadeIn("home/month", 3))
+            } else {
+                item(key = "hero") {
+                    Box(Modifier.cascadeIn("home/hero", 1)) {
+                        WaveHero(
+                            wave, onWavePlay, onWaveSettings,
+                            Modifier.padding(horizontal = 16.dp).heroParallax(listState),
+                        )
+                    }
+                }
+                item(key = "quick") { Box(Modifier.cascadeIn("home/quick", 2)) { QuickAccess(onQuick) } }
+                if (month != null) item(key = "month") {
+                    com.volna.music.ui.screens.stats.MonthCard(month, onOpenStats, Modifier.padding(horizontal = 16.dp).cascadeIn("home/month", 3))
+                }
             }
 
             when (ui.tab) {
@@ -291,6 +307,9 @@ private fun HomeTopBar(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // на desktop аватар и шестерёнка уже есть в боковой панели
+        val desktop = com.volna.music.ui.LocalDesktopUi.current
+        if (!desktop) {
         Box(
             Modifier.size(44.dp).clip(CircleShape).background(brandBrush())
                 .semantics { contentDescription = "Профиль" }.clickable(onClick = onProfile),
@@ -300,6 +319,7 @@ private fun HomeTopBar(
             else Icon(Icons.Rounded.Person, null, tint = Color(0xFF06141A))
         }
         Spacer(Modifier.width(8.dp))
+        }
         Row(
             Modifier.weight(1f).fadeEdge(end = 36.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -312,7 +332,7 @@ private fun HomeTopBar(
                 Icons.Rounded.Add, "Новый плейлист", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onNewPlaylist).padding(9.dp),
                 tint = Color.White,
             )
-            Icon(
+            if (!desktop) Icon(
                 Icons.Rounded.Settings, "Настройки", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onSettings).padding(9.dp),
                 tint = Color.White,
             )
@@ -336,6 +356,24 @@ private fun QuickAccess(onClick: (QuickTarget) -> Unit) {
                     t.icon, null, Modifier.size(20.dp),
                     tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.colorScheme.primary,
                 )
+                Spacer(Modifier.width(10.dp))
+                Text(t.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Быстрые разделы сеткой 2 в ряд (широкое окно desktop). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun QuickAccessGrid(onClick: (QuickTarget) -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        QuickTarget.entries.filter { it != QuickTarget.Downloads || com.volna.music.ui.Features.downloads }.forEach { t ->
+            Row(
+                Modifier.height(48.dp).glass(CircleShape, density = 0.45f).clickableScale { onClick(t) }.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(t.icon, null, Modifier.size(20.dp), tint = if (t == QuickTarget.Liked) MaterialTheme.volna.like else MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
                 Text(t.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
             }

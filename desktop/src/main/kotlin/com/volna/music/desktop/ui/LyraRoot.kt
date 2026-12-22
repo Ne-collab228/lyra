@@ -13,6 +13,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -200,7 +202,8 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
-        LocalChromeBottomPadding provides 16.dp,
+        LocalChromeBottomPadding provides 36.dp,
+        com.volna.music.ui.LocalDesktopUi provides true,
         LocalReselectTick provides nav.reselectTick,
         LocalCoverAccent provides coverAccent,
         com.volna.music.ui.components.LocalHoverPrepare provides { id: String -> desktopPlayer.prepare(id) },
@@ -223,10 +226,12 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                                 onLogin = { playerOpen = false; nav.push(Route.Login) },
                             )
                             Box(Modifier.weight(1f).fillMaxSize()) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                    BoxWithConstraints(if (onWave) Modifier.fillMaxSize() else Modifier.widthIn(max = 1240.dp).fillMaxSize()) {
-                                        CompositionLocalProvider(com.volna.music.ui.LocalWideRows provides (maxWidth >= 760.dp)) { NavContent(nav) }
-                                    }
+                                BoxWithConstraints(Modifier.fillMaxSize().then(if (onWave) Modifier else Modifier.bottomFade(28.dp))) {
+                                    val cardW = when { maxWidth < 900.dp -> 164.dp; maxWidth < 1300.dp -> 184.dp; maxWidth < 1700.dp -> 208.dp; else -> 232.dp }
+                                    CompositionLocalProvider(
+                                        com.volna.music.ui.LocalWideRows provides (maxWidth >= 760.dp),
+                                        com.volna.music.ui.LocalCardWidth provides cardW,
+                                    ) { NavContent(nav) }
                                 }
                                 PlayerOverlay(playerOpen) {
                                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -331,3 +336,18 @@ private object DebugWave {
     val levels: com.volna.music.domain.Bands? =
         if (System.getProperty("lyra.wavePeak") == "1") com.volna.music.domain.Bands(1f, 0.6f, 0.8f) else null
 }
+
+/** Плавное затухание содержимого у нижнего края (под панелью плеера), чтобы заголовки не «обрезались» резкой линией. */
+private fun Modifier.bottomFade(height: androidx.compose.ui.unit.Dp): Modifier =
+    this.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val h = height.toPx()
+            drawRect(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to androidx.compose.ui.graphics.Color.Black, ((size.height - h) / size.height).coerceIn(0f, 1f) to androidx.compose.ui.graphics.Color.Black,
+                    1f to androidx.compose.ui.graphics.Color.Transparent,
+                ),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+            )
+        }
