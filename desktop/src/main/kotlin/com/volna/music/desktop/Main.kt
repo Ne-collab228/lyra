@@ -27,6 +27,8 @@ import kotlin.system.exitProcess
 @OptIn(FlowPreview::class)
 fun main() {
     AppLog.init(AppPaths.logsDir)
+    // распаковка нативных библиотек FFmpeg — в папку данных приложения, а не в %TEMP%
+    System.setProperty("org.bytedeco.javacpp.cachedir", java.io.File(AppPaths.dataDir.toFile(), "natives").absolutePath)
     Thread.setDefaultUncaughtExceptionHandler { t, e -> AppLog.e("Crash", "Необработанное исключение в потоке ${t.name}", e) }
     AppLog.i("Lyra", "Запуск, версия ${com.volna.music.BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java ${System.getProperty("java.version")}")
 

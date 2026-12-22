@@ -327,6 +327,7 @@ class DesktopPlayerController(
                 throw e
             } catch (e: Throwable) {
                 loading = false
+                log("не удалось подготовить поток: ${e.javaClass.simpleName}: ${e.message?.take(200)}")
                 onTrackFailed(t, e.message ?: e.javaClass.simpleName)
             }
         }
@@ -343,6 +344,7 @@ class DesktopPlayerController(
         val refresher = RangeSourceRefresher {
             resolver.invalidate(id)
             val fresh = try { runBlocking { resolver.resolve(id, quality) } } catch (e: Exception) { throw IOException(e.message, e) }
+            log("обновление ссылки: itag ${info.itag}→${fresh.itag}, клиент ${info.client}→${fresh.client}, оставалось ${(info.expiresAtMs - System.currentTimeMillis()) / 1000} с")
             if (fresh.itag != info.itag) throw IOException("После обновления ссылки сменился itag")
             RangeSource(fresh.url, fresh.requestHeaders, fresh.contentLength, fresh.chunkSize, fresh.expiresAtMs)
         }

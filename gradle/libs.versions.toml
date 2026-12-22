@@ -30,6 +30,8 @@ desktop-composeMultiplatform = "1.13.0"
 desktop-materialIcons = "1.7.3"
 desktop-lifecycle = "2.11.0"
 desktop-jna = "5.17.0"
+desktop-javacpp = "1.5.14"
+desktop-ffmpeg = "8.1.2-1.5.14"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -84,10 +86,11 @@ desktop-lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecyc
 desktop-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "desktop-lifecycle" }
 desktop-javax-inject = { module = "javax.inject:javax.inject", version = "1" }
 desktop-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
-desktop-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 desktop-kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 desktop-jna = { module = "net.java.dev.jna:jna", version.ref = "desktop-jna" }
 desktop-jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "desktop-jna" }
+desktop-javacpp = { module = "org.bytedeco:javacpp", version.ref = "desktop-javacpp" }
+desktop-ffmpeg = { module = "org.bytedeco:ffmpeg", version.ref = "desktop-ffmpeg" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

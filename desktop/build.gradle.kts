@@ -42,7 +42,7 @@ val notShared: List<String> = androidMain.walkTopDown().filter { it.isFile }
     .filter { !isShared(it) }.toList()
 
 // Временные заглушки контрактов desktop-audio / desktop-platform, пока настоящих модулей в сборке нет.
-val audioModule = rootProject.findProject(":desktop-audio")
+val audioModule = rootProject.findProject(":desktop-audio")?.also { evaluationDependsOn(it.path) }
 val platformModule = rootProject.findProject(":desktop-platform")
 
 sourceSets.main {
@@ -72,7 +72,7 @@ dependencies {
     implementation(libs.desktop.lifecycle.viewmodel.compose)
     implementation(libs.desktop.lifecycle.runtime.compose)
     implementation(libs.androidx.datastore.preferences) // KMP-артефакт: на JVM берётся jvm-вариант
-    implementation(libs.desktop.coroutines.core)
+    implementation(libs.desktop.kotlinx.coroutines.core)
     implementation(libs.desktop.coroutines.swing)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
@@ -80,7 +80,13 @@ dependencies {
     implementation(libs.newpipe.extractor)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
-    audioModule?.let { implementation(it) }
+    audioModule?.let { audio ->
+        implementation(audio)
+        // нативы FFmpeg: в установщик идёт только Windows x64; на Linux (проверки под Xvfb) — Linux-набор
+        if (System.getProperty("os.name").lowercase().contains("win") || providers.gradleProperty("lyra.windowsNatives").isPresent)
+            runtimeOnly(project(path = audio.path, configuration = "windowsNatives"))
+        else runtimeOnly(files(audio.tasks.named("slimLinuxNatives")))
+    }
     platformModule?.let { implementation(it) }
 
     testImplementation(libs.junit)

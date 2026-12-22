@@ -98,7 +98,7 @@ fun DesktopSettingsScreen() {
                 }
             }
             Group("Звук") {
-                Switch2("Выравнивать громкость треков", "Тихие и громкие треки звучат ровнее", normalize) { v -> normalize = v; prefs.normalize = v; container.audio.setNormalization(v) }
+                Switch2("Одинаковая громкость", "Громкие треки приглушаются до общего уровня", normalize) { v -> normalize = v; prefs.normalize = v; container.audio.setNormalization(v) }
                 Divider()
                 Row2("Устройство вывода", outputs.firstOrNull { it.id == output }?.name ?: "Как в Windows (по умолчанию)") {
                     OutlinedButton(onClick = { dialog = "output" }) { Text("Выбрать") }

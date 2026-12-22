@@ -34,3 +34,4 @@ rootProject.name = "volna-music"
 include(":app")
 include(":desktop")
 include(":desktop-platform")
+include(":desktop-audio")

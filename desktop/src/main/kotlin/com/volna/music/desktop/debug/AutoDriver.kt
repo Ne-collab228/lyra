@@ -37,7 +37,7 @@ object AutoDriver {
                             for (ch in text) {
                                 val code = KeyEvent.getExtendedKeyCodeForChar(ch.code)
                                 if (ch.isUpperCase()) robot.keyPress(KeyEvent.VK_SHIFT)
-                                robot.keyPress(code); Thread.sleep(25); robot.keyRelease(code)
+                                robot.keyPress(code); Thread.sleep(60); robot.keyRelease(code); Thread.sleep(90)
                                 if (ch.isUpperCase()) robot.keyRelease(KeyEvent.VK_SHIFT)
                             }
                         }
