@@ -44,6 +44,27 @@ function Wait-Until([scriptblock]$cond, [int]$timeoutSec, [int]$stepMs = 500) {
     return [bool](& $cond)
 }
 
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class LyraInput {
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+}
+'@
+function Click-LyraWindow([int]$dx, [int]$dy) {
+    $p = Lyra-Processes | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+    if (-not $p) { Warn 'окно для щелчка не найдено'; return }
+    $r = New-Object LyraInput+RECT
+    [void][LyraInput]::GetWindowRect($p.MainWindowHandle, [ref]$r)
+    [void][LyraInput]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep -Milliseconds 300
+    [void][LyraInput]::SetCursorPos($r.Left + $dx, $r.Top + $dy); Start-Sleep -Milliseconds 200
+    [LyraInput]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [LyraInput]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+    Write-Host "щелчок в окне Lyra: $($r.Left + $dx),$($r.Top + $dy)"
+}
+
 function Take-Screenshot([string]$path) {
     try {
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -177,15 +198,13 @@ function Run-Scenario([string]$name) {
         Step "[$name] 3. Запуск: процесс и окно должны продержаться $AliveSeconds с"
         Set-Content -LiteralPath $marker -Value 'данные пользователя' -Encoding UTF8
         $since = Get-Date
-        # сценарий AutoDriver приложения: пропустить приветствие, чтобы на скриншоте было главное окно (координаты «Пропустить» для окна 1024x768)
-        $driver = Join-Path $env:TEMP 'lyra-smoke-driver.txt'
-        Set-Content -LiteralPath $driver -Value @('wait 14000', 'click 784 111', 'wait 4000') -Encoding ASCII
-        $env:JAVA_TOOL_OPTIONS = "-Dlyra.driver=`"$driver`""
         $launched = Start-Lyra @() 'run'
-        $env:JAVA_TOOL_OPTIONS = $null
         $hasWindow = Wait-Until { Lyra-Window } 90
         Check $hasWindow 'у программы появилось главное окно (за 90 с)'
         if ($hasWindow) {
+            # пропустить приветствие настоящим щелчком мыши по «Пропустить» (смещение от левого верхнего угла окна 728x63 при размере по умолчанию)
+            Start-Sleep -Seconds 6
+            Click-LyraWindow 728 63
             $until = (Get-Date).AddSeconds($AliveSeconds); $stable = $true
             while ((Get-Date) -lt $until) { if (-not (Lyra-Window)) { $stable = $false; break }; Start-Sleep -Milliseconds 500 }
             Check $stable "процесс и окно живы $AliveSeconds с подряд"

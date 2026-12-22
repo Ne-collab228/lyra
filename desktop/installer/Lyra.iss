@@ -133,28 +133,29 @@ begin
   Result := Copy(P, 1, Length(R)) = R;
 end;
 
-function WideCharToMultiByte(CodePage: Cardinal; Flags: Cardinal; WideStr: String; WideLen: Integer; MultiStr: AnsiString; MultiLen: Integer; DefChar: Integer; var UsedDefault: Integer): Integer;
-  external 'WideCharToMultiByte@kernel32.dll stdcall';
 function GetACP: Cardinal;
   external 'GetACP@kernel32.dll stdcall';
 
 { Лаунчер Java ищет runtime через «ANSI»-функции Windows: путь с символами вне системной кодовой страницы ломает запуск
-  («could not find java.dll»). Проверено на CI: кодовая страница 1252 и кириллица. С кодовой страницей 1251 кириллица допустима. }
+  («could not find java.dll»). Проверено на CI: кодовая страница 1252 и кириллица в пути — отказ, символы Latin-1 в 1252 — работает.
+  Проверка намеренно консервативная и без вызовов WinAPI с буферами: ASCII всегда можно; в 1252 — Latin-1; в 1251 — кириллица
+  и Ё/ё; в остальных кодовых страницах (кроме UTF-8) — только ASCII. }
 function PathUsableByLauncher(const Path: String): Boolean;
 var
-  Buf: AnsiString;
-  Used, N: Integer;
+  I, C: Integer;
+  Acp: Cardinal;
 begin
   Result := True;
-  try
-    if (Path = '') or (GetACP = 65001) then Exit;
-    SetLength(Buf, Length(Path) * 4 + 4);
-    Used := 0;
-    { WC_NO_BEST_FIT_CHARS: «ё» не должна молча превращаться в «e» }
-    N := WideCharToMultiByte(0, $400, Path, Length(Path), Buf, Length(Buf), 0, Used);
-    Result := (N > 0) and (Used = 0);
-  except
-    Result := True;
+  Acp := GetACP;
+  if Acp = 65001 then Exit;
+  for I := 1 to Length(Path) do
+  begin
+    C := Ord(Path[I]);
+    if C < 128 then Continue;
+    if (Acp = 1252) and (C < 256) then Continue;
+    if (Acp = 1251) and (((C >= $0410) and (C <= $044F)) or (C = $0401) or (C = $0451)) then Continue;
+    Result := False;
+    Exit;
   end;
 end;
 
