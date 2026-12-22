@@ -5,7 +5,8 @@ import com.volna.music.domain.NotLoggedInException
 import com.volna.music.domain.model.*
 
 /** Выдуманный каталог для режима `-Dlyra.demo` (имена и названия вымышлены, обложки рисует приложение). */
-class DemoMusic : MusicRepository {
+class DemoMusic(private val offline: Boolean = false) : MusicRepository {
+    private fun net() { if (offline) throw java.io.IOException("Нет соединения с интернетом") }
     private val artistNames = listOf(
         "Северный ветер", "Glass Harbor", "Nova Kite", "Марина Ковалёва", "The Quiet Engines", "Лунные тропы", "Okta Rain", "Дмитрий Волк",
     )
@@ -60,7 +61,7 @@ class DemoMusic : MusicRepository {
     private fun artistSummaries() = artists.map { ArtistSummary(it.id!!, it.name, null, "${(2 + it.name.length) * 37} тыс. слушателей") }
 
     override suspend fun home(continuation: String?): Page<Section> = Page(
-        listOf(
+        listOf<Section>().also { net() } + listOf(
             Section("Слушать снова", null, trackItems(allTracks.shuffled(java.util.Random(1)).take(16))),
             Section("Новые релизы", "Альбомы и синглы", albums.map { BrowseItem.AlbumItem(albumSummary(it)) }),
             Section("Подборки для вас", null, playlists.map { BrowseItem.PlaylistItem(it) }),
@@ -71,6 +72,9 @@ class DemoMusic : MusicRepository {
     )
 
     override suspend fun search(query: String, filter: SearchFilter, continuation: String?): SearchResults {
+        net()
+        if (query.trim() == "ошибка") throw java.io.IOException("Сервер не ответил")
+        if (query.trim() == "пусто") return SearchResults(emptyList())
         val q = query.trim().lowercase()
         val hits = allTracks.filter { q.isEmpty() || it.title.lowercase().contains(q) || it.artistsText.lowercase().contains(q) }.ifEmpty { allTracks.take(12) }
         val artistHits = artists.filter { q.isNotEmpty() && it.name.lowercase().contains(q) }.ifEmpty { listOf(artists[0], artists[1]) }

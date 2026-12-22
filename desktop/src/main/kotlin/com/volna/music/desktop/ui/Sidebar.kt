@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.volna.music.ui.theme.volna
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.desktop.di.LocalServiceRegistry
 import com.volna.music.domain.AuthRepository
@@ -57,7 +58,7 @@ fun Sidebar(
     val auth = LocalServiceRegistry.current.get<AuthRepository>()
     val authState by auth.state.collectAsStateWithLifecycle()
     Column(
-        modifier.width(232.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.28f)).padding(horizontal = 12.dp, vertical = 16.dp),
+        modifier.width(232.dp).fillMaxHeight().background(if (MaterialTheme.volna.isDark) Color.Black.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 16.dp),
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource("icons/lyra-logo.png"), null, Modifier.size(34.dp))

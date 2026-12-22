@@ -29,6 +29,16 @@ import androidx.compose.ui.window.PopupProperties
 import com.volna.music.ui.theme.sheetContainerColor
 
 /** Последняя позиция указателя в координатах окна (обновляет корень desktop). */
+/** Сколько всплывающих окон открыто: пока открыто хотя бы одно, Esc закрывает его, а не уводит экран «назад». */
+object DesktopPopups {
+    @Volatile var open: Int = 0
+}
+
+@Composable
+private fun TrackOpenPopup() {
+    androidx.compose.runtime.DisposableEffect(Unit) { DesktopPopups.open++; onDispose { DesktopPopups.open-- } }
+}
+
 object DesktopPointer {
     @Volatile var x: Int = 0
     @Volatile var y: Int = 0
@@ -42,11 +52,12 @@ fun AppSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        TrackOpenPopup()
         Surface(
             Modifier.widthIn(max = 560.dp).width(560.dp).heightIn(max = 640.dp),
             shape = RoundedCornerShape(24.dp), color = containerColor, tonalElevation = 6.dp, shadowElevation = 12.dp,
         ) {
-            Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+            Column { content() }
         }
     }
 }
@@ -61,6 +72,7 @@ fun AppContextMenu(onDismissRequest: () -> Unit, content: @Composable ColumnScop
         }
     }
     Popup(popupPositionProvider = provider, onDismissRequest = onDismissRequest, properties = PopupProperties(focusable = true)) {
+        TrackOpenPopup()
         Surface(
             Modifier.width(340.dp).heightIn(max = 620.dp).shadow(16.dp, RoundedCornerShape(14.dp)),
             shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 4.dp,

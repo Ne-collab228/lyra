@@ -271,7 +271,9 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                         androidx.activity.compose.BackHandler { onboardingLogin = false }
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Box(Modifier.widthIn(max = 560.dp)) { OnboardingScreen(onFinished = {}, onLogin = { onboardingLogin = true }) }
+                            BoxWithConstraints(Modifier.widthIn(max = 1040.dp)) {
+                                CompositionLocalProvider(com.volna.music.ui.LocalWideRows provides (maxWidth >= 760.dp)) { OnboardingScreen(onFinished = {}, onLogin = { onboardingLogin = true }) }
+                            }
                         }
                     }
                 }
