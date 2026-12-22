@@ -107,6 +107,9 @@ data class RadioConfig(
     val styleMinHits: Int = 2,
     /** core радио = доля лайков в нём / (styleCoreFull · доля в лучших трёх радио), не больше 1. */
     val styleCoreFull: Double = 0.6,
+    /** …или, если лайков нашлось не меньше стольких, доля / [styleTasteShare]: второй, менее «дружный» вкус — тоже вкус. */
+    val styleTasteHits: Int = 3,
+    val styleTasteShare: Double = 0.05,
     /** Вес радио «Мне нравится» как свидетельства: оно смешивает все вкусы сразу. */
     val styleMixWeight: Double = 0.5,
     /** В чужом радио есть не сам трек, а его артист — слабее. */

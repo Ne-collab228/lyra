@@ -49,6 +49,16 @@ class StyleIndexTest {
         assertTrue(ix.snapshot(taste).evidence(m("common3", "C3"), "lik:a0") < before)
     }
 
+    /** Второй вкус, чьи радио узнают лишь пару лайков, — не «случайный лайк». */
+    @Test fun aLooserSecondTasteIsStillATaste() {
+        val ix = index()
+        for (i in 0..3) ix.put("lik:b$i", m("b$i", "B$i"), (0..3).filter { it != i }.map { m("b$it", "B$it") } + (0..7).map { m("rock$it", "R$it") } + (0..9).map { m("oddb$i-$it", "OB$i-$it") })
+        val s = ix.snapshot(taste + likes(*(0..3).map { "b$it" to "B$it" }.toTypedArray()))
+        assertEquals(1.0, s.core("lik:b0")!!, 0.01)
+        assertTrue(s.evidence(m("rock1", "R1"), "lik:b0") >= s.required("lik:b0"))
+        assertTrue(s.core("lik:z")!! < 0.2)
+    }
+
     @Test fun withoutAgreementNothingIsJudged() {
         val ix = StyleIndex(RadioConfig())
         for (i in 0..4) ix.put("lik:x$i", m("x$i", "X$i"), (0..19).map { m("t$i-$it", "T$i-$it") })

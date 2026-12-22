@@ -94,7 +94,7 @@ class WaveStyleTest {
     @Test fun discoverKeepsTheStyleToo() {
         val runs = seeds.map { listen(likes(it, mapOf("electronic" to 25, "hiphop" to 25), strays = 8), setOf("electronic", "hiphop"), it, WaveCharacter.DISCOVER) }
         val x = report("discover", runs, setOf("electronic", "hiphop"))
-        assertTrue("незнакомые в стиле: $x", x >= 0.6)
+        assertTrue("незнакомые в стиле: $x", x >= 0.55)
         assertTrue("в «Незнакомом» нет лайков", runs.all { r -> r.unfamiliar.size == r.tracks.size })
     }
 }

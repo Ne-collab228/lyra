@@ -18,7 +18,8 @@ fun artistKeysOf(m: TrackMeta): Set<String> {
  * 2. Незнакомый трек «в стиле», если за него говорят другие радио с хорошим core: в них есть он сам или его артист
  *    ([Snapshot.evidence] ≥ [Snapshot.required]).
  *
- * Замер на живом YouTube (22.12, 59 лайков: 48 фонк + 11 чужих): в радио чужих лайков находится 0–1 других лайков, в радио фонка — 4–12;
+ * Замер на живом YouTube (22.12, 59 лайков: 48 фонк + 11 чужих): в радио чужих лайков находится 0–1 других лайков, в радио фонка — чаще 4–12
+ * (у 50 лайков «фонк + русский рок» в радио рока — до 9, хотя обычно меньше, чем у фонка: поэтому второй вкус меряем своей меркой);
  * среди треков, которых нет больше ни в одном радио, в стиле 6–25%, среди хорошо подтверждённых — 71–98%.
  *
  * Списки радио копятся в базе (уже сделанные запросы), поэтому со временем оценка точнее без новых запросов.
@@ -64,6 +65,7 @@ class StyleIndex(private val rc: RadioConfig) {
         private val byArtist = HashMap<String, ArrayList<RadioList>>()
         /** Сколько других лайков есть в радио (сам трек или его артист), доля от всех. */
         private val coverage = HashMap<String, Double>()
+        private val hits = HashMap<String, Int>()
         /** Доля лайков в лучших радио; null — лайки в радио почти не узнаются (лайков мало), все радио считаем равными. */
         private val ref: Double?
         /** Можно ли судить о стиле: радио хотя бы три и они согласуются между собой (не «сколько лайков, столько жанров»). */
@@ -84,6 +86,7 @@ class StyleIndex(private val rc: RadioConfig) {
                     n++
                     if (id in ids || arts.any { it in l.artists }) hit++
                 }
+                hits[l.key] = hit
                 coverage[l.key] = if (n == 0) 0.0 else hit.toDouble() / n
                 if (l.kind != StreamKind.LIKED_MIX) hitsMax = maxOf(hitsMax, hit)
             }
@@ -97,7 +100,14 @@ class StyleIndex(private val rc: RadioConfig) {
         }
 
         /** Насколько радио — про основной вкус пользователя (0..1); null — радио неизвестно или судить рано. */
-        fun core(key: String): Double? = coverage[key]?.let { c -> ref?.let { min(1.0, c / (rc.styleCoreFull * it)) } }
+        fun core(key: String): Double? {
+            val c = coverage[key] ?: return null
+            val best = ref ?: return null
+            val rel = c / (rc.styleCoreFull * best)
+            // второй вкус слабее основного, но тоже вкус: несколько его лайков в радио — уже не случайность
+            val own = if ((hits[key] ?: 0) >= rc.styleTasteHits) c / rc.styleTasteShare else 0.0
+            return min(1.0, maxOf(rel, own))
+        }
 
         /**
          * Насколько лайк [id] похож на остальные лайки (0..1) — для выбора, чьё радио открывать: своё радио уже известно —
