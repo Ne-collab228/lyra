@@ -8,7 +8,7 @@
 .PARAMETER Stage     All (по умолчанию), Tests, Dist, Installer, Smoke — выполнить только один этап (для CI)
 .PARAMETER SkipTests Не запускать тесты (быстрая пересборка)
 .PARAMETER SkipSmoke Не устанавливать и не запускать готовый установщик
-.PARAMETER SmokeScenario Ascii, Latin1, Cyrillic или Both: какие сценарии проверки установки запускать (для CI по одному)
+.PARAMETER SmokeScenario Ascii, Latin1, Cyrillic, Foreign или Both: какие сценарии проверки установки запускать (для CI по одному)
 .PARAMETER AllowOldWindows Только для CI на Windows Server: проверка установщика «нужна Windows 11» отключается. Дома не нужен.
 #>
 [CmdletBinding()]
@@ -17,7 +17,7 @@ param(
     [switch]$SkipTests,
     [switch]$SkipSmoke,
     [switch]$AllowOldWindows,
-    [ValidateSet('Ascii', 'Latin1', 'Cyrillic', 'Both')][string]$SmokeScenario = 'Both'
+    [ValidateSet('Ascii', 'Latin1', 'Cyrillic', 'Foreign', 'Both')][string]$SmokeScenario = 'Both'
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot

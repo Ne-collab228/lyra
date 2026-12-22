@@ -84,6 +84,11 @@ english.RemoveUserData=Also remove user data: settings, cache, logs and the save
 russian.DirNotAnsi=В пути «%1» есть символы, которых нет в кодовой странице этой Windows (%2). Лаунчер Java не запускается из такой папки. Выберите другую папку, например C:\Lyra.
 english.DirNotAnsi=The path "%1" contains characters that the code page of this Windows (%2) cannot represent. The Java launcher cannot start from such a folder. Please choose another folder, for example C:\Lyra.
 
+russian.DirForeign=Папка «%1» не пуста и в ней нет установки Lyra. Чтобы не затронуть чужие файлы, Lyra устанавливается только в пустую папку или в подпапку Lyra. Выберите пустую папку.
+english.DirForeign=The folder "%1" is not empty and does not contain a Lyra installation. To protect your files, Lyra is installed only into an empty folder or into a "Lyra" subfolder. Please choose an empty folder.
+russian.DirAppended=Lyra будет установлена в подпапку:%n%n%1%n%nВ выбранной папке уже есть другие файлы, их установщик не трогает.
+english.DirAppended=Lyra will be installed into the subfolder:%n%n%1%n%nThe folder you selected already contains other files; the installer does not touch them.
+
 [Tasks]
 ; Ярлык в меню «Пуск» создаётся всегда ([Icons]); здесь только то, что пользователь выбирает сам.
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -91,11 +96,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Чистая замена: файлы прошлой версии (устаревшие jar, прежняя среда выполнения) удаляются до копирования новых.
 ; Данные пользователя лежат в %LOCALAPPDATA%\Lyra и сюда не входят.
-Type: filesandordirs; Name: "{app}\app"
-Type: filesandordirs; Name: "{app}\runtime"
+; Выполняется только в папке с меткой установки Lyra (или признаками прежней установки), см. IsLyraOwnedApp: чужие папки app и runtime не трогаются.
+Type: filesandordirs; Name: "{app}\app"; Check: IsLyraOwnedApp
+Type: filesandordirs; Name: "{app}\runtime"; Check: IsLyraOwnedApp
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "lyra-install.marker"; DestDir: "{app}"; DestName: ".lyra-install"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"
@@ -107,7 +114,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}"
+; Файлы и подпапки, которые поставил установщик, удаляет сам деинсталлятор по своему журналу; саму папку — только если она опустела.
+Type: dirifempty; Name: "{app}"
 
 [Code]
 const
@@ -181,11 +189,80 @@ begin
   end;
 end;
 
-{ Закрыть Lyra перед заменой файлов и удалением. Сначала вежливо, затем принудительно. }
-procedure StopLyra;
+function IsLyraInstall(const Dir: String): Boolean;
+var
+  D: String;
+begin
+  D := AddBackslash(Dir);
+  Result := FileExists(D + '.lyra-install') or
+    (FileExists(D + 'Lyra.exe') and FileExists(D + 'unins000.exe') and FileExists(D + 'app\Lyra.cfg')); { установки до появления метки }
+end;
+
+function IsLyraOwnedApp: Boolean;
+begin
+  Result := IsLyraInstall(ExpandConstant('{app}'));
+end;
+
+function DirIsEmptyOrMissing(const Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := True;
+  if not DirExists(Dir) then Exit;
+  if FindFirst(AddBackslash(Dir) + '*', FindRec) then
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+      begin
+        Result := False;
+        Exit;
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+{ Безопасная папка установки. Своя прежняя установка — как есть; пустая папка с именем Lyra — как есть; иначе подпапка Lyra
+  (если она пуста, не существует или это прежняя установка). Пустая строка — безопасной папки нет, установку нужно отклонить. }
+function ResolveInstallDir(const Dir: String): String;
+var
+  D, Sub: String;
+begin
+  D := RemoveBackslashUnlessRoot(Dir);
+  Result := D;
+  if IsLyraInstall(D) then Exit;
+  if CompareText(ExtractFileName(D), 'Lyra') = 0 then
+  begin
+    if not DirIsEmptyOrMissing(D) then Result := '';
+    Exit;
+  end;
+  Sub := AddBackslash(D) + 'Lyra';
+  if IsLyraInstall(Sub) or DirIsEmptyOrMissing(Sub) then Result := Sub else Result := '';
+end;
+
+{ Закрыть Lyra перед заменой файлов и удалением: сначала просьба сохраниться и выйти (Lyra.exe --quit), потом несколько секунд ожидания,
+  и только после этого принудительное завершение. }
+function LyraRunning: Boolean;
 var
   Code: Integer;
 begin
+  Result := Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq {#AppExe}" /NH | find /I "{#AppExe}" >nul', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+procedure StopLyra(const Dir: String);
+var
+  Code, I: Integer;
+  Exe: String;
+begin
+  if not LyraRunning then Exit;
+  Exe := AddBackslash(Dir) + '{#AppExe}';
+  if FileExists(Exe) then Exec(Exe, '--quit', Dir, SW_HIDE, ewWaitUntilTerminated, Code);
+  for I := 1 to 20 do
+  begin
+    if not LyraRunning then Exit;
+    Sleep(500);
+  end;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(1500);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, Code);
@@ -193,25 +270,56 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Safe: String;
 begin
   Result := '';
-  if not PathUsableByLauncher(WizardDirValue) then
+  Safe := ResolveInstallDir(WizardDirValue);
+  if Safe = '' then
   begin
-    Result := DirNotAnsiText(WizardDirValue);
+    Result := FmtMessage(CustomMessage('DirForeign'), [WizardDirValue]);
     Exit;
   end;
-  StopLyra;
+  if CompareText(Safe, RemoveBackslashUnlessRoot(WizardDirValue)) <> 0 then
+  begin
+    { тихая установка в чужую папку: пробуем перейти в подпапку Lyra и проверяем, что {app} действительно сменился }
+    WizardForm.DirEdit.Text := Safe;
+    if CompareText(RemoveBackslashUnlessRoot(ExpandConstant('{app}')), Safe) <> 0 then
+    begin
+      Result := FmtMessage(CustomMessage('DirForeign'), [WizardDirValue]);
+      Exit;
+    end;
+  end;
+  if not PathUsableByLauncher(Safe) then
+  begin
+    Result := DirNotAnsiText(Safe);
+    Exit;
+  end;
+  StopLyra(Safe);
 end;
 
 { Папку программы нельзя совмещать с папкой данных: при удалении программы данные пропали бы вместе с ней. }
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  Dir: String;
+  Dir, Safe: String;
 begin
   Result := True;
   if CurPageID = wpSelectDir then
   begin
     Dir := WizardDirValue;
+    Safe := ResolveInstallDir(Dir);
+    if Safe = '' then
+    begin
+      MsgBox(FmtMessage(CustomMessage('DirForeign'), [Dir]), mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if CompareText(Safe, RemoveBackslashUnlessRoot(Dir)) <> 0 then
+    begin
+      MsgBox(FmtMessage(CustomMessage('DirAppended'), [Safe]), mbInformation, MB_OK);
+      WizardForm.DirEdit.Text := Safe;
+      Dir := Safe;
+    end;
     if not PathUsableByLauncher(Dir) then
     begin
       MsgBox(DirNotAnsiText(Dir), mbError, MB_OK);
@@ -229,7 +337,7 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := True;
-  StopLyra;
+  StopLyra(ExpandConstant('{app}'));
 end;
 
 { Удаление данных пользователя: в обычном режиме спрашиваем (по умолчанию «Нет»), в тихом — только с /REMOVEUSERDATA=1. }

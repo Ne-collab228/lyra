@@ -32,6 +32,8 @@ import kotlin.system.exitProcess
 fun main(args: Array<String>) {
     // проверка установленной копии без окна: см. SelfTest; вызывается установочным тестом на CI
     if ("--self-test" in args) exitProcess(SelfTest.run())
+    // просьба завершить работающую копию (установщик перед обновлением): до захвата блокировки единственного экземпляра
+    if ("--quit" in args) { com.volna.music.desktop.platform.requestRunningInstanceExit(AppPaths.dataDir); exitProcess(0) }
     AppLog.init(AppPaths.logsDir)
     // распаковка нативных библиотек FFmpeg — в папку данных приложения, а не в %TEMP%
     System.setProperty("org.bytedeco.javacpp.cachedir", java.io.File(AppPaths.dataDir.toFile(), "natives").absolutePath)
@@ -39,6 +41,7 @@ fun main(args: Array<String>) {
     AppLog.i("Lyra", "Запуск, версия ${com.volna.music.BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java ${System.getProperty("java.version")}")
 
     val instance = acquireSingleInstance(AppPaths.dataDir)
+    if (instance.isPrimary) com.volna.music.desktop.platform.cleanupLoginLeftovers(AppPaths.dataDir, AppLog.logger)
     if (!instance.isPrimary) {
         AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
         exitProcess(0)
@@ -97,6 +100,7 @@ fun main(args: Array<String>) {
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
             remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
+            LaunchedEffect(Unit) { instance.onExitRequest { WindowPrefs.save(WindowPrefs.of(state)); exitApplication() } }
             LaunchedEffect(Unit) { instance.onActivate { window.isMinimized = false; window.toFront(); window.requestFocus() } }
             LyraRoot(container, back)
         }

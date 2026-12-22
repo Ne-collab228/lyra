@@ -5,6 +5,7 @@
   Работает и на CI (windows-latest), и локально в Windows 11. Сценарии считаются отдельно:
     Ascii    — установка в обычную папку (этот вариант получает пользователь по умолчанию), полный цикл;
     Latin1   — символы вне ASCII, но в системной кодовой странице 1252 («C:\Café Lýra»): проверяет, что допустимые символы работают;
+    Foreign  — выбрана папка с чужими файлами (в том числе подпапки app и runtime): установка, обновление и удаление ничего чужого не трогают;
     Cyrillic — кириллица и пробелы («C:\Тест Лира\Lyra»). Если системная кодовая страница кириллицу не содержит (английская Windows),
                установщик ОБЯЗАН отказаться с понятным сообщением (лаунчер Java в такой папке не запускается); если содержит (русская Windows) — полный цикл.
   LOCALAPPDATA для запускаемых процессов подменяется на временную папку, поэтому настоящие данные Lyra не затрагиваются.
@@ -12,14 +13,14 @@
   код выхода, stdout и stderr, файлы hs_err, журнал приложения, записи журнала событий Windows.
 .PARAMETER Installer         Lyra-Setup-<версия>.exe
 .PARAMETER OutDir            Куда класть скриншоты и журналы
-.PARAMETER Scenario          Ascii, Latin1, Cyrillic или Both (все три, по умолчанию)
+.PARAMETER Scenario          Ascii, Latin1, Cyrillic, Foreign или Both (все, по умолчанию)
 .PARAMETER AliveSeconds      Сколько секунд программа должна непрерывно проработать с окном
 .PARAMETER AllowOldWindows   Только CI: передать установщику /ALLOWOLDWINDOWS=1 (windows-latest — это Windows Server)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Installer,
     [string]$OutDir = (Join-Path (Get-Location) 'smoke-out'),
-    [ValidateSet('Ascii', 'Latin1', 'Cyrillic', 'Both')][string]$Scenario = 'Both',
+    [ValidateSet('Ascii', 'Latin1', 'Cyrillic', 'Foreign', 'Both')][string]$Scenario = 'Both',
     [int]$AliveSeconds = 20,
     [switch]$AllowOldWindows
 )
@@ -271,7 +272,94 @@ function Run-Scenario([string]$name) {
     }
 }
 
+# Установка в папку с чужими файлами: ничего чужого не должно пострадать ни при установке, ни при обновлении, ни при удалении.
+function Run-Foreign {
+    $name = 'Foreign'
+    $failures = New-Object System.Collections.Generic.List[string]
+    function Fail($t)  { Write-Host "ОШИБКА [$name]: $t" -ForegroundColor Red; $failures.Add($t) }
+    function Check($ok, $t) { if ($ok) { Write-Host "ok: $t" } else { Fail $t } }
+    $out = Join-Path $OutDir 'foreign'
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('LyraForeign-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $games = Join-Path $root 'Games'
+    $games2 = Join-Path $root 'Games2\Lyra'
+    $files = @('keep.txt', 'app\foreign.txt', 'runtime\foreign.dll', 'sub\deep\x.txt')
+
+    function New-Foreign([string]$dir) {
+        foreach ($f in $files) { $p = Join-Path $dir $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; Set-Content -LiteralPath $p -Value "чужой файл $f" -Encoding UTF8 }
+    }
+    function Test-Foreign([string]$dir, [string]$what) {
+        foreach ($f in $files) {
+            $p = Join-Path $dir $f
+            Check ((Test-Path -LiteralPath $p) -and ((Get-Content -LiteralPath $p -Raw -Encoding UTF8) -match [regex]::Escape("чужой файл $f"))) "${what}: чужой файл $f цел"
+        }
+    }
+    function Install-To([string]$dir, [string]$tag) {
+        $log = Join-Path $out "installer-$tag.log"
+        $iargs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$dir`"", "/LOG=`"$log`"")
+        if ($AllowOldWindows) { $iargs += '/ALLOWOLDWINDOWS=1' }
+        return (Start-Process -FilePath $Installer -ArgumentList $iargs -Wait -PassThru).ExitCode
+    }
+    function Uninstall-From([string]$dir) {
+        $u = Join-Path $dir 'unins000.exe'
+        if (Test-Path -LiteralPath $u) { Start-Process -FilePath $u -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait | Out-Null; [void](Wait-Until { -not (Test-Path -LiteralPath $u) } 60) }
+    }
+
+    try {
+        Step "[$name] A. Установка в непустую чужую папку $games (имя не Lyra)"
+        New-Foreign $games
+        $code = Install-To $games 'a'
+        $inner = Join-Path $games 'Lyra'
+        if ($code -eq 0) {
+            Check (Test-Path -LiteralPath (Join-Path $inner 'Lyra.exe')) 'установщик перешёл в подпапку Lyra и поставил программу туда'
+            Check (Test-Path -LiteralPath (Join-Path $inner '.lyra-install')) 'в папке установки есть метка Lyra'
+            Check (-not (Test-Path -LiteralPath (Join-Path $games 'Lyra.exe'))) 'в чужую папку Lyra.exe не скопирована'
+        } else {
+            Write-Host "   установщик отказал (код $code): в тихом режиме подмена папки не удалась, это допустимо"
+            Check (-not (Test-Path -LiteralPath (Join-Path $games 'Lyra.exe'))) 'в чужую папку Lyra.exe не скопирована'
+        }
+        Test-Foreign $games 'после установки'
+
+        Step "[$name] B. Чужая непустая папка с именем Lyra: обязан отказать"
+        New-Foreign $games2
+        $code = Install-To $games2 'b'
+        Check ($code -ne 0) "установщик отказал (код $code)"
+        Check (-not (Test-Path -LiteralPath (Join-Path $games2 'Lyra.exe'))) 'Lyra.exe в чужую папку Lyra не скопирована'
+        Test-Foreign $games2 'после отказа'
+
+        if ($code -ne 0 -and (Test-Path -LiteralPath (Join-Path $inner 'Lyra.exe'))) {
+            Step "[$name] C. Обновление поверх существующей установки (опять выбрана чужая папка)"
+            $code2 = Install-To $games 'c'
+            Check ($code2 -eq 0) "обновление завершилось с кодом 0 (код $code2)"
+            Check (Test-Path -LiteralPath (Join-Path $inner 'Lyra.exe')) 'Lyra.exe на месте после обновления'
+            Test-Foreign $games 'после обновления'
+        } elseif (-not (Test-Path -LiteralPath (Join-Path $inner 'Lyra.exe'))) {
+            Step "[$name] C. Подпапка Lyra явно: установка, обновление"
+            $code2 = Install-To $inner 'c1'
+            Check ($code2 -eq 0) "установка в $inner завершилась кодом 0 (код $code2)"
+            $code3 = Install-To $inner 'c2'
+            Check ($code3 -eq 0) "обновление завершилось кодом 0 (код $code3)"
+            Test-Foreign $games 'после установки и обновления в подпапку'
+        }
+
+        Step "[$name] D. Удаление"
+        Uninstall-From $inner
+        Check (-not (Test-Path -LiteralPath (Join-Path $inner 'Lyra.exe'))) 'программа удалена'
+        Check (-not (Test-Path -LiteralPath $inner)) 'папка Lyra удалена (она была создана установщиком)'
+        Test-Foreign $games 'после удаления'
+        Test-Foreign $games2 'после удаления (вторая папка)'
+    }
+    catch { Fail "непредвиденная ошибка: $($_.Exception.Message)"; Write-Host $_.ScriptStackTrace }
+    finally {
+        Uninstall-From (Join-Path $games 'Lyra')
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($f in $failures) { $allFailures.Add("[$name] $f") }
+        if ($failures.Count -eq 0) { Write-Host "`n[$name] все проверки пройдены" -ForegroundColor Green } else { Write-Host "`n[$name] провалено проверок: $($failures.Count)" -ForegroundColor Red }
+    }
+}
+
 if ($Scenario -in 'Ascii', 'Both')    { Run-Scenario 'Ascii' }
+if ($Scenario -in 'Foreign', 'Both')  { Run-Foreign }
 if ($Scenario -in 'Latin1', 'Both')   { Run-Scenario 'Latin1' }
 if ($Scenario -in 'Cyrillic', 'Both') { Run-Scenario 'Cyrillic' }
 

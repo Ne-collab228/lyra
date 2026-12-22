@@ -72,6 +72,13 @@ jobs:
         shell: pwsh
         run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Ascii
 
+      # установка, обновление и удаление не должны трогать чужие файлы в выбранной папке
+      - name: Проверка установки, чужие файлы в папке
+        id: smoke_foreign
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -AllowOldWindows -SmokeScenario Foreign
+
       # символы вне ASCII, но в системной кодовой странице: доказывает, что дело именно в непредставимых символах
       - name: Проверка установки, символы кодовой страницы 1252
         id: smoke_latin1
