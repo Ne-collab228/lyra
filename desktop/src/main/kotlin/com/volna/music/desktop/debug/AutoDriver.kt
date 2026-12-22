@@ -11,7 +11,8 @@ import javax.imageio.ImageIO
 
 /**
  * Только для проверок на CI/в контейнере: если задано `-Dlyra.driver=<файл сценария>`, выполняет команды из файла
- * (click X Y, key NAME, type TEXT, wait MS, shot PATH) через java.awt.Robot. В обычном запуске не используется.
+ * через java.awt.Robot. Команды: wait MS, move X Y, click X Y, rclick X Y, dclick X Y, wheel X Y N (N>0 вниз),
+ * drag X1 Y1 X2 Y2, key NAME (или сочетание ctrl+f, shift+tab, alt+left), type TEXT, shot PATH. В обычном запуске не используется.
  */
 object AutoDriver {
     fun startIfRequested() {
@@ -28,9 +29,33 @@ object AutoDriver {
                             robot.mouseMove(p[1].toInt(), p[2].toInt()); Thread.sleep(150)
                             robot.mousePress(InputEvent.BUTTON1_DOWN_MASK); Thread.sleep(60); robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
                         }
+                        "rclick" -> {
+                            robot.mouseMove(p[1].toInt(), p[2].toInt()); Thread.sleep(150)
+                            robot.mousePress(InputEvent.BUTTON3_DOWN_MASK); Thread.sleep(60); robot.mouseRelease(InputEvent.BUTTON3_DOWN_MASK)
+                        }
+                        "dclick" -> {
+                            robot.mouseMove(p[1].toInt(), p[2].toInt()); Thread.sleep(150)
+                            repeat(2) { robot.mousePress(InputEvent.BUTTON1_DOWN_MASK); Thread.sleep(40); robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK); Thread.sleep(60) }
+                        }
+                        "wheel" -> {
+                            val q = line.trim().split(" ")
+                            robot.mouseMove(q[1].toInt(), q[2].toInt()); Thread.sleep(150)
+                            robot.mouseWheel(q[3].toInt())
+                        }
+                        "drag" -> {
+                            val q = line.trim().split(" ").drop(1).map { it.toInt() }
+                            robot.mouseMove(q[0], q[1]); Thread.sleep(200)
+                            robot.mousePress(InputEvent.BUTTON1_DOWN_MASK); Thread.sleep(150)
+                            val steps = 20
+                            for (i in 1..steps) { robot.mouseMove(q[0] + (q[2] - q[0]) * i / steps, q[1] + (q[3] - q[1]) * i / steps); Thread.sleep(30) }
+                            Thread.sleep(150); robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK)
+                        }
                         "key" -> {
-                            val code = KeyEvent::class.java.getField("VK_" + p[1].uppercase()).getInt(null)
-                            robot.keyPress(code); Thread.sleep(40); robot.keyRelease(code)
+                            val parts = p[1].split("+")
+                            val codes = parts.map { KeyEvent::class.java.getField("VK_" + it.uppercase()).getInt(null) }
+                            codes.forEach { robot.keyPress(it); Thread.sleep(30) }
+                            Thread.sleep(40)
+                            codes.reversed().forEach { robot.keyRelease(it); Thread.sleep(20) }
                         }
                         "type" -> p[1].let { _ ->
                             val text = line.trim().removePrefix("type ")
