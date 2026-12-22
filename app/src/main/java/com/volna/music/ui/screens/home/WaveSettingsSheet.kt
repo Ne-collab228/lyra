@@ -50,13 +50,7 @@ fun WaveSettingsSheet(
     onApply: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = state,
-        containerColor = com.volna.music.ui.theme.sheetContainerColor,
-        shape = SheetShape,
-    ) {
+    com.volna.music.ui.components.AppSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
         WaveSettingsContent(settings, onChange, onReset, onApply, Modifier.fillMaxWidth())
     }
 }

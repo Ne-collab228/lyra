@@ -516,7 +516,7 @@ fun StatsEmpty(anyData: Boolean, reveal: State<Float>, modifier: Modifier = Modi
         Spacer(Modifier.height(8.dp))
         Text(
             if (anyData) "Выберите другой период или включите что-нибудь — всё, что играет, учитывается сразу."
-            else "Просто слушайте: часы, любимые исполнители и треки, итоги «Моей волны» начнут копиться с первой песни. Учёт идёт на телефоне — без входа в аккаунт и без интернета.",
+            else "Просто слушайте: часы, любимые исполнители и треки, итоги «Моей волны» начнут копиться с первой песни. Учёт идёт ${com.volna.music.ui.LocalDeviceWords.current.on} — без входа в аккаунт и без интернета.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
     }

@@ -205,6 +205,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
         LocalNavigator provides navigator,
         LocalChromeBottomPadding provides 36.dp,
         com.volna.music.ui.LocalDesktopUi provides true,
+        com.volna.music.ui.LocalDeviceWords provides com.volna.music.ui.DeviceWords("на этом компьютере", "на компьютере"),
         com.volna.music.ui.LocalSearchFocusRequest provides searchFocus,
         LocalReselectTick provides nav.reselectTick,
         LocalCoverAccent provides coverAccent,
@@ -212,9 +213,16 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
         com.volna.music.ui.screens.wave.LocalWaveLogoFit provides true,
         com.volna.music.ui.screens.wave.LocalWaveLevelsOverride provides DebugWave.levels,
     ) {
-        Box(Modifier.fillMaxSize().onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.input.pointer.PointerEventPass.Initial) { e ->
-            if (e.buttons.isBackPressed) back.dispatch()
-        }) {
+        Box(
+            Modifier.fillMaxSize()
+                .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.input.pointer.PointerEventPass.Initial) { e ->
+                    e.changes.firstOrNull()?.position?.let { com.volna.music.ui.components.DesktopPointer.x = it.x.toInt(); com.volna.music.ui.components.DesktopPointer.y = it.y.toInt() }
+                    if (e.buttons.isBackPressed) back.dispatch()
+                }
+                .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Move, androidx.compose.ui.input.pointer.PointerEventPass.Initial) { e ->
+                    e.changes.firstOrNull()?.position?.let { com.volna.music.ui.components.DesktopPointer.x = it.x.toInt(); com.volna.music.ui.components.DesktopPointer.y = it.y.toInt() }
+                },
+        ) {
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
                 if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
@@ -307,7 +315,7 @@ private fun Screen(k: ScreenKey, nav: AppNavState) {
         null -> when (k.tab) {
             Tab.Home -> HomeScreen()
             Tab.Search -> SearchScreen()
-            Tab.Collection -> CollectionScreen()
+            Tab.Collection -> Capped(1100) { CollectionScreen() }
             Tab.Profile -> DesktopSettingsScreen()
         }
         is Route.Artist -> ArtistScreen(r.id)
@@ -315,7 +323,7 @@ private fun Screen(k: ScreenKey, nav: AppNavState) {
         is Route.Playlist -> PlaylistScreen(r.id)
         is Route.Browse -> BrowseScreen(r.browseId, r.params, r.title)
         Route.Liked -> LikedScreen()
-        Route.Stats -> com.volna.music.ui.screens.stats.StatsScreen()
+        Route.Stats -> Capped(1100) { com.volna.music.ui.screens.stats.StatsScreen() }
         Route.Wave -> com.volna.music.ui.screens.wave.WaveScreen()
         Route.Login -> LoginScreen(onDone = { nav.back() }, modifier = Modifier.fillMaxSize())
         Route.Diagnostics -> LogScreen(onBack = { nav.back() })
@@ -353,3 +361,11 @@ private fun Modifier.bottomFade(height: androidx.compose.ui.unit.Dp): Modifier =
                 blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
             )
         }
+
+/** Экраны-списки (статистика, коллекция) не растягиваются на весь широкий монитор: колонка по центру. */
+@Composable
+private fun Capped(maxWidthDp: Int, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = maxWidthDp.dp).fillMaxSize()) { content() }
+    }
+}

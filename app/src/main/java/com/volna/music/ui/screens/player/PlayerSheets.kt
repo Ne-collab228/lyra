@@ -97,11 +97,7 @@ fun QueueSheet(
     onShake: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
-    ) {
+    com.volna.music.ui.components.AppSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
         QueueSheetContent(ui, onPlay, onRemove, onMove, onShake)
     }
 }
@@ -269,10 +265,9 @@ fun LyricsSheet(
 ) {
     val palette = rememberCoverPalette(ui.track?.thumbnailUrl, ui.track?.title ?: "volna")
     val bg = palette.dominant.toBackgroundTone(0.13f, 0.5f)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg, shape = SheetShape,
+    com.volna.music.ui.components.AppSheet(
+        onDismissRequest = onDismiss, skipPartiallyExpanded = true,
+        containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg,
     ) {
         LyricsSheetContent(ui, lyrics, onSeek, onRetry)
     }

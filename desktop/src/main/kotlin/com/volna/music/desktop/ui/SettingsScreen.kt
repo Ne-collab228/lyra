@@ -26,6 +26,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
+import com.volna.music.ui.components.title
+import com.volna.music.ui.components.hint
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +75,7 @@ fun DesktopSettingsScreen() {
 
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
-            ScreenTitle("Настройки")
+            Text("Настройки", style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
             Group("Аккаунт") {
                 when (val a = ui.auth) {
                     is AuthState.LoggedIn -> {
@@ -93,7 +96,7 @@ fun DesktopSettingsScreen() {
                 Divider()
                 Switch2("Не смешивать треки одного альбома", "Умный режим: соседние треки альбома играют без наложения", s.crossfadeSkipSameAlbum) { v -> vm.update { it.copy(crossfadeSkipSameAlbum = v) } }
                 Divider()
-                Row2("Качество потока", s.streamQualityWifi.name.lowercase().replaceFirstChar { it.uppercase() }) {
+                Row2("Качество потока", s.streamQualityWifi.title) {
                     OutlinedButton(onClick = { dialog = "quality" }) { Text("Изменить") }
                 }
             }
@@ -149,7 +152,7 @@ fun DesktopSettingsScreen() {
             vm.update { a -> a.copy(crossfadeSeconds = it) }; dialog = null
         }) { dialog = null }
         "quality" -> Choice(
-            "Качество потока", com.volna.music.domain.model.AudioQuality.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.streamQualityWifi,
+            "Качество потока", com.volna.music.domain.model.AudioQuality.entries.map { it to "${it.title} — ${it.hint}" }, s.streamQualityWifi,
             { q -> vm.update { a -> a.copy(streamQualityWifi = q, streamQualityMobile = q) }; dialog = null },
         ) { dialog = null }
         "output" -> Choice("Устройство вывода", listOf<Pair<String?, String>>(null to "Как в Windows (по умолчанию)") + outputs.map { it.id to it.name }, output, {

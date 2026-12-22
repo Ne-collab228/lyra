@@ -38,11 +38,7 @@ import com.volna.music.ui.theme.SheetShape
 fun ArtistPickerHost(coordinator: UiCoordinator) {
     val artists by coordinator.artistPicker.collectAsStateWithLifecycle()
     artists?.let { list ->
-        ModalBottomSheet(
-            onDismissRequest = coordinator::dismissArtistPicker,
-            sheetState = rememberModalBottomSheetState(),
-            containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
-        ) {
+        AppSheet(onDismissRequest = coordinator::dismissArtistPicker) {
             ArtistPickerContent(list) { a ->
                 coordinator.dismissArtistPicker()
                 coordinator.navigate(Route.Artist(a.id!!))

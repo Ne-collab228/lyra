@@ -19,3 +19,7 @@ val LocalCardWidth = androidx.compose.runtime.staticCompositionLocalOf { android
 /** Запрос «поставить курсор в поле поиска» (Ctrl+F на desktop). Экран поиска забирает запрос и сбрасывает [pending]. */
 class SearchFocusRequest { var pending by androidx.compose.runtime.mutableStateOf(false) }
 val LocalSearchFocusRequest = androidx.compose.runtime.staticCompositionLocalOf<SearchFocusRequest?> { null }
+
+/** Слова про устройство, на котором работает приложение: на телефоне «телефон», на desktop «компьютер». */
+class DeviceWords(val onThis: String = "на этом телефоне", val on: String = "на телефоне")
+val LocalDeviceWords = androidx.compose.runtime.staticCompositionLocalOf { DeviceWords() }
