@@ -153,10 +153,7 @@ class QueueSnapshotStore(private val file: File, private val json: Json) {
     @Synchronized
     fun save(snapshot: QueueSnapshot) {
         runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(json.encodeToString(QueueSnapshot.serializer(), snapshot))
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+            com.volna.music.util.writeFileAtomically(file, json.encodeToString(QueueSnapshot.serializer(), snapshot).toByteArray(Charsets.UTF_8))
         }
     }
 

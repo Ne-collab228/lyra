@@ -86,7 +86,9 @@ fun track(id: String, file: File, gainDb: Float = 0f, durationMs: Long? = null, 
 }
 
 /** Приёмник для тестов: записывает PCM, ускоренное время ([speed] x реального), «аппаратная» очередь [latency] кадров. */
-internal class TestSink(private val speed: Double = 20.0, override val latencyFrames: Int = 3360, private val failAtFrame: Long = -1) : AudioSink {
+internal class TestSink(private val speed: Double = 20.0, override val latencyFrames: Int = 3360, failAt: Long = -1) : AudioSink {
+    @Volatile private var failAtFrame = failAt
+    fun failAtFrame(n: Long) { failAtFrame = n }
     private var data = FloatArray(48_000 * 2 * 60)
     @Volatile var frames = 0L; private set
     @Volatile var started = false; private set
@@ -178,3 +180,16 @@ fun zeroCrossFreq(x: FloatArray, from: Int, len: Int, rate: Int = 48_000): Doubl
 }
 
 @Suppress("unused") private val keep = sin(0.0)
+
+/** Фабрика, у которой устройство «пропадает»: пока [available] == false, create() бросает исключение. */
+internal class FlakySinkFactory(var speed: Double = 10.0) : SinkFactory {
+    @Volatile var available = true
+    val creates = java.util.concurrent.atomic.AtomicInteger()
+    val sinks = java.util.concurrent.CopyOnWriteArrayList<TestSink>()
+    override fun outputs() = listOf(OutputDevice("test", "Тест", true))
+    override fun create(deviceId: String?): AudioSink {
+        creates.incrementAndGet()
+        if (!available) throw IllegalStateException("нет устройства")
+        return TestSink(speed, 3360, -1).also { sinks += it }
+    }
+}

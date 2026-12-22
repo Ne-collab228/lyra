@@ -166,4 +166,67 @@ class DataFilesTest {
         assertEquals(100, p.volumePercent); assertTrue(p.normalize)
         assertTrue(tmp.root.list()!!.any { it.startsWith("desktop-prefs.json.corrupt-") })
     }
+
+    // ───────── устойчивость форматов и параллельная запись ─────────
+
+    @Test fun parallelWritersToOneFileNeverCorruptItOrLeaveTemps() {
+        val f = File(tmp.root, "shared.json")
+        val errors = java.util.concurrent.atomic.AtomicInteger()
+        val threads = (1..8).map { n ->
+            Thread { repeat(60) { i -> try { SafeFiles.writeAtomic(f, "{\"w\":$n,\"i\":$i,\"pad\":\"${"x".repeat(2000)}\"}") } catch (e: Exception) { errors.incrementAndGet() } } }
+        }
+        threads.forEach { it.start() }
+        // читатель всегда видит целый JSON
+        var bad = 0
+        while (threads.any { it.isAlive }) { if (f.exists()) { val t = runCatching { f.readText() }.getOrNull(); if (t != null && !t.endsWith("}")) bad++ } }
+        threads.forEach { it.join() }
+        assertEquals(0, errors.get()); assertEquals(0, bad)
+        assertEquals(emptyList<String>(), tmp.root.list()!!.filter { it.endsWith(".tmp") })
+    }
+
+    @Test fun statsFileFromAnotherVersionIsNotQuarantined() {
+        val f = File(tmp.root, "stats.json")
+        f.writeText("""{"formatVersion":7,"future":{"a":1},"listens":[
+            {"id":"x1","videoId":"v1","title":"Новое","startedAt":5,"playedMs":31000,"counted":true,"newField":[1,2],"outcome":"COMPLETED"},
+            {"id":"broken","startedAt":"не число"},
+            {"id":"old1"}],
+            "waveEvents":[{"at":1,"type":"SKIP","videoId":"v1","extra":true}],"artistsSeen":[{"artistKey":"k","name":"N"}]}""")
+        FileStatsDao(f, log).use { d ->
+            val all = runBlocking { d.allListens() }
+            assertEquals(listOf("old1", "x1"), all.map { it.id }.sorted())
+            assertEquals(31000L, all.first { it.id == "x1" }.playedMs)
+            assertEquals(1, runBlocking { d.allWaveEvents() }.size)
+        }
+        assertTrue(logs.none { it.contains("повреждён") })
+        assertTrue(f.parentFile.list()!!.none { it.contains("corrupt") })
+    }
+
+    @Test fun statsFileIsRewrittenLessOftenAsItGrows() {
+        val f = File(tmp.root, "stats.json")
+        FileStatsDao(f, log, saveDelayMs = 50).use { d ->
+            runBlocking { repeat(2000) { d.upsertListen(listen("g$it")) } }
+            d.flush()
+            assertTrue("размер ${f.length()}", f.length() > 200_000)
+            val before = f.lastModified()
+            runBlocking { d.upsertListen(listen("late")) }
+            Thread.sleep(400) // при маленьком файле записали бы уже через 50 мс; большой ждёт дольше
+            assertEquals("большой файл не переписывается каждые 50 мс", before, f.lastModified())
+        }
+        FileStatsDao(f, log).use { assertEquals(2001, runBlocking { it.allListens() }.size) } // close() записал всё
+    }
+
+    @Test fun waveFileWithUnknownAndMissingFieldsKeepsTheRestOfTheProfile() {
+        val f = File(tmp.root, "wave.json")
+        f.writeText("""{"futureThing":1,"kv":{"k":"v"},
+            "cells":[{"key":"c","bucket":2,"pos":1.5,"extra":"?"},{"bucket":"плохой"}],
+            "artists":[{"id":"a","name":"Имя"}],"events":[{"v":"vid","at":9,"t":"SKIP","s":"s1","src":"WAVE"}],
+            "metas":[{"artistKey":"x"}]}""")
+        FileWaveStore(f, log).use { s ->
+            val p = runBlocking { s.loadProfile() }
+            assertEquals(1, p.cells.size); assertEquals(1.5, p.cells[CellKey("c", 2)]!!.pos, 0.0)
+            assertEquals("Имя", p.artists["a"]!!.name)
+            assertEquals("v", runBlocking { s.getKv("k") })
+        }
+        assertTrue(f.parentFile.list()!!.none { it.contains("corrupt") })
+    }
 }

@@ -52,12 +52,7 @@ class SessionStore(private val file: File, private val box: SecretBox, private v
 
     @Synchronized
     fun save(s: StoredSession) {
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeBytes(box.encrypt(json.encodeToString(StoredSession.serializer(), s).toByteArray(Charsets.UTF_8)))
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            check(tmp.renameTo(file)) { "cannot write session" }
-        }
+        com.volna.music.util.writeFileAtomically(file, box.encrypt(json.encodeToString(StoredSession.serializer(), s).toByteArray(Charsets.UTF_8)))
     }
 
     @Synchronized
