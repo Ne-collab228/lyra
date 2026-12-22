@@ -194,6 +194,19 @@ class EngineTest {
         assertEquals(1300.0, zeroCrossFreq(m, m.size - 24_000 - 2400, 24_000), 6.0)
     }
 
+    @Test fun playOfThePreparedNextTrackReusesItsOpenDecoder() {
+        val opens = java.util.concurrent.atomic.AtomicInteger()
+        val f = Media.sine(1000, 10.0, "webm")
+        engine.play(track("a", Media.sine(440, 20.0, "webm")))
+        engine.setNext(track("b", f, onOpen = { opens.incrementAndGet() }))
+        waitUntil(what = "b открыт и прогрет") { opens.get() == 1 }
+        Thread.sleep(150)
+        engine.play(track("b", f, onOpen = { opens.incrementAndGet() }))
+        waitUntil(what = "b звучит") { events.any { it is EngineEvent.Started && it.trackId == "b" } }
+        assertEquals("второй раз источник не открывали", 1, opens.get())
+        waitUntil(what = "state b") { engine.state.value.trackId == "b" }
+    }
+
     @Test fun manualCrossfadeStartsFromWhateverIsAudible() {
         engine.play(track("a", Media.sine(440, 10.0, "webm")))
         waitUntil(what = "играет") { engine.state.value.positionMs > 500 }

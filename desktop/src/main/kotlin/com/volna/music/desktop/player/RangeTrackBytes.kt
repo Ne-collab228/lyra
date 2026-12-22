@@ -8,9 +8,12 @@ import com.volna.music.player.source.RangeSourceRefresher
 import okhttp3.Call
 import java.io.IOException
 
+/** Ссылку обновили, но формат (itag) теперь другой: продолжить тот же файл нельзя, трек надо открыть заново с той же позиции. */
+class StreamChangedException(message: String) : IOException(message)
+
 /**
  * Байты потока для аудио-движка: произвольный доступ поверх общего [ChunkedRangeReader] (Range-куски, обновление ссылки
- * на 403/410, повтор при обрыве). Первый кусок маленький (быстрый старт), следующие — по ~20 секунд звука, как в Android.
+ * на 403/410, повтор при обрыве). Первый кусок маленький (~4 с звука, быстрый старт), следующие — по ~20 секунд звука, как в Android.
  */
 class RangeTrackBytes(
     client: Call.Factory,
@@ -23,8 +26,8 @@ class RangeTrackBytes(
         initial = RangeSource(info.url, info.requestHeaders, info.contentLength, info.chunkSize, info.expiresAtMs),
         refresher = refresher,
         chunkSizeFor = { i ->
-            val seconds = if (i == 0) 6 else 20
-            val floor = if (i == 0) 128L * 1024 else 256L * 1024
+            val seconds = if (i == 0) 4 else 20
+            val floor = if (i == 0) 80L * 1024 else 256L * 1024
             (bytesPerSecond * seconds).coerceAtLeast(floor).coerceAtMost(info.chunkSize)
         },
     )
@@ -45,6 +48,9 @@ class RangeTrackBytes(
             pos = -1L
             if (closed) throw IOException("Источник закрыт", e)
             throw e
+        } finally {
+            // close() мог прийти из другого потока посреди запроса: ответ, полученный уже после него, нельзя оставлять открытым
+            if (closed) reader.close()
         }
     }
 

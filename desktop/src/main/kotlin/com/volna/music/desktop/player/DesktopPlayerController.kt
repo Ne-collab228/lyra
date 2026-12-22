@@ -1,5 +1,6 @@
 package com.volna.music.desktop.player
 
+import com.volna.music.data.likes.LikeStateStore
 import com.volna.music.data.likes.LikeStatusResolver
 import com.volna.music.desktop.audio.AudioEngine
 import com.volna.music.desktop.audio.EngineEvent
@@ -22,6 +23,7 @@ import com.volna.music.domain.StreamTech
 import com.volna.music.domain.WaveEngine
 import com.volna.music.domain.WaveSeed
 import com.volna.music.domain.WaveSettings
+import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Track
 import com.volna.music.data.stats.ListenSink
 import com.volna.music.player.CrossfadePlanner
@@ -30,6 +32,8 @@ import com.volna.music.player.PlaybackTracker
 import com.volna.music.player.QueueSnapshot
 import com.volna.music.player.QueueSnapshotStore
 import com.volna.music.player.SleepTimer
+import com.volna.music.player.SleepTimerState
+import kotlin.math.min
 import com.volna.music.player.StreamQualityPolicy
 import com.volna.music.player.WaveFeeder
 import com.volna.music.player.WaveQueue
@@ -47,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -74,7 +79,23 @@ class DesktopPlayerController(
     private val snapshots: QueueSnapshotStore?,
     appScope: CoroutineScope,
     private val log: (String) -> Unit = AppLog.logger,
+    /** Единый источник правды об оценках: дизлайк убирает трек из очереди и пропускает его. */
+    private val likes: LikeStateStore? = null,
+    /** Громкость изменилась (для сохранения между запусками). */
+    private val onVolumeChanged: (Float) -> Unit = {},
+    private val tuning: Tuning = Tuning(),
 ) : PlayerController, AutoCloseable {
+    /** Пороги сторожа и прогрева; в тестах уменьшаются. */
+    class Tuning(
+        val tickMs: Long = 1_000L,
+        /** Буферизация/нет движения позиции дольше этого — считаем, что поток завис, и открываем трек заново. */
+        val stallMs: Long = 15_000L,
+        /** Получение ссылки на поток не должно длиться дольше. */
+        val resolveStallMs: Long = 30_000L,
+        val retryDelayMs: Long = 600L,
+        val prefetchAhead: Int = 3,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val queue = PlayQueue()
     private val _state = MutableStateFlow(PlayerState())
@@ -97,6 +118,18 @@ class DesktopPlayerController(
     private var restoredPositionMs = 0L
     private var streamTech: StreamTech? = null
     private var audioOutput: AudioOutput? = null
+
+    /** Последняя известная позиция текущего трека: с неё трек открывается заново после сбоя. */
+    private var lastPositionMs = 0L
+    private var lastProgressAt = System.nanoTime()
+    private var lastProgressPos = -1L
+    private var loadingSince = 0L
+    private var attemptsFor: String? = null
+    private var attempts = 0
+    /** Треки, у которых при обновлении ссылки сменился формат (itag): их надо открыть заново с той же позиции. */
+    private val streamChanged = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var prefetchJob: Job? = null
+    private var recoverJob: Job? = null
 
     private var startJob: Job? = null
     private var nextJob: Job? = null
@@ -127,6 +160,9 @@ class DesktopPlayerController(
         scope.launch { engine.events.collect { onEngineEvent(it) } }
         scope.launch { sleepTimer.fired.collect { pauseNow() } }
         scope.launch { bus.events.collect { onBusEvent(it) } }
+        likes?.let { store -> scope.launch { var prev = store.statuses.value; store.statuses.collect { cur -> onLikeStatuses(prev, cur); prev = cur } } }
+        scope.launch { var prev: SleepTimerState? = null; sleepTimer.state.collect { st -> onSleepState(prev, st); prev = st } }
+        scope.launch { while (isActive) { delay(tuning.tickMs); runCatching { watchdog() } } }
         scope.launch { refreshOutput(); restore() }
     }
 
@@ -159,15 +195,28 @@ class DesktopPlayerController(
 
     override fun togglePlayPause() { scope.launch {
         if (queue.isEmpty) return@launch
+        togglePlayPauseNow(forcePlay = false)
+    } }
+
+    /** Продолжить/начать (медиа-клавиши): не переключает, если уже играет. */
+    fun play() { scope.launch {
+        if (queue.isEmpty) return@launch
+        if (!wantPlay || engine.state.value.status == EngineStatus.PAUSED || engineId != queue.current?.videoId) togglePlayPauseNow(forcePlay = true)
+    } }
+
+    /** Пауза (медиа-клавиши): не переключает, если уже на паузе. */
+    fun pause() { scope.launch { if (wantPlay) pauseNow() } }
+
+    private fun togglePlayPauseNow(forcePlay: Boolean) {
         error = null
         val e = engine.state.value
         when {
             engineId != queue.current?.videoId -> { wantPlay = true; startCurrent(restoredPositionMs) }
-            wantPlay && e.status != EngineStatus.ENDED -> pauseNow()
+            wantPlay && !forcePlay && e.status != EngineStatus.ENDED -> pauseNow()
             e.status == EngineStatus.ENDED || e.status == EngineStatus.IDLE -> { wantPlay = true; startCurrent(0) }
             else -> { wantPlay = true; engine.resume(); publish() }
         }
-    } }
+    }
 
     private fun pauseNow() {
         wantPlay = false
@@ -187,8 +236,9 @@ class DesktopPlayerController(
             if (engine.state.value.status == EngineStatus.PAUSED) engine.resume()
             publish()
         } else {
+            val fade = manualFadeMs()
             leave(LeaveKind.SILENT)
-            if (queue.stepBack()) { wantPlay = true; startCurrent(0) }
+            if (queue.stepBack()) { wantPlay = true; startCurrent(0, fade) }
         }
     } }
 
@@ -200,8 +250,9 @@ class DesktopPlayerController(
 
     override fun skipToIndex(index: Int) { scope.launch {
         if (index !in queue.tracks.indices) return@launch
+        val fade = manualFadeMs()
         leave(LeaveKind.SKIPPED)
-        if (queue.moveTo(index)) { wantPlay = true; error = null; startCurrent(0) }
+        if (queue.moveTo(index)) { wantPlay = true; error = null; startCurrent(0, fade) }
     } }
 
     override fun playNext(track: Track) { scope.launch {
@@ -251,6 +302,7 @@ class DesktopPlayerController(
         val volume = v.coerceIn(0f, 1f)
         _volume.value = volume
         engine.setVolume(volume)
+        runCatching { onVolumeChanged(volume) }
     }
 
     fun refreshOutputs() { scope.launch { refreshOutput(); publish() } }
@@ -301,23 +353,30 @@ class DesktopPlayerController(
     }
 
     /** Запустить текущий трек очереди с [startMs]. */
-    private fun startCurrent(startMs: Long) {
+    private fun startCurrent(startMs: Long, fadeMs: Int = 0, retry: Boolean = false) {
         val t = queue.current ?: return
-        startJob?.cancel(); nextJob?.cancel()
+        startJob?.cancel(); nextJob?.cancel(); recoverJob?.cancel()
+        if (!retry) { attemptsFor = null; attempts = 0 }
         armedNextId = null
+        loadingSince = System.nanoTime()
+        lastPositionMs = startMs
+        lastProgressAt = System.nanoTime(); lastProgressPos = -1
         currentStarted = false
         loading = true
         streamTech = null
         restoredPositionMs = startMs
-        tracker.trackSelected(t, source)
+        if (!retry || tracker.currentTrack?.videoId != t.videoId) tracker.trackSelected(t, source)
         likeResolver?.ensure(t.videoId)
         publish()
+        val clickAt = System.nanoTime()
+        startTrace = StartTrace(t.videoId, clickAt)
         startJob = scope.launch {
             try {
                 val et = buildEngineTrack(t)
+                startTrace?.takeIf { it.id == t.videoId }?.resolvedAt = System.nanoTime()
                 loading = false
                 engineId = t.videoId
-                engine.play(et, startMs, 0)
+                engine.play(et, startMs, fadeMs)
                 if (!wantPlay) engine.pause()
                 publish()
                 armNext()
@@ -345,7 +404,11 @@ class DesktopPlayerController(
             resolver.invalidate(id)
             val fresh = try { runBlocking { resolver.resolve(id, quality) } } catch (e: Exception) { throw IOException(e.message, e) }
             log("обновление ссылки: itag ${info.itag}→${fresh.itag}, клиент ${info.client}→${fresh.client}, оставалось ${(info.expiresAtMs - System.currentTimeMillis()) / 1000} с")
-            if (fresh.itag != info.itag) throw IOException("После обновления ссылки сменился itag")
+            if (fresh.itag != info.itag) {
+                // другой формат = другой файл: этот поток продолжить нельзя, контроллер откроет трек заново с той же позиции
+                streamChanged.add(id)
+                throw StreamChangedException("После обновления ссылки сменился itag (${info.itag}→${fresh.itag})")
+            }
             RangeSource(fresh.url, fresh.requestHeaders, fresh.contentLength, fresh.chunkSize, fresh.expiresAtMs)
         }
         val gain = info.loudnessDb?.let { minOf(0f, -it) } ?: 0f // YouTube только приглушает громкие треки
@@ -356,6 +419,8 @@ class DesktopPlayerController(
     private fun armNext() {
         nextJob?.cancel()
         val cur = queue.current ?: return
+        prefetchAhead()
+        if (sleepTimer.state.value == SleepTimerState.EndOfTrack) { armedNextId = null; return } // после этого трека надо остановиться
         val next = queue.peekNext(auto = true)
         if (next == null) {
             armedNextId = null
@@ -377,6 +442,40 @@ class DesktopPlayerController(
                 log("следующий трек не готов (${e.javaClass.simpleName}): переход выполнит контроллер")
             }
         }
+    }
+
+    /** Заранее получить ссылки на потоки ближайших треков очереди (кроме подготавливаемого движку), чтобы переход был мгновенным. */
+    private fun prefetchAhead() {
+        if (tuning.prefetchAhead <= 0) return
+        // ближайший (next) готовится движку отдельно и уже резолвится; здесь — те, что идут за ним
+        val ids = queue.upcoming(tuning.prefetchAhead + 1).drop(1).map { it.videoId }.distinct()
+        if (ids.isEmpty()) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            val quality = StreamQualityPolicy.pick(settings.settings.value, network.isWifi.value)
+            for (id in ids) {
+                try { resolver.prefetch(id, quality) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /** Подсказка от интерфейса (наведение/нажатие на трек): получить ссылку на поток до самого клика. */
+    fun prepare(videoId: String) {
+        scope.launch(Dispatchers.IO) {
+            val quality = StreamQualityPolicy.pick(settings.settings.value, network.isWifi.value)
+            try { resolver.prefetch(videoId, quality) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        }
+    }
+
+    /** Длительность кроссфейда для ручной смены трека (по настройкам; 0 — без него: пауза, буферизация, короткий остаток). */
+    private fun manualFadeMs(): Int {
+        val sec = settings.settings.value.crossfadeSeconds
+        val e = engine.state.value
+        if (sec <= 0 || !wantPlay || loading || engineId == null || engineId != queue.current?.videoId) return 0
+        if (e.trackId != engineId || e.status != EngineStatus.PLAYING) return 0
+        val remaining = e.durationMs?.takeIf { it > 0 }?.let { it - e.positionMs } ?: Long.MAX_VALUE
+        val fade = minOf(sec * 1000L, MANUAL_MAX_FADE_MS, remaining)
+        return if (fade >= CrossfadePlanner.MIN_FADE_MS) fade.toInt() else 0
     }
 
     private fun rearmNext() {
@@ -403,11 +502,12 @@ class DesktopPlayerController(
                 if (!ok || queue.nextIndex(false) == null) return
             } else return
         }
+        val fade = if (instant) 0 else manualFadeMs()
         leave(kind)
         if (instant) engine.stop()
         if (queue.advance(auto = false)) {
             wantPlay = true; error = null
-            startCurrent(0)
+            startCurrent(0, fade)
             if (isWave()) { queue.trimHistory(WAVE_HISTORY); feeder.refill() }
         }
     }
@@ -425,6 +525,10 @@ class DesktopPlayerController(
                 else -> {}
             }
             tracker.progress(e.positionMs)
+            if (e.status == EngineStatus.PLAYING || e.status == EngineStatus.BUFFERING || e.status == EngineStatus.PAUSED) {
+                if (e.positionMs != lastProgressPos || e.status == EngineStatus.PAUSED) { lastProgressPos = e.positionMs; lastProgressAt = System.nanoTime() }
+                if (e.status != EngineStatus.BUFFERING || e.positionMs > 0) lastPositionMs = e.positionMs
+            }
         }
         publish()
         persist()
@@ -437,13 +541,25 @@ class DesktopPlayerController(
             is EngineEvent.Failed -> {
                 val t = queue.current
                 log("ошибка воспроизведения: ${ev.message}")
-                if (t != null && (t.videoId == ev.trackId)) onTrackFailed(t, ev.message)
+                engine.state.value.let { st -> if (st.trackId == ev.trackId && st.positionMs > 0) lastPositionMs = st.positionMs }
+                if (t != null && (t.videoId == ev.trackId)) {
+                    if (streamChanged.remove(t.videoId) && attempts < MAX_RETRIES + 2) reopenSamePosition(t, "сменился формат потока")
+                    else onTrackFailed(t, ev.message)
+                }
                 else if (ev.trackId == armedNextId) { armedNextId = null; engine.setNext(null) }
             }
         }
     }
 
+    private class StartTrace(val id: String, val clickAt: Long, var resolvedAt: Long = 0)
+    private var startTrace: StartTrace? = null
+
     private fun onStarted(id: String) {
+        startTrace?.takeIf { it.id == id }?.let {
+            val now = System.nanoTime()
+            if (it.resolvedAt > 0) log("старт трека: поток получен за ${(it.resolvedAt - it.clickAt) / 1_000_000} мс, звук пошёл через ${(now - it.resolvedAt) / 1_000_000} мс, всего ${(now - it.clickAt) / 1_000_000} мс")
+            startTrace = null
+        }
         val cur = queue.current ?: return
         if (!currentStarted && id == cur.videoId) {
             currentStarted = true
@@ -471,33 +587,76 @@ class DesktopPlayerController(
 
     private fun onEnded(id: String) {
         val cur = queue.current ?: return
-        if (id != cur.videoId || armedNextId != null) return // переход подготовлен: дальше по событию Started
+        if (id != cur.videoId) return
+        if (armedNextId != null) {
+            // переход подготовлен: дальше по событию Started; если движок его так и не начал — переходим сами
+            val armed = armedNextId
+            scope.launch {
+                delay(tuning.stallMs.coerceAtMost(4_000L))
+                if (queue.current?.videoId == cur.videoId && armedNextId == armed && engine.state.value.trackId != armed) {
+                    log("подготовленный следующий трек не начал играть: перехожу вручную")
+                    armedNextId = null
+                    advanceAfterEnd(cur)
+                }
+            }
+            return
+        }
         // следующий не был подготовлен (ошибка загрузки, пустая волна, конец очереди)
+        advanceAfterEnd(cur)
+    }
+
+    private fun advanceAfterEnd(cur: Track) {
         scope.launch {
             val hasNext = queue.nextIndex(auto = true) != null ||
                 (isWave() && runCatching { feeder.ensureNext() }.getOrDefault(false) && queue.nextIndex(true) != null)
             leave(LeaveKind.ENDED)
-            if (hasNext && !sleepTimer.onTrackEnded() && queue.advance(auto = true)) { startCurrent(0) }
+            if (sleepTimer.onTrackEnded()) {
+                // «до конца трека»: переходим к следующему на паузе
+                if (hasNext && queue.advance(auto = true)) { engineId = null; restoredPositionMs = 0; engine.stop() }
+                wantPlay = false; tracker.paused(); publish(); persist(force = true)
+            } else if (hasNext && queue.advance(auto = true)) { startCurrent(0) }
             else { wantPlay = false; tracker.paused(); publish(); persist(force = true) }
         }
     }
 
+    /** Открыть тот же трек заново с последней известной позиции (после сбоя потока). */
+    private fun reopenSamePosition(t: Track, why: String) {
+        if (attemptsFor != t.videoId) { attemptsFor = t.videoId; attempts = 0 }
+        attempts++
+        resolver.invalidate(t.videoId)
+        val pos = lastPositionMs
+        log("повторное открытие трека с позиции ${pos / 1000} с ($why), попытка $attempts")
+        engine.stop(); engineId = null
+        startCurrent(pos, retry = true)
+    }
+
+    /**
+     * Лестница восстановления: 1–2) тот же трек с той же позиции по свежей ссылке (резолвер уводит «виноватый» клиент
+     * в конец цепочки и берёт другой); 3) ошибка и переход к следующему; нет следующего или подряд три ошибки — остановка с сообщением.
+     */
     private fun onTrackFailed(t: Track, message: String) {
         val tag = if (!network.isOnline.value) "Нет сети" else "Не удалось воспроизвести"
-        // одна повторная попытка с новой ссылкой
-        if (retriedFor != t.videoId) {
-            retriedFor = t.videoId
+        if (attemptsFor != t.videoId) { attemptsFor = t.videoId; attempts = 0 }
+        if (attempts < MAX_RETRIES) {
+            attempts++
             resolver.invalidate(t.videoId)
-            val pos = if (engineId == t.videoId) engine.state.value.positionMs else 0
-            log("повтор трека со свежей ссылкой")
-            startCurrent(pos)
+            val pos = if (engineId == t.videoId || lastPositionMs > 0) lastPositionMs else 0L
+            log("повтор трека со свежей ссылкой с позиции ${pos / 1000} с, попытка $attempts (${message.take(120)})")
+            engine.stop(); engineId = null
+            recoverJob?.cancel()
+            recoverJob = scope.launch {
+                if (attempts > 1) delay(tuning.retryDelayMs)
+                startCurrent(pos, retry = true)
+            }
             return
         }
+        attemptsFor = null; attempts = 0
         consecutiveErrors++
         leave(LeaveKind.SILENT)
         if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS || queue.nextIndex(auto = false) == null) {
             error = "$tag: «${t.title}»"
             wantPlay = false
+            loading = false
             engine.stop(); engineId = null
             publish()
             return
@@ -507,11 +666,66 @@ class DesktopPlayerController(
         startCurrent(0)
     }
 
-    private fun onBusEvent(e: PlaybackEvent) {
-        if (e is PlaybackEvent.Disliked && isWave()) {
-            queue.dropUpcoming { it.videoId == e.track.videoId }
-            rearmNext(); publish()
+    /** Раз в секунду: ничто не должно «висеть» — зависшая загрузка или буферизация превращаются в повтор, затем в ошибку со скипом. */
+    private fun watchdog() {
+        val cur = queue.current ?: return
+        val now = System.nanoTime()
+        if (loading) {
+            if ((now - loadingSince) / 1_000_000 > tuning.resolveStallMs) {
+                log("получение потока зависло, прерываю")
+                startJob?.cancel(); loading = false
+                onTrackFailed(cur, "таймаут получения потока")
+            }
+            return
         }
+        if (!wantPlay || engineId != cur.videoId) return
+        val e = engine.state.value
+        if (!network.isOnline.value) { lastProgressAt = now; return } // без сети ждём её возвращения, а не перебираем треки
+        val stalled = when (e.status) {
+            EngineStatus.BUFFERING, EngineStatus.PLAYING -> (now - lastProgressAt) / 1_000_000 > tuning.stallMs
+            EngineStatus.ERROR -> (now - lastProgressAt) / 1_000_000 > tuning.stallMs / 3
+            else -> false
+        }
+        if (stalled) {
+            lastProgressAt = now
+            log("воспроизведение зависло (${e.status}), восстанавливаю")
+            onTrackFailed(cur, "поток завис")
+        }
+    }
+
+    private fun onBusEvent(e: PlaybackEvent) {
+        if (e is PlaybackEvent.Disliked) removeDisliked(e.track.videoId)
+    }
+
+    private fun onLikeStatuses(prev: Map<String, LikeStatus>, cur: Map<String, LikeStatus>) {
+        for ((id, st) in cur) if (st == LikeStatus.DISLIKE && prev[id] != LikeStatus.DISLIKE) removeDisliked(id)
+        publish()
+    }
+
+    /** Дизлайк: текущий трек пропускается сразу, все его вхождения в очереди удаляются. */
+    private fun removeDisliked(videoId: String) {
+        scope.launch {
+            if (queue.isEmpty || queue.indicesOf(videoId).isEmpty()) return@launch
+            if (queue.current?.videoId == videoId) {
+                val hasNext = queue.nextIndex(auto = false) != null || (isWave() && runCatching { feeder.ensureNext() }.getOrDefault(false))
+                if (hasNext) skipForward(LeaveKind.SILENT, instant = true)
+                else { leave(LeaveKind.SILENT); engine.stop(); engineId = null; wantPlay = false }
+            }
+            var changed = false
+            while (true) {
+                val i = queue.indicesOf(videoId).firstOrNull() ?: break
+                queue.remove(i); changed = true
+            }
+            if (queue.isEmpty) { stopAll(); return@launch }
+            if (changed) { rearmNext(); publish(); persist(force = true); if (isWave()) feeder.refill() }
+        }
+    }
+
+    private fun onSleepState(prev: SleepTimerState?, now: SleepTimerState) {
+        val wasEnd = prev == SleepTimerState.EndOfTrack
+        val isEnd = now == SleepTimerState.EndOfTrack
+        if (isEnd && !wasEnd) { nextJob?.cancel(); armedNextId = null; if (engineId != null) engine.setNext(null) }
+        else if (wasEnd && !isEnd && now == SleepTimerState.Off && wantPlay) rearmNext()
     }
 
     // ───────────── Публикация и сохранение ─────────────
@@ -527,7 +741,7 @@ class DesktopPlayerController(
         val status = if (onCurrent) e.status else EngineStatus.IDLE
         val playing = wantPlay && (loading || status == EngineStatus.PLAYING || status == EngineStatus.BUFFERING)
         _state.value = PlayerState(
-            current = cur,
+            current = cur?.let { c -> likes?.resolve(c)?.let { c.copy(likeStatus = it) } ?: c },
             isPlaying = playing,
             isBuffering = loading || (onCurrent && status == EngineStatus.BUFFERING),
             positionMs = if (onCurrent) e.positionMs else restoredPositionMs,
@@ -567,14 +781,19 @@ class DesktopPlayerController(
         queue.repeat = snap.toRepeat()
         queue.replace(tracks, snap.index)
         restoredPositionMs = snap.positionMs
-        if (src is QueueSource.Wave) feeder.resume(src.seed, snap.toWaveSettings())
+        if (src is QueueSource.Wave) { feeder.resume(src.seed, snap.toWaveSettings()); feeder.refill() }
         wantPlay = false
         publish()
     }
 
     override fun close() {
         runCatching { tracker.interrupted(engine.state.value.positionMs, engine.state.value.durationMs ?: 0) }
-        persist(force = true)
+        // сохранение очереди при выходе — синхронно (фоновая запись не успела бы до отмены scope)
+        val store = snapshots
+        if (store != null && !queue.isEmpty) runCatching {
+            val pos = if (engineId == queue.current?.videoId) engine.state.value.positionMs else restoredPositionMs
+            store.save(QueueSnapshot.of(queue.tracks, queue.currentIndex, pos, queue.shuffle, queue.repeat, source, waveSettings))
+        }
         scope.coroutineContext[Job]?.cancel()
     }
 
@@ -583,5 +802,7 @@ class DesktopPlayerController(
         const val MAX_CONSECUTIVE_ERRORS = 3
         const val WAVE_HISTORY = 20
         const val PERSIST_EVERY_MS = 10_000L
+        const val MAX_RETRIES = 2
+        const val MANUAL_MAX_FADE_MS = 2_500L
     }
 }

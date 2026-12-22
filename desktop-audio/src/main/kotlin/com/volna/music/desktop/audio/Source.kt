@@ -112,18 +112,20 @@ internal class Source(
 
     private fun run() {
         var dec: FfmpegDecoder? = null
+        val t0 = System.nanoTime()
         try {
             val bytes = track.open()
             bytesRef.set(bytes)
             if (closed) { closeBytes(); return }
             dec = FfmpegDecoder(bytes).also { decoderRef = it }
             dec.open()
+            val tOpen = System.nanoTime()
             codec = dec.codecName
             sampleRateHz = dec.sampleRateHz
             bitrateKbps = dec.bitrateKbps
             decoderDurationMs = dec.durationMs
             if (closed) return
-            decodeLoop(dec)
+            decodeLoop(dec, t0, tOpen)
         } catch (e: Throwable) {
             if (!closed) {
                 error = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
@@ -136,8 +138,9 @@ internal class Source(
         }
     }
 
-    private fun decodeLoop(dec: FfmpegDecoder) {
+    private fun decodeLoop(dec: FfmpegDecoder, t0: Long, tOpen: Long) {
         var myEpoch = -1
+        var firstData = true
         while (!closed) {
             val e = epoch
             if (e != myEpoch) {
@@ -158,6 +161,11 @@ internal class Source(
             if (!dec.next()) {
                 if (epoch == myEpoch) eof = true
                 continue
+            }
+            if (firstData) {
+                firstData = false
+                val t = System.nanoTime()
+                log("источник: открытие и разбор заголовка ${(tOpen - t0) / 1_000_000} мс, первые данные ещё ${(t - tOpen) / 1_000_000} мс")
             }
             var off = 0
             var left = dec.frames
