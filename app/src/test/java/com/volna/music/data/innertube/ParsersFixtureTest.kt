@@ -48,6 +48,16 @@ class ParsersFixtureTest {
         assertTrue((pl!!.items.first() as BrowseItem.PlaylistItem).playlist.id.startsWith("MPSP"))
     }
 
+    @Test fun search_top_result_heading_appears_once() {
+        val r = PageParsers.parseSearch(Fixtures.load("search_all.json"))
+        // название «Лучший результат» только у первой карточки, а экран не повторяет заголовок над ней
+        assertEquals(1, r.sections.count { it.title == "Лучший результат" })
+        assertEquals("Лучший результат", r.sections.first().title)
+        assertFalse(com.volna.music.ui.screens.search.showSectionHeader(0, true, r.sections.first().title))
+        assertTrue(com.volna.music.ui.screens.search.showSectionHeader(1, true, r.sections[1].title))
+        assertTrue(com.volna.music.ui.screens.search.showSectionHeader(0, false, "Песни"))
+    }
+
     @Test fun search_chips_come_from_response_not_hardcoded() {
         val chips = PageParsers.parseSearchChips(Fixtures.load("search_all.json"))
         assertEquals("EgWKAQIQAWoIEAQQBRAVEBE%3D", chips[SearchFilter.VIDEOS])
