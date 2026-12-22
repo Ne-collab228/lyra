@@ -30,6 +30,29 @@ data class WaveSlotShares(
     val liked: Int = 0,
 )
 
+/** Чем кончился выданный трек. */
+enum class WaveServedOutcome(val label: String) { WAITING("в очереди"), PLAYING("играет"), COMPLETED("дослушан"), SKIPPED("пропущен"), LIKED("лайк"), DISLIKED("дизлайк") }
+
+/** Выданный волной трек: откуда взялся и чем кончился. Хранится только в памяти телефона, никуда не отправляется. */
+data class WaveServedTrack(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    /** Поток словами, с названием трека-сида: «лайк: MONTAGEM XONADA». */
+    val from: String,
+    /** Сколько ваших радио содержат этот трек (вместе с тем, из которого он взят) и сколько — его артиста. */
+    val radios: Int = 0,
+    val artistRadios: Int = 0,
+    /** Лайкнут пользователем до выдачи. */
+    val liked: Boolean = false,
+    /** Взят с ослаблением правил (треков в стиле не хватило). */
+    val relaxed: Boolean = false,
+    val outcome: WaveServedOutcome = WaveServedOutcome.WAITING,
+) {
+    fun line(): String = "$title — $artist | $from | " +
+        (if (liked) "ваш лайк" else "в радио: $radios, артист: $artistRadios" + (if (relaxed) ", правила ослаблены" else "")) + " | ${outcome.label}"
+}
+
 data class WaveDiagSnapshot(
     val lastRefillAtMs: Long = 0,
     val refillCount: Int = 0,
@@ -40,7 +63,21 @@ data class WaveDiagSnapshot(
     val poolSize: Int = 0,
     val poolLiked: Int = 0,
     val slots: WaveSlotShares = WaveSlotShares(),
-)
+    /** Последние выданные треки (старые первыми, не больше [WaveDiagnostics.MAX_SERVED]). */
+    val served: List<WaveServedTrack> = emptyList(),
+) {
+    /** Текст карточки «Волна» для отчёта, который пользователь копирует сам. */
+    fun reportText(): String = buildString {
+        appendLine("Волна: пополнений $refillCount, пул $poolSize (лайкнутых $poolLiked)")
+        for (st in sources) appendLine("  ${st.name}: ${if (st.count >= 0) st.count.toString() else "ошибка"}, ${st.ms} мс" + (st.error?.let { " — $it" } ?: ""))
+        if (slots.total > 0) appendLine("Выдано ${slots.total}: из лайков ${slots.liked}, знакомое ${slots.familiar}, смежное ${slots.adjacent}, новое ${slots.novel}, прочее ${slots.other}")
+        if (errors.isNotEmpty()) { appendLine("Последние ошибки:"); errors.forEach { appendLine("  $it") } }
+        if (served.isNotEmpty()) {
+            appendLine("Последние треки (новые сверху): трек | откуда | в скольких радио | итог")
+            for (t in served.asReversed()) appendLine("  ${t.line()}")
+        }
+    }.trimEnd()
+}
 
 /** Потокобезопасный сборщик диагностики волны; пишет движок, читает экран диагностики. */
 @Singleton
@@ -69,6 +106,18 @@ class WaveDiagnostics @Inject constructor() {
 
     fun recordSlots(slots: WaveSlotShares) = _snapshot.update { it.copy(slots = slots) }
 
+    fun recordServed(list: List<WaveServedTrack>) = _snapshot.update { it.copy(served = (it.served + list).takeLast(MAX_SERVED)) }
+
+    /** Итог последней выдачи трека; лайк/дизлайк — явное слово, дослушивание и пропуск его не перетирают. */
+    fun recordOutcome(videoId: String, outcome: WaveServedOutcome) = _snapshot.update { cur ->
+        val i = cur.served.indexOfLast { it.videoId == videoId }
+        if (i < 0) return@update cur
+        val old = cur.served[i].outcome
+        val explicit = old == WaveServedOutcome.LIKED || old == WaveServedOutcome.DISLIKED
+        if (explicit && outcome != WaveServedOutcome.LIKED && outcome != WaveServedOutcome.DISLIKED) cur
+        else cur.copy(served = cur.served.toMutableList().also { it[i] = it[i].copy(outcome = outcome) })
+    }
+
     fun recordPool(size: Int, liked: Int) = _snapshot.update { it.copy(poolSize = size, poolLiked = liked) }
 
     private fun stamp(ms: Long): String {
@@ -76,5 +125,5 @@ class WaveDiagnostics @Inject constructor() {
         return "%02d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
     }
 
-    companion object { const val MAX_ERRORS = 8; const val MAX_SOURCES = 24 }
+    companion object { const val MAX_ERRORS = 8; const val MAX_SOURCES = 24; const val MAX_SERVED = 30 }
 }

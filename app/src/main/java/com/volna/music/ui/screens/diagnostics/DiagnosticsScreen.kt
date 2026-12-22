@@ -106,7 +106,13 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            item { WaveDiagCard(wave) }
+            item {
+                WaveDiagCard(wave) {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Lyra · волна", vm.reportText()))
+                    Toast.makeText(ctx, "Отчёт скопирован", Toast.LENGTH_SHORT).show()
+                }
+            }
             item {
                 OutlinedTextField(
                     value = ui.input,
@@ -175,9 +181,9 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     }
 }
 
-/** Раздел «Волна»: что дали источники кандидатов при последнем пополнении, ошибки, доли слотов (для скриншота). */
+/** Раздел «Волна»: что дали источники кандидатов при последнем пополнении, ошибки, доли слотов, последние треки и откуда они. */
 @Composable
-private fun WaveDiagCard(w: com.volna.music.wave.WaveDiagSnapshot) {
+private fun WaveDiagCard(w: com.volna.music.wave.WaveDiagSnapshot, onCopy: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Волна", style = MaterialTheme.typography.titleSmall)
@@ -199,6 +205,11 @@ private fun WaveDiagCard(w: com.volna.music.wave.WaveDiagSnapshot) {
                 Text("Последние ошибки:", style = MaterialTheme.typography.labelMedium)
                 Text(w.errors.joinToString("\n"), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
             }
+            if (w.served.isNotEmpty()) {
+                Text("Последние треки: откуда взяты и чем кончились", style = MaterialTheme.typography.labelMedium)
+                Text(w.served.asReversed().joinToString("\n") { it.line() }, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.horizontalScroll(rememberScrollState()))
+            }
+            if (w.served.isNotEmpty() || w.refillCount > 0) OutlinedButton(onClick = onCopy) { Text("Скопировать отчёт о волне") }
         }
     }
 }
