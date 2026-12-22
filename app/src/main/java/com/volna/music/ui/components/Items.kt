@@ -4,6 +4,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import com.volna.music.ui.theme.LocalMotionEnabled
 import com.volna.music.ui.theme.Motion
@@ -237,6 +238,10 @@ fun PlayingBars(active: Boolean, modifier: Modifier = Modifier, color: Color = M
     val running = active || live > 0.001f
     val phase: State<Float> = if (frozen != null || !motion || !running) {
         remember(frozen, motion, running) { mutableFloatStateOf(frozen ?: 0f) }
+    } else if (com.volna.music.ui.LocalDesktopUi.current) {
+        // desktop: маленькая декоративная анимация не чаще 30 к/с, окно без фокуса — реже
+        val c = rememberThrottledClock(true)
+        remember { derivedStateOf { (c.value / 1.5f * (2 * PI).toFloat()) % (2 * PI).toFloat() } }
     } else {
         rememberInfiniteTransition(label = "bars").animateFloat(
             0f, (2 * PI).toFloat(), infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "barsPhase",
