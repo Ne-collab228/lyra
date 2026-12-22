@@ -14,6 +14,7 @@ on:
       - 'settings.gradle.kts'
       - 'build.gradle.kts'
       - 'scripts/build-desktop.ps1'
+      - 'scripts/patch-launcher-manifest.ps1'
       - '.github/workflows/desktop-windows.yml'
   workflow_dispatch:
 
