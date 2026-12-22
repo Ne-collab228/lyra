@@ -130,6 +130,9 @@ fun main(args: Array<String>) {
             },
         ) {
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
+            // окно видно, но не в фокусе: декоративные анимации идут реже
+            val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            LaunchedEffect(focused) { com.volna.music.ui.components.DesktopMotion.fps = System.getProperty("lyra.motionFps")?.toIntOrNull() ?: if (focused) 30 else 8 }
             remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
             LaunchedEffect(Unit) {
