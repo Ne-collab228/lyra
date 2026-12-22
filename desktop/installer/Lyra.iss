@@ -282,7 +282,7 @@ begin
   end;
   if CompareText(Safe, RemoveBackslashUnlessRoot(WizardDirValue)) <> 0 then
   begin
-    { тихая установка в чужую папку: пробуем перейти в подпапку Lyra и проверяем, что {app} действительно сменился }
+    // тихая установка в чужую папку: пробуем перейти в подпапку Lyra и проверяем, что {app} действительно сменился
     WizardForm.DirEdit.Text := Safe;
     if CompareText(RemoveBackslashUnlessRoot(ExpandConstant('{app}')), Safe) <> 0 then
     begin
