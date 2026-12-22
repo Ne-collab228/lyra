@@ -89,7 +89,7 @@ fun main() {
             onPreviewKeyEvent = { e ->
                 // Esc и Alt+← — «назад»
                 val isBack = e.type == KeyEventType.KeyDown && (e.key == Key.Escape || (e.isAltPressed && e.key == Key.DirectionLeft))
-                isBack && back.dispatch()
+                isBack && com.volna.music.ui.components.DesktopPopups.open == 0 && back.dispatch()
             },
         ) {
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)

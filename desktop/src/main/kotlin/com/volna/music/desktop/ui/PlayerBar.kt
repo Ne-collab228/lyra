@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.volna.music.ui.theme.volna
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.desktop.di.LocalServiceRegistry
 import com.volna.music.desktop.player.DesktopPlayerController
@@ -64,7 +65,7 @@ fun PlayerBar(vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Un
     val track = ui.track
     val nav = LocalNavigator.current
     Row(
-        modifier.fillMaxWidth().height(92.dp).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 16.dp),
+        modifier.fillMaxWidth().height(92.dp).background(if (MaterialTheme.volna.isDark) Color.Black.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // трек

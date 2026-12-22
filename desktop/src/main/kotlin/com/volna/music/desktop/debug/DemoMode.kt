@@ -34,18 +34,25 @@ import kotlin.math.sin
 object DemoMode {
     val enabled: Boolean get() = System.getProperty("lyra.demo") != null
     private val signedIn: Boolean get() = System.getProperty("lyra.demo") != "guest"
+    private val offline: Boolean get() = System.getProperty("lyra.demo") == "offline"
 
     fun install(c: AppContainer) {
         if (!enabled) return
-        val repo = DemoMusic()
+        val repo = DemoMusic(offline)
         val auth = DemoAuth(signedIn)
         val server = DemoAudioServer().also { it.start() }
         c.registry.bind<MusicRepository> { repo }
+        if (offline) c.registry.bind<com.volna.music.domain.NetworkMonitor> { object : com.volna.music.domain.NetworkMonitor {
+            override val isOnline = MutableStateFlow(false)
+            override val isWifi = MutableStateFlow(false)
+        } }
         c.registry.bind<AuthRepository> { auth }
         c.registry.bind<StreamResolver> { DemoStreamResolver(server.port) }
         c.appScope.launch {
             val s = c.registry.get<SettingsRepository>()
-            s.update { it.copy(onboardingDone = true) }
+            val theme = System.getProperty("lyra.theme")?.let { n -> runCatching { com.volna.music.domain.ThemeMode.valueOf(n) }.getOrNull() }
+            if (System.getProperty("lyra.onboarding") == null) s.update { it.copy(onboardingDone = true) }
+            if (theme != null) { kotlinx.coroutines.delay(2500); s.update { it.copy(theme = theme) } }
             seedStats(c.registry.get(), repo)
         }
     }

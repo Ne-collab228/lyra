@@ -121,14 +121,14 @@ fun OnboardingContent(
                         "Ничего не нашлось", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     ui.artists is Load.Loading && ui.searchResults == null -> LazyVerticalGrid(
-                        GridCells.Fixed(3), contentPadding = PaddingValues(16.dp),
+                        GridCells.Fixed(if (com.volna.music.ui.LocalWideRows.current) 6 else 3), contentPadding = PaddingValues(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(9) { Column(horizontalAlignment = Alignment.CenterHorizontally) { SkeletonBox(Modifier.size(96.dp), CircleShape); Spacer(Modifier.height(8.dp)); SkeletonBox(Modifier.width(70.dp).height(12.dp)) } }
                     }
                     ui.artists is Load.Error && ui.searchResults == null -> ErrorState((ui.artists as Load.Error).message, onRetry, Modifier.align(Alignment.Center))
                     else -> LazyVerticalGrid(
-                        GridCells.Fixed(3),
+                        GridCells.Fixed(if (com.volna.music.ui.LocalWideRows.current) 6 else 3),
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 168.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize(),
