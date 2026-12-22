@@ -54,7 +54,7 @@ sourceSets.main {
 }
 
 // Шрифты и силуэт логотипа берутся из ресурсов Android-приложения (не копируются в git), логотип окна — из docs/design/logo.
-val syncSharedResources by tasks.registering(Sync::class) {
+val syncSharedResources = tasks.register<Sync>("syncSharedResources") {
     into(layout.buildDirectory.dir("generated/shared-resources"))
     from(rootProject.file("app/src/main/res/font")) { into("font") }
     from(rootProject.file("app/src/main/res/drawable")) { include("ic_launcher_monochrome.xml"); into("drawable") }
@@ -91,11 +91,12 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.volna.music.desktop.MainKt"
-        jvmArgs += listOf("-Dlyra.version=$desktopVersion", "-Dfile.encoding=UTF-8", "-Xmx768m")
+        jvmArgs += listOf("-Dlyra.version=$desktopVersion", "-Dfile.encoding=UTF-8", "-Xmx768m") + (if (providers.gradleProperty("lyra.software").isPresent) listOf("-Dskiko.renderApi=SOFTWARE") else emptyList())
         nativeDistributions {
             targetFormats(TargetFormat.AppImage)
             packageName = "Lyra"
             packageVersion = desktopVersion
+            windows { iconFile.set(project.file("installer/lyra.ico")); console = false }
             modules("java.net.http", "jdk.unsupported", "java.sql", "java.naming", "jdk.crypto.ec", "java.management")
         }
     }
@@ -103,4 +104,10 @@ compose.desktop {
 
 tasks.test {
     maxHeapSize = "1g"
+}
+
+// Для проверок без Gradle-демона: путь к classpath приложения (java -cp "$(…)" com.volna.music.desktop.MainKt).
+tasks.register("printRuntimeClasspath") {
+    val cp = sourceSets.main.get().runtimeClasspath
+    doLast { println("CP=" + cp.files.joinToString(File.pathSeparator)) }
 }
