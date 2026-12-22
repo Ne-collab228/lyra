@@ -81,6 +81,6 @@ fun VolnaTheme(
 val MaterialTheme.volna: VolnaColors
     @Composable get() = LocalVolnaColors.current
 
-/** Цвет шторок: на «Чёрной» — #0E0E10, иначе тёмно-графитовый. */
+/** Цвет шторок: в светлой теме — поверхность темы, на «Чёрной» — #0E0E10, иначе тёмно-графитовый. */
 val sheetContainerColor: androidx.compose.ui.graphics.Color
-    @Composable get() = if (LocalVolnaColors.current.black) androidx.compose.ui.graphics.Color(0xFF0E0E10) else androidx.compose.ui.graphics.Color(0xFF141418)
+    @Composable get() = if (!LocalVolnaColors.current.isDark) MaterialTheme.colorScheme.surface else if (LocalVolnaColors.current.black) androidx.compose.ui.graphics.Color(0xFF0E0E10) else androidx.compose.ui.graphics.Color(0xFF141418)

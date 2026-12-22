@@ -99,7 +99,7 @@ fun MiniPlayer(
             .onSizeChanged { widthState.floatValue = it.width.toFloat() }
             .offset { IntOffset(offsetX.value.roundToInt(), 0) }
             .graphicsLayer { alpha = 1f - (abs(offsetX.value) / (widthState.floatValue.coerceAtLeast(1f))).coerceIn(0f, 0.6f) }
-            .glass(RoundedCornerShape(30.dp), density = 0.95f, tint = tint)
+            .glass(RoundedCornerShape(30.dp), density = 0.95f, tint = tint, onMedia = true)
             .draggable(
                 orientation = Orientation.Horizontal,
                 state = rememberDraggableState { d -> scope.launch { offsetX.snapTo(offsetX.value + d) } },

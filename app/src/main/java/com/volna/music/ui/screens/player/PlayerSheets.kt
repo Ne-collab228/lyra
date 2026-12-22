@@ -1,5 +1,8 @@
 package com.volna.music.ui.screens.player
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
+import com.volna.music.ui.theme.DarkScheme
 import com.volna.music.ui.components.ScrollingText
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
@@ -130,9 +133,9 @@ private fun WaveQueue(ui: PlayerUi, onShake: () -> Unit) {
                     Modifier.height(44.dp).glass(CircleShape, density = 0.5f).clickable(onClick = onShake).padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp), tint = Color.White)
+                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp), tint = com.volna.music.ui.components.glassContentColor)
                     Spacer(Modifier.width(8.dp))
-                    Text("Встряхнуть", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    Text("Встряхнуть", style = MaterialTheme.typography.labelLarge, color = com.volna.music.ui.components.glassContentColor)
                 }
             }
         }
@@ -218,7 +221,10 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
                     modifier = Modifier.height(64.dp)
                         .graphicsLayer { if (dragging == i) translationY = dragOffset },
                 ) {
-                    Box(Modifier.background(LocalQueueStyle.current.rowBackground)) {
+                    val style = LocalQueueStyle.current
+                    // в светлой теме непрозрачная тёмная строка телефона заменяется на цвет шторки
+                    val rowBg = if (!MaterialTheme.volna.isDark && style.rowBackground != Color.Transparent) MaterialTheme.colorScheme.surface else style.rowBackground
+                    Box(Modifier.background(rowBg)) {
                         TrackRow(
                             t, onClick = { onPlay(i) },
                             isCurrent = i == ui.currentIndex, isPlaying = ui.isPlaying,
@@ -269,7 +275,14 @@ fun LyricsSheet(
         onDismissRequest = onDismiss, skipPartiallyExpanded = true,
         containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg,
     ) {
-        LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+        // подложка шторки всегда тёмная: в светлой теме содержимому нужна тёмная схема
+        // (не VolnaTheme: на Android она перекрашивает значки системных панелей)
+        if (MaterialTheme.volna.isDark) LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+        else MaterialTheme(colorScheme = DarkScheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+            CompositionLocalProvider(LocalContentColor provides DarkScheme.onBackground) {
+                LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+            }
+        }
     }
 }
 

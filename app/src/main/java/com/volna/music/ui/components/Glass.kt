@@ -1,5 +1,6 @@
 package com.volna.music.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -71,9 +72,22 @@ fun Modifier.backdropSource(layer: GraphicsLayer): Modifier = drawWithContent {
     drawLayer(layer)
 }
 
+/** Цвет текста и значков на стекле, лежащем на фоне страницы: в тёмных темах белый, в светлой — тёмный. */
+val glassContentColor: Color
+    @Composable get() = if (LocalVolnaColors.current.isDark) Color.White else MaterialTheme.colorScheme.onSurface
+
+/** Едва заметные разделители и дорожки полос: в тёмных темах белые с [darkAlpha], в светлой — тёмные. */
+@Composable
+fun faintLine(darkAlpha: Float): Color =
+    if (LocalVolnaColors.current.isDark) Color.White.copy(alpha = darkAlpha) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+
+/** Обводка белой кнопки: нужна только в светлой теме, где кнопка сливается с фоном. */
+val whiteButtonBorder: BorderStroke?
+    @Composable get() = if (LocalVolnaColors.current.isDark) null else BorderStroke(1.dp, Color(0x22000000))
+
 /**
  * «Жидкое стекло»: размытый фон под плашкой + полупрозрачная светлая заливка + тонкая обводка со
- * светлым верхним краем.
+ * светлым верхним краем. В светлой теме плашка на фоне страницы светлая с тёмной обводкой.
  */
 fun Modifier.glass(
     shape: Shape = CircleShape,
@@ -81,6 +95,8 @@ fun Modifier.glass(
     density: Float = 0.5f,
     blurRadius: Float = 28f,
     tint: Color = Color.White,
+    /** Плашка лежит поверх обложки или тёмной подложки и содержит белый текст: тёмная и в светлой теме. */
+    onMedia: Boolean = false,
 ): Modifier = composed {
     val backdrop = LocalBackdrop.current
     val blurLayer = rememberGraphicsLayer()
@@ -88,6 +104,7 @@ fun Modifier.glass(
     // desktop: слой-источник содержит саму плашку, Skiko рисует такой слой бесконечной рекурсией (падение), поэтому там без размытия
     val canBlur = backdrop != null && Build.VERSION.SDK_INT >= 31 && !com.volna.music.ui.LocalDesktopUi.current
     val black = LocalVolnaColors.current.black
+    val light = !LocalVolnaColors.current.isDark && !onMedia
     this
         .onGloballyPositioned { origin = it.positionInRoot() }
         .drawBehind {
@@ -100,13 +117,20 @@ fun Modifier.glass(
                 }
                 clipPath(clip) {
                     drawLayer(blurLayer)
-                    drawRect(Color.Black.copy(alpha = if (black) 0.66f + 0.3f * density else 0.30f + 0.4f * density))
+                    if (light) drawRect(Color.White.copy(alpha = 0.66f + 0.3f * density))
+                    else drawRect(Color.Black.copy(alpha = if (black) 0.66f + 0.3f * density else 0.30f + 0.4f * density))
                 }
             } else {
                 clipPath(clip) {
-                    if (black) drawRect(Color(0xFF0D0D10).copy(alpha = 0.97f + 0.03f * density))
+                    if (light) drawRect(Color(0xFFE9EDF4).copy(alpha = 0.90f + 0.1f * density))
+                    else if (black) drawRect(Color(0xFF0D0D10).copy(alpha = 0.97f + 0.03f * density))
                     else drawRect(Color(0xFF15151A).copy(alpha = 0.82f + 0.16f * density))
                 }
+            }
+            // светлая плашка: без белых бликов, только тёмная обводка (как у PillChip)
+            if (light) {
+                drawPath(clip, Color(0x22000000), style = Stroke(1.dp.toPx()))
+                return@drawBehind
             }
             clipPath(clip) {
                 drawRect(
@@ -142,9 +166,10 @@ fun GlassCapsule(
     modifier: Modifier = Modifier,
     shape: Shape = CircleShape,
     density: Float = 0.5f,
+    onMedia: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Row(modifier.glass(shape, density), verticalAlignment = Alignment.CenterVertically, content = content)
+    Row(modifier.glass(shape, density, onMedia = onMedia), verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
 /** Круглая стеклянная кнопка с иконкой. */
@@ -156,7 +181,7 @@ fun GlassIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
     iconSize: Dp = 22.dp,
-    tint: Color = Color.White,
+    tint: Color = glassContentColor,
     density: Float = 0.5f,
 ) {
     Box(

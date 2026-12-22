@@ -432,7 +432,7 @@ fun VolnaNavigationBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).height(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp).glass(CircleShape, density = 0.95f).padding(5.dp),
+            Modifier.weight(1f).height(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp).glass(CircleShape, density = 0.95f, onMedia = true).padding(5.dp),
         ) {
             NavItem(WaveIconHome, "Главная", selected == Tab.Home, Modifier.weight(1f)) { onSelect(Tab.Home) }
             NavItem(Icons.Rounded.Sensors, "Волна", waveActive, Modifier.weight(1f), onWave)
@@ -447,7 +447,7 @@ fun VolnaNavigationBar(
         Box(
             Modifier.size(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp)
                 .graphicsLayer { scaleX = searchPress; scaleY = searchPress }
-                .glass(CircleShape, density = 0.95f)
+                .glass(CircleShape, density = 0.95f, onMedia = true)
                 .drawBehind { if (searchSel > 0.001f) drawRect(NavSelBrush, alpha = searchSel) }
                 .selectable(searchOn, role = Role.Tab, interactionSource = searchSource, indication = null) { onSelect(Tab.Search) }
                 .semantics { contentDescription = "Поиск" },

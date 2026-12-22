@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.collection
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -200,7 +201,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(30.dp))
-                .glass(RoundedCornerShape(30.dp), density = 0.35f)
+                .glass(RoundedCornerShape(30.dp), density = 0.35f, onMedia = true)
                 .background(Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.50f) }))
                 .clickableScale(onClick = onOpen).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +229,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(WaveIcon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(WaveIcon, null, Modifier.size(18.dp), tint = MaterialTheme.volna.accentText)
                 Spacer(Modifier.width(8.dp))
                 Text("Волна по любимому", style = MaterialTheme.typography.labelLarge)
             }
@@ -317,7 +318,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.downloadsItems(
     item(key = "dl_actions") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.clip(CircleShape).background(androidx.compose.ui.graphics.Color.White).clickableScale { onPlayAll(false) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier.clip(CircleShape).background(androidx.compose.ui.graphics.Color.White)
+                    .then(com.volna.music.ui.components.whiteButtonBorder?.let { Modifier.border(it, CircleShape) } ?: Modifier).clickableScale { onPlayAll(false) }.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = androidx.compose.ui.graphics.Color(0xFF0A0A0C))

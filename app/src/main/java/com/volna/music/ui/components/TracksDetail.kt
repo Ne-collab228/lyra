@@ -1,5 +1,6 @@
 package com.volna.music.ui.components
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,7 +69,7 @@ class OverflowAction(val label: String, val onClick: () -> Unit)
 @Composable
 fun FloatingIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
-        modifier.size(46.dp).glass(CircleShape, density = 0.5f),
+        modifier.size(46.dp).glass(CircleShape, density = 0.5f, onMedia = true),
         contentAlignment = Alignment.Center,
     ) { IconButton(onClick = onClick, Modifier.size(46.dp)) { content() } }
 }
@@ -158,7 +159,8 @@ fun TracksHeader(
         )
         if (!subtitle.isNullOrBlank()) {
             Text(
-                subtitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.volna.onMediaVariant,
+                subtitle, style = MaterialTheme.typography.titleMedium,
+                color = if (MaterialTheme.volna.isDark) MaterialTheme.volna.onMediaVariant else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = (if (onSubtitleClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSubtitleClick) else Modifier)
                     .padding(horizontal = 24.dp, vertical = 4.dp),
@@ -180,7 +182,8 @@ fun TracksHeader(
             Spacer(Modifier.weight(1f))
             GlassIconButton(Icons.Rounded.Shuffle, "Перемешать и играть", onShuffle)
             Box(
-                Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickableScale(onClick = onPlay),
+                Modifier.size(64.dp).clip(CircleShape).background(Color.White)
+                    .then(whiteButtonBorder?.let { Modifier.border(it, CircleShape) } ?: Modifier).clickableScale(onClick = onPlay),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.PlayArrow, "Играть", Modifier.size(36.dp), tint = Color(0xFF0A0A0C)) }
         }
@@ -326,7 +329,8 @@ private fun TracksHeaderWide(
         )
         if (!subtitle.isNullOrBlank()) {
             Text(
-                subtitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.volna.onMediaVariant,
+                subtitle, style = MaterialTheme.typography.titleMedium,
+                color = if (MaterialTheme.volna.isDark) MaterialTheme.volna.onMediaVariant else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = (if (onSubtitleClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSubtitleClick) else Modifier).padding(vertical = 4.dp),
             )
@@ -335,7 +339,8 @@ private fun TracksHeaderWide(
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
-                Modifier.size(60.dp).clip(CircleShape).background(Color.White).clickableScale(onClick = onPlay),
+                Modifier.size(60.dp).clip(CircleShape).background(Color.White)
+                    .then(whiteButtonBorder?.let { Modifier.border(it, CircleShape) } ?: Modifier).clickableScale(onClick = onPlay),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.PlayArrow, "Играть", Modifier.size(34.dp), tint = Color(0xFF0A0A0C)) }
             GlassIconButton(Icons.Rounded.Shuffle, "Перемешать и играть", onShuffle)

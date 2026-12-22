@@ -99,7 +99,9 @@ fun Sidebar(
 @Composable
 private fun Item(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
     val bg = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent
-    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    // в светлой теме primary как цвет текста на своей же подложке читается плохо
+    val accent = if (MaterialTheme.volna.isDark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
+    val tint = if (selected) accent else MaterialTheme.colorScheme.onSurface
     Row(
         Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(14.dp)).background(bg).clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
