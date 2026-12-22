@@ -55,7 +55,6 @@ internal class WinRtSmtc(
     private var failed = false
     private var smtc: Pointer? = null
     private var updater: Pointer? = null
-    private var music: Pointer? = null
     private var lastKey: String? = null
     private var nextAttemptAt = 0L
 
@@ -89,9 +88,13 @@ internal class WinRtSmtc(
         if (key != lastKey) {
             hr("put_IsEnabled", vcall(s, 11, 1))
             hr("put_Type", vcall(updater!!, 7, TYPE_MUSIC))
-            withHstring(now.title) { hr("put_Title", vcall(music!!, 7, it)) }
-            val artist = if (now.album.isNullOrBlank()) now.artist else "${now.artist} — ${now.album}"
-            withHstring(artist) { hr("put_Artist", vcall(music!!, 11, it)) }
+            // MusicProperties отдаётся только после установки Type = Music (иначе HRESULT 0x80070032)
+            val m = PointerByReference(); hr("get_MusicProperties", vcall(updater!!, 12, m))
+            try {
+                withHstring(now.title) { hr("put_Title", vcall(m.value, 7, it)) }
+                val artist = if (now.album.isNullOrBlank()) now.artist else "${now.artist} — ${now.album}"
+                withHstring(artist) { hr("put_Artist", vcall(m.value, 11, it)) }
+            } finally { vcall(m.value, 2) }
             hr("put_IsPlayEnabled", vcall(s, 13, 1))
             hr("put_IsPauseEnabled", vcall(s, 17, 1))
             hr("put_IsStopEnabled", vcall(s, 15, 1))
@@ -122,7 +125,6 @@ internal class WinRtSmtc(
         val s = out.value
         smtc = s
         val u = PointerByReference(); hr("get_DisplayUpdater", vcall(s, 8, u)); updater = u.value
-        val m = PointerByReference(); hr("get_MusicProperties", vcall(u.value, 12, m)); music = m.value
         subscribe(s)
         log("SMTC: панель подключена к окну процесса")
         return true
