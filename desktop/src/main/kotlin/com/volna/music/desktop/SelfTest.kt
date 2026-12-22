@@ -20,6 +20,8 @@ import java.io.RandomAccessFile
  */
 object SelfTest {
     fun run(): Int {
+        // без звукового устройства (CI, виртуальная машина) движок использует пустой вывод: проверяется декодирование, а не звук
+        System.setProperty("lyra.audio", "null")
         val report = StringBuilder()
         fun line(s: String) { report.appendLine(s) }
         line("Lyra ${com.volna.music.BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")}, Java ${System.getProperty("java.version")}")
