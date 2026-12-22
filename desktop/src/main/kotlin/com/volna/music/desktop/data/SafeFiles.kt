@@ -20,16 +20,34 @@ object SafeFiles {
     fun writeAtomic(file: File, bytes: ByteArray) {
         val dir = file.absoluteFile.parentFile ?: throw IOException("нет папки для ${file.name}")
         dir.mkdirs()
-        val tmp = File(dir, file.name + ".tmp")
-        Files.newByteChannel(tmp.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { ch ->
-            ch.write(java.nio.ByteBuffer.wrap(bytes))
-            (ch as? java.nio.channels.FileChannel)?.force(true)
+        // Один писатель на файл: два одновременных вызова не затрут общий временный файл, а запись идёт по очереди
+        synchronized(lockFor(file)) {
+            // Уникальное имя временного файла: остатки прежнего сбоя и параллельные процессы не мешают
+            val tmp = Files.createTempFile(dir.toPath(), file.name + ".", ".tmp")
+            try {
+                Files.newByteChannel(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { ch ->
+                    ch.write(java.nio.ByteBuffer.wrap(bytes))
+                    (ch as? java.nio.channels.FileChannel)?.force(true)
+                }
+                try {
+                    Files.move(tmp, file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp, file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+            } finally {
+                runCatching { Files.deleteIfExists(tmp) }
+            }
         }
-        try {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+    }
+
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private fun lockFor(file: File): Any = locks.computeIfAbsent(file.absoluteFile.normalize().path) { Any() }
+
+    /** Удаляет остатки временных файлов прошлых сбоев рядом с [file] (старше минуты). */
+    fun cleanStaleTemps(file: File) {
+        val dir = file.absoluteFile.parentFile ?: return
+        val old = System.currentTimeMillis() - 60_000
+        dir.listFiles { f -> f.name.startsWith(file.name + ".") && f.name.endsWith(".tmp") && f.lastModified() < old }?.forEach { runCatching { it.delete() } }
     }
 
     fun writeAtomic(file: File, text: String) = writeAtomic(file, text.toByteArray(Charsets.UTF_8))

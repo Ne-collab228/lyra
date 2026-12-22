@@ -37,6 +37,7 @@ import com.volna.music.desktop.platform.LoginStatus
 import com.volna.music.desktop.platform.parsePastedCookies
 import com.volna.music.domain.AuthState
 import com.volna.music.ui.navigation.UiCoordinator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -65,9 +66,11 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
 
     suspend fun finish(cookie: String) {
         try {
-            auth.completeLogin(cookie)
+            kotlinx.coroutines.withContext(Dispatchers.IO) { auth.completeLogin(cookie) }
             coordinator.message("Вы вошли в аккаунт")
             onDone()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppLog.w("Login", "Вход не завершён: ${e.javaClass.simpleName}")
             phase = Phase.Error("Не удалось завершить вход: ${e.message ?: "неизвестная ошибка"}")
@@ -112,7 +115,9 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                     Button(onClick = {
                         phase = Phase.Running(LoginStatus.OpeningBrowser)
                         job = scope.launch {
-                            when (val r = container.googleLogin.login { s -> phase = Phase.Running(s) }) {
+                            // ожидание окна Edge идёт вне потока интерфейса: окно не зависает, отмена и уход с экрана не ждут
+                            val r = kotlinx.coroutines.withContext(Dispatchers.IO) { container.googleLogin.login { s -> phase = Phase.Running(s) } }
+                            when (r) {
                                 is LoginResult.Success -> finish(r.cookieHeader)
                                 LoginResult.Cancelled -> phase = Phase.Error("Окно входа закрыто, но вход не выполнен. Нажмите «Войти через браузер», чтобы попробовать снова.")
                                 is LoginResult.Failed -> { AppLog.w("Login", "Вход через браузер: ${r.reason}"); phase = Phase.Error(r.userMessage); manual = true }

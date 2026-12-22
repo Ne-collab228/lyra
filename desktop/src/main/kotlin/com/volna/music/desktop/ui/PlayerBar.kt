@@ -80,6 +80,10 @@ fun PlayerBar(vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Un
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { vm.openArtists() },
                     )
+                    // например «Нет устройства вывода звука»: позиция в этом случае стоит, и это должно быть видно
+                    ui.error?.let { err ->
+                        Text(err, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 LikeButton(liked = ui.like.isLiked(), onClick = vm::toggleLike, size = 44.dp, iconSize = 24.dp)
             } else {

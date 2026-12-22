@@ -239,19 +239,33 @@ class AppContainer(
         }
     }
 
+    /**
+     * Завершение за ~3 с: сначала данные (очередь, статистика, волна, настройки), потом остановка звука и медиа-панели.
+     * Всё выполняется в отдельном потоке-демоне; что не успело — бросается, процесс завершает вызывающий (exitProcess).
+     */
     override fun close() {
-        runCatching { mediaBridge?.close() }
-        runCatching { player.close() }
-        runCatching { audio.close() }
-        runCatching { mediaControls.close() }
-        // дописать отложенные записи данных
-        // последние записи прослушиваний ещё в очереди рекордера: дождаться, затем сбросить файл
-        runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(3_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
-        runCatching { registry.get<FileStatsDao>().close() }
-        runCatching { registry.get<FileWaveStore>().close() }
-        runCatching { DesktopPrefs.flushAll() }
-        appScope.cancel()
+        val worker = Thread({
+            fun step(name: String, block: () -> Unit) {
+                val t = System.nanoTime()
+                runCatching { block() }.onFailure { AppLog.w("Lyra", "завершение: шаг «$name» не удался: ${it.javaClass.simpleName}") }
+                val ms = (System.nanoTime() - t) / 1_000_000
+                if (ms > 300) AppLog.i("Lyra", "завершение: «$name» занял $ms мс")
+            }
+            step("мост медиа-клавиш") { mediaBridge?.close() }
+            step("плеер и очередь") { player.close() }
+            step("статистика") { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(1_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
+            step("файл статистики") { registry.get<FileStatsDao>().close() }
+            step("профиль волны") { registry.get<FileWaveStore>().close() }
+            step("настройки") { DesktopPrefs.flushAll() }
+            step("звук") { audio.close() }
+            step("медиа-панель") { mediaControls.close() }
+            appScope.cancel()
+        }, "lyra-shutdown").apply { isDaemon = true; start() }
+        worker.join(CLOSE_BUDGET_MS)
+        if (worker.isAlive) AppLog.w("Lyra", "завершение не уложилось в ${CLOSE_BUDGET_MS} мс, выхожу принудительно")
     }
+
+    private companion object { const val CLOSE_BUDGET_MS = 3_000L }
 }
 
 /** SecretBox для файла сессии: AES-GCM, ключ (32 случайных байта) хранится в [SecretStore] (на Windows — DPAPI текущего пользователя). */

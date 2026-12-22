@@ -7,6 +7,7 @@ import com.volna.music.domain.PlaybackReporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.security.SecureRandom
@@ -68,6 +69,8 @@ class PlaybackReporterImpl(
     }
 
     private suspend fun get(baseUrl: String, query: String) = withContext(Dispatchers.IO) {
+        // Адрес берётся из ответа сервера, а запрос идёт с cookie аккаунта: чужой хост получить их не должен
+        if (!isAllowedTrackingUrl(baseUrl)) return@withContext
         val origin = WebRemix.ORIGIN
         val rb = Request.Builder().url(appendQuery(baseUrl, query)).header("User-Agent", WebRemix.USER_AGENT).header("Referer", "$origin/")
         for ((k, v) in auth.authHeaders(origin)) rb.header(k, v)
@@ -80,6 +83,14 @@ class PlaybackReporterImpl(
 
         /** Client Playback Nonce: 16 символов [A-Za-z0-9_-]. */
         fun newCpn(): String = buildString { repeat(16) { append(ALPHABET[rnd.nextInt(ALPHABET.length)]) } }
+
+        /** Только https и youtube.com с поддоменами (s.youtube.com, www.youtube.com и т.д.). */
+        fun isAllowedTrackingUrl(url: String): Boolean {
+            val u = url.toHttpUrlOrNull() ?: return false
+            if (u.scheme != "https") return false
+            val h = u.host.lowercase()
+            return h == "youtube.com" || h.endsWith(".youtube.com")
+        }
 
         fun buildPlaybackQuery(cpn: String) = "ver=2&c=WEB_REMIX&cpn=$cpn"
 

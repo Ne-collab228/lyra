@@ -31,6 +31,8 @@ data class EngineState(
     val sampleRateHz: Int? = null,
     val bitrateKbps: Int? = null,
     val error: String? = null,
+    /** Не пусто, пока нет рабочего устройства вывода: звука нет, позиция стоит, движок пробует открыть вывод заново. */
+    val outputError: String? = null,
 )
 
 sealed interface EngineEvent {

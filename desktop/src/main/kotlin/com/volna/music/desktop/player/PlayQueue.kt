@@ -14,7 +14,11 @@ import kotlin.random.Random
 class PlayQueue(private val random: Random = Random.Default) {
     private class Entry(val track: Track)
 
-    private val items = ArrayList<Entry>()
+    /** Список с доступом к счётчику структурных изменений: копия для показа строится только после них. */
+    private class Items : ArrayList<Entry>() { val mods: Int get() = modCount }
+    private val items = Items()
+    private var cachedTracks: List<Track> = emptyList()
+    private var cachedMods = -1
     private var playOrder = ArrayList<Entry>()
     private var currentEntry: Entry? = null
 
@@ -22,7 +26,10 @@ class PlayQueue(private val random: Random = Random.Default) {
         private set
     var repeat: RepeatMode = RepeatMode.OFF
 
-    val tracks: List<Track> get() = items.map { it.track }
+    val tracks: List<Track> get() {
+        if (cachedMods != items.mods) { cachedTracks = items.map { it.track }; cachedMods = items.mods }
+        return cachedTracks
+    }
     val size: Int get() = items.size
     val isEmpty: Boolean get() = items.isEmpty()
     val current: Track? get() = currentEntry?.track

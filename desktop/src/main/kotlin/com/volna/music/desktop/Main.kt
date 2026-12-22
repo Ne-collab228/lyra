@@ -92,7 +92,7 @@ fun main(args: Array<String>) {
         var visible by remember { mutableStateOf(true) }
         var exiting by remember { mutableStateOf(false) }
         // выход: окно закрывается сразу, данные сохраняются после, а процесс завершается не позже чем через ~3 с
-        val quit = remember { { WindowPrefs.save(WindowPrefs.of(state)); startExitWatchdog(); exiting = true } }
+        val quit = remember { { WindowPrefs.save(WindowPrefs.of(state)); RenderMode.onExit(); startExitWatchdog(); exiting = true } }
         if (exiting) { LaunchedEffect(Unit) { exitApplication() }; return@application }
         // просьба завершить копию (Lyra.exe --quit, установщик): сохранить и выйти, даже если окно спрятано в трее
         LaunchedEffect(Unit) { instance.onExitRequest { quit() } }
@@ -144,6 +144,7 @@ fun main(args: Array<String>) {
             InterceptPlatformTextInput(textInputCounter) { LyraRoot(container, back, windowActive) }
         }
     }
+    RenderMode.onExit()
     container.close()
     instance.close()
     AppLog.i("Lyra", "Выход")

@@ -500,8 +500,57 @@ class EngineTest {
         waitUntil(what = "переоткрыли вывод") { factory.sinks.size == 2 }
         waitUntil(what = "играет на новом") { factory.sinks[1].frames > 48_000 }
         assertEquals(EngineStatus.PLAYING, engine.state.value.status)
-        assertTrue(logs.any { it.contains("сбой вывода") })
+        assertTrue(logs.any { it.contains("вывод недоступен") })
         waitEnded("a")
+    }
+
+    @Test fun missingOutputIsReportedNotPlayedSilentlyAndRecoversOnPlay() {
+        val f = FlakySinkFactory(); f.available = false
+        val e = DefaultAudioEngine({ logs += it }, f)
+        try {
+            e.play(track("a", Media.sine(440, 20.0, "webm")))
+            waitUntil(what = "ошибка вывода в состоянии") { e.state.value.outputError != null }
+            val p0 = e.state.value.positionMs
+            Thread.sleep(400)
+            assertTrue("позиция не бежит без звука", e.state.value.positionMs - p0 < 100)
+            assertNotEquals(EngineStatus.PLAYING, e.state.value.status)
+            // команды остаются живыми
+            e.setVolume(0.5f); e.pause()
+            waitUntil(what = "пауза принята") { e.state.value.status == EngineStatus.PAUSED || e.state.value.outputError != null }
+            // устройство вернулось; play() пробует открыть сразу, не дожидаясь 2 с
+            f.available = true
+            val t0 = System.nanoTime()
+            e.play(track("b", Media.sine(440, 20.0, "webm")))
+            waitUntil(what = "заиграло") { e.state.value.trackId == "b" && e.state.value.status == EngineStatus.PLAYING && e.state.value.positionMs > 300 }
+            assertTrue("быстрее периодического повтора", (System.nanoTime() - t0) / 1_000_000 < 1_900)
+            assertNull(e.state.value.outputError)
+        } finally { e.close() }
+    }
+
+    @Test fun deviceThatDiesMidPlaybackIsRetriedPeriodically() {
+        val f = FlakySinkFactory()
+        val e = DefaultAudioEngine({ logs += it }, f)
+        try {
+            e.play(track("a", Media.sine(440, 30.0, "webm")))
+            waitUntil(what = "играет") { e.state.value.positionMs > 500 }
+            f.available = false
+            f.sinks.last().failAtFrame(f.sinks.last().frames + 4_800)
+            waitUntil(what = "ошибка вывода") { e.state.value.outputError != null }
+            f.available = true
+            waitUntil(5_000, "само вернулось через периодический повтор") { e.state.value.outputError == null && f.sinks.size >= 2 }
+            val p = e.state.value.positionMs
+            waitUntil(what = "позиция снова идёт") { e.state.value.positionMs > p + 300 }
+        } finally { e.close() }
+    }
+
+    @Test fun closeIsBoundedEvenWhenTheSourceIsStuckInTheNetwork() {
+        newEngine()
+        engine.play(track("a", Media.sine(440, 20.0, "webm"), stallAfter = 20_000))
+        waitUntil(what = "заиграл") { engine.state.value.status == EngineStatus.PLAYING || engine.state.value.status == EngineStatus.BUFFERING }
+        val t0 = System.nanoTime()
+        engine.close()
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("close() занял $ms мс", ms < 3_000)
     }
 
     @Test fun outputsListDoesNotThrowOnRealJavaSound() {

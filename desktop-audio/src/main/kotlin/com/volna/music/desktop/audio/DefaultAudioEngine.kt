@@ -127,7 +127,7 @@ internal class DefaultAudioEngine(
 
     // ---------------- публичный API ----------------
 
-    override fun play(track: EngineTrack, startMs: Long, crossfadeMs: Int) = post { doPlay(track, startMs.coerceAtLeast(0), crossfadeMs) }
+    override fun play(track: EngineTrack, startMs: Long, crossfadeMs: Int) = post { retryNow = true; doPlay(track, startMs.coerceAtLeast(0), crossfadeMs) }
     override fun setNext(track: EngineTrack?, crossfadeMs: Int) = post { doSetNext(track, crossfadeMs) }
     override fun pause() = post { if (cur != null || out != null) { userPaused = true; pauseT = 0f } }
     override fun resume() = post { userPaused = false; pauseT = 1f }
@@ -141,16 +141,19 @@ internal class DefaultAudioEngine(
     override fun outputs(): List<OutputDevice> = sinkFactory.outputs()
     override fun selectOutput(id: String?) { selectedOutput = id; post { swapSink = true } }
 
+    /** Закрытие ограничено по времени (все потоки демоны: если что-то застряло в сети или драйвере, процесс всё равно завершится). */
     override fun close() {
         if (closed) return
         closed = true
+        val deadline = System.nanoTime() + CLOSE_BUDGET_NS
+        fun left() = ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(50)
         LockSupport.unpark(mixer)
-        mixer.join(5000)
-        warmup.join(5000)
+        mixer.join(left().coerceAtMost(1_000))
         for (s in liveSnapshot()) s.shutdown()
         janitorQ.offer(poison)
-        janitor.join(15000)
-        for (s in liveSnapshot()) s.join(2000)
+        janitor.join(left().coerceAtMost(800))
+        for (s in liveSnapshot()) s.join(left().coerceAtMost(200))
+        if (mixer.isAlive || janitor.isAlive) log("audio: закрытие не уложилось в срок, потоки оставлены демонами")
         live.clear()
     }
 
@@ -261,58 +264,95 @@ internal class DefaultAudioEngine(
 
     // ---------------- цикл микшера ----------------
 
+    /** Устройство вывода не открыто: звук не идёт, позиция стоит, в состоянии [EngineState.outputError]. Повтор: раз в 2 с и сразу при play()/смене устройства. */
+    @Volatile private var noDevice = false
+    private var retryNow = true
+    private var nextRetryNs = 0L
+
     private fun runMixer() {
-        var sink: AudioSink = openSink()
+        var sink: AudioSink? = null
         var sinkStarted = false
+        fun dropSink(why: String) {
+            log("audio: вывод недоступен ($why), буду пробовать открыть заново")
+            runCatching { sink?.close() }
+            sink = null; sinkStarted = false
+            cumWritten = 0
+            runCatching { flushMarkers(true) }
+            noDevice = true
+            retryNow = true
+            nextRetryNs = 0L
+        }
         try {
             while (!closed) {
-                while (true) { (cmds.poll() ?: break).invoke() }
-                if (swapSink) {
-                    swapSink = false
-                    flushMarkers(true)
-                    runCatching { sink.close() }
-                    sink = openSink(); sinkStarted = false
-                    cumWritten = 0
-                }
-                val idle = isIdle()
-                if (idle && mHead == mTail && pendingEvents.isEmpty()) {
-                    // всё проиграно и играть нечего: останавливаем устройство и спим до команды
-                    if (sinkStarted) { sink.stop(); sinkStarted = false }
-                    publish(sink.playedFrames(), force = true)
-                    if (_levels.value.let { it.bass != 0f || it.mid != 0f || it.treble != 0f }) _levels.value = Levels(0f, 0f, 0f)
-                    LockSupport.parkNanos(this, 100_000_000)
-                    continue
-                }
-                if (!sinkStarted) { sink.start(); sinkStarted = true }
-                renderBlock()
+                // Любой сбой одной итерации не должен убивать поток микшера
                 try {
-                    sink.write(mix, BLOCK)
+                    while (true) { val c = cmds.poll() ?: break; try { c.invoke() } catch (t: Throwable) { log("audio: сбой команды ${t.javaClass.simpleName}: ${t.message}") } }
+                    if (swapSink) {
+                        swapSink = false
+                        runCatching { flushMarkers(true) }
+                        runCatching { sink?.close() }
+                        sink = null; sinkStarted = false; cumWritten = 0
+                        retryNow = true
+                    }
+                    if (sink == null) {
+                        val now = System.nanoTime()
+                        if (retryNow || now >= nextRetryNs) {
+                            retryNow = false
+                            nextRetryNs = now + OUTPUT_RETRY_NS
+                            sink = tryOpenSink()
+                            if (sink != null) { noDevice = false; sinkStarted = false; cumWritten = 0 } else noDevice = true
+                        }
+                        if (sink == null) {
+                            // без устройства: позиция стоит, команды обрабатываются, состояние сообщает причину
+                            runCatching { flushMarkers(true) }
+                            publish(0, force = true)
+                            LockSupport.parkNanos(this, 50_000_000)
+                            continue
+                        }
+                    }
+                    val sk = sink!!
+                    val idle = isIdle()
+                    if (idle && mHead == mTail && pendingEvents.isEmpty()) {
+                        // всё проиграно и играть нечего: останавливаем устройство и спим до команды
+                        if (sinkStarted) { sk.stop(); sinkStarted = false }
+                        publish(sk.playedFrames(), force = true)
+                        if (_levels.value.let { it.bass != 0f || it.mid != 0f || it.treble != 0f }) _levels.value = Levels(0f, 0f, 0f)
+                        LockSupport.parkNanos(this, 100_000_000)
+                        continue
+                    }
+                    if (!sinkStarted) { sk.start(); sinkStarted = true }
+                    renderBlock()
+                    try {
+                        sk.write(mix, BLOCK)
+                    } catch (t: Throwable) {
+                        if (closed) break
+                        dropSink("${t.javaClass.simpleName}: ${t.message}")
+                        continue
+                    }
+                    cumWritten += BLOCK
+                    pump(sk.playedFrames())
                 } catch (t: Throwable) {
-                    log("audio: сбой вывода (${t.javaClass.simpleName}: ${t.message}), открываю устройство заново")
-                    runCatching { sink.close() }
-                    sink = openSink(); sinkStarted = false
-                    cumWritten = 0
-                    flushMarkers(true)
-                    continue
+                    if (closed) break
+                    log("audio: сбой итерации микшера (${t.javaClass.simpleName}: ${t.message}), продолжаю")
+                    if (sink != null && t is AudioSinkException) dropSink(t.message ?: "сбой")
+                    LockSupport.parkNanos(20_000_000)
                 }
-                cumWritten += BLOCK
-                pump(sink.playedFrames())
             }
         } catch (t: Throwable) {
             log("audio: поток микшера упал: ${t.javaClass.simpleName}: ${t.message}")
             _state.value = _state.value.copy(status = EngineStatus.ERROR, error = t.message ?: t.javaClass.simpleName)
         } finally {
-            runCatching { sink.close() }
+            runCatching { sink?.close() }
             release(cur); release(out); release(next)
             cur = null; out = null; next = null
         }
     }
 
-    private fun openSink(): AudioSink = try {
+    private fun tryOpenSink(): AudioSink? = try {
         sinkFactory.create(selectedOutput)
     } catch (t: Throwable) {
-        log("audio: не удалось открыть вывод (${t.message}), работаю без звука")
-        NullSink()
+        log("audio: не удалось открыть вывод (${t.javaClass.simpleName}: ${t.message})")
+        null
     }
 
     private fun isIdle(): Boolean {
@@ -609,19 +649,20 @@ internal class DefaultAudioEngine(
         if (force) { while (mHead != mTail) applyMarker(mHead++) }
         val status = when (audStatus) {
             ST_BUFFERING -> EngineStatus.BUFFERING
-            ST_PLAYING -> EngineStatus.PLAYING
+            ST_PLAYING -> if (noDevice) EngineStatus.BUFFERING else EngineStatus.PLAYING
             ST_PAUSED -> EngineStatus.PAUSED
             ST_ENDED -> EngineStatus.ENDED
             ST_ERROR -> EngineStatus.ERROR
             else -> EngineStatus.IDLE
         }
         var posFrames = audPos
-        if (audStatus == ST_PLAYING && heard > audCum) posFrames += heard - audCum
+        if (audStatus == ST_PLAYING && !noDevice && heard > audCum) posFrames += heard - audCum
         var posMs = (posFrames / 48).coerceAtLeast(0)
         audDur?.let { posMs = min(posMs, it) }
         val st = EngineState(
             trackId = audId, status = status, positionMs = posMs, bufferedMs = audBuf.toLong(), durationMs = audDur,
             codec = audCodec, sampleRateHz = audRate, bitrateKbps = audBitrate, error = audErr,
+            outputError = if (noDevice) NO_OUTPUT else null,
         )
         if (st != _state.value) _state.value = st
     }
@@ -638,6 +679,9 @@ internal class DefaultAudioEngine(
         const val VOL_STEP = 1f / 720f
         const val LEVEL_HOP = 1600
         const val PUBLISH_NS = 40_000_000L
+        const val NO_OUTPUT = "нет устройства вывода"
+        const val CLOSE_BUDGET_NS = 2_000_000_000L
+        const val OUTPUT_RETRY_NS = 2_000_000_000L
         const val ST_IDLE = 0
         const val ST_BUFFERING = 1
         const val ST_PLAYING = 2
@@ -649,6 +693,11 @@ internal class DefaultAudioEngine(
         const val ENV_OUT = 2
         const val ENV_HOLD_OUT = 3
     }
+}
+
+internal class NullSinkFactory : SinkFactory {
+    override fun outputs() = listOf(OutputDevice("null", "Без звука", true))
+    override fun create(deviceId: String?): AudioSink = NullSink()
 }
 
 /** Беззвучный приёмник в реальном времени: запасной вариант, если устройство вывода не открылось. */

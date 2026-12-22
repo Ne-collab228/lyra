@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.serialization.json.Json
 import mockwebserver3.MockResponse
@@ -53,9 +54,12 @@ class ControllerTest {
             engine = engine, resolver = resolver, settings = settings, bus = bus, waveEngine = wave, network = network,
             reporter = null, listens = null, likeResolver = null, http = OkHttpClient(), sleepTimer = sleep, snapshots = store,
             appScope = scope, log = { logs += it }, likes = likes, onVolumeChanged = { volumes += it }, tuning = tuning,
+            connectivityProbe = { probe() },
         ).also { controller = it }
     }
 
+    @Volatile private var probeOk: Boolean? = null
+    private suspend fun probe() = probeOk ?: network.online.value
     private val fast = DesktopPlayerController.Tuning(tickMs = 40, stallMs = 3_000, resolveStallMs = 500, retryDelayMs = 20, prefetchAhead = 2)
     /** Для тестов зависаний: стоянка дольше 400 мс считается зависанием. */
     private val stalling = DesktopPlayerController.Tuning(tickMs = 40, stallMs = 400, resolveStallMs = 500, retryDelayMs = 20, prefetchAhead = 2)
@@ -315,5 +319,62 @@ class ControllerTest {
         wait("волна играет") { engine.plays.isNotEmpty() }
         assertTrue(c.state.value.source is QueueSource.Wave)
         assertTrue(c.state.value.queue.size >= 3)
+    }
+
+    @Test fun nextTrackFailingAfterEndedAdvancesAtOnceWithoutWaitingForWatchdog() {
+        val c = make()
+        c.playQueue(queue("a", "b", "c"), 0, QueueSource.Other)
+        wait("b подготовлен") { engine.nexts.contains("b") }
+        engine.emit(EngineEvent.Ended("a", 200_000))
+        engine.emit(EngineEvent.Failed("b", "403"))
+        val t0 = System.currentTimeMillis()
+        wait("play b по ладдеру", 2_000) { engine.plays.any { it.id == "b" } }
+        assertTrue("сразу, а не через сторож", System.currentTimeMillis() - t0 < 1_500)
+        assertEquals("b", c.state.value.current?.videoId)
+        assertEquals("старый трек не переигрывался", 0, engine.plays.count { it.id == "a" } - 1)
+    }
+
+    @Test fun networkFailurePausesInPlaceAndResumesWithoutSkippingOrCountingErrors() {
+        engine.autoStart = false
+        val c = make(tuning = DesktopPlayerController.Tuning(tickMs = 40, stallMs = 3_000, resolveStallMs = 500, retryDelayMs = 20, prefetchAhead = 2, netProbeMs = 60))
+        c.playQueue(queue("a", "b", "c"), 0, QueueSource.Other)
+        wait("a") { engine.plays.isNotEmpty() }
+        engine.startedPlaying("a", 30_000)
+        wait("играет") { c.state.value.isPlaying }
+        // монитор сети ещё считает, что сеть есть (после сна ПК), но связи нет
+        probeOk = false
+        repeat(5) { engine.fail("a", "Unable to resolve host"); Thread.sleep(150) }
+        assertEquals("ни одного пропуска", listOf("a"), engine.plays.map { it.id }.distinct())
+        assertTrue(c.state.value.error?.contains("Нет сети") == true)
+        probeOk = true
+        wait("продолжение с той же позиции") { engine.plays.size >= 2 }
+        assertEquals("a", engine.plays.last().id)
+        assertTrue("позиция ${engine.plays.last().startMs}", engine.plays.last().startMs in 29_000..31_000)
+        assertNull(c.state.value.error)
+    }
+
+    @Test fun missingOutputDeviceIsShownAndIsNotTreatedAsStalledTrack() {
+        val c = make(tuning = stalling)
+        c.playQueue(queue("a", "b"), 0, QueueSource.Other)
+        wait("играет") { c.state.value.isPlaying }
+        engine.set(engine.state.value.copy(status = EngineStatus.BUFFERING, outputError = "нет устройства вывода"))
+        wait("сообщение в состоянии") { c.state.value.error?.contains("устройства вывода") == true }
+        Thread.sleep(1_200)
+        assertEquals("сторож не пересоздаёт трек", 1, engine.plays.size)
+    }
+
+    @Test fun positionIsPublishedAboutFourTimesPerSecondAndQueueIsNotCopiedEachTime() {
+        val c = make()
+        c.playQueue(queue("a", "b", "c"), 0, QueueSource.Other)
+        wait("играет") { c.state.value.isPlaying }
+        val seen = java.util.concurrent.atomic.AtomicInteger()
+        val queues = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        val job = kotlinx.coroutines.GlobalScope.launch { c.state.collect { seen.incrementAndGet(); synchronized(queues) { queues.add(it.queue) } } }
+        val t0 = System.currentTimeMillis()
+        var p = 1_000L
+        while (System.currentTimeMillis() - t0 < 2_000) { engine.position("a", p); p += 40; Thread.sleep(40) }
+        job.cancel()
+        assertTrue("обновлений ${seen.get()}", seen.get() in 3..14)
+        assertEquals("один и тот же список очереди", 1, synchronized(queues) { queues.size })
     }
 }

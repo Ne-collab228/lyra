@@ -54,7 +54,7 @@ fun MonthCard(ui: MonthCardUi, onClick: () -> Unit, modifier: Modifier = Modifie
             if (ui.hasData) {
                 Text(
                     formatListening((ui.totalPlayedMs * reveal.value).toLong()),
-                    style = TextStyle(fontFeatureSettings = "tnum", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, color = Color.White),
+                    style = TextStyle(fontFamily = com.volna.music.ui.theme.Manrope, fontFeatureSettings = "tnum", fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, color = Color.White),
                     maxLines = 1,
                 )
                 Text(playsText(ui.plays), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.82f))
