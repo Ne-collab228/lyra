@@ -149,11 +149,7 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
 
     track?.let { t ->
         val liked = coordinator.effectiveLike(t, likes) == LikeStatus.LIKE
-        ModalBottomSheet(
-            onDismissRequest = coordinator::dismissTrackMenu,
-            sheetState = rememberModalBottomSheetState(),
-            containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
-        ) {
+        AppContextMenu(onDismissRequest = coordinator::dismissTrackMenu) {
             Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Cover(t.thumbnailUrl, t.title, Modifier.size(60.dp), RoundedCornerShape(16.dp))
@@ -198,7 +194,7 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
 @Composable
 private fun MenuItem(icon: ImageVector, label: String, index: Int = 0, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().staggerIn(index).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().staggerIn(index).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = if (com.volna.music.ui.LocalDesktopUi.current) 9.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -213,11 +209,7 @@ private fun AddToPlaylistSheet(track: Track, vm: TrackMenuViewModel) {
     val state by vm.playlists.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     val close = vm.coordinator::dismissAddToPlaylist
-    ModalBottomSheet(
-        onDismissRequest = close,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
-    ) {
+    AppSheet(onDismissRequest = close) {
         Column(Modifier.navigationBarsPadding()) {
             Text("Добавить в плейлист", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             MenuItem(Icons.Rounded.Add, "Новый плейлист") { creating = true }

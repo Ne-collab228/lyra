@@ -185,7 +185,7 @@ fun StatsContent(
         }
         item(key = "foot") {
             Text(
-                "Статистика хранится только на этом телефоне и не зависит от сети и входа в аккаунт. Экспорт и сброс — в настройках.",
+                "Статистика хранится только ${com.volna.music.ui.LocalDeviceWords.current.onThis} и не зависит от сети и входа в аккаунт. Экспорт и сброс — в настройках.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp),
             )

@@ -4,6 +4,7 @@ import com.volna.music.ui.components.ScrollingText
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,11 +97,7 @@ fun QueueSheet(
     onShake: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = com.volna.music.ui.theme.sheetContainerColor, shape = SheetShape,
-    ) {
+    com.volna.music.ui.components.AppSheet(onDismissRequest = onDismiss, skipPartiallyExpanded = true) {
         QueueSheetContent(ui, onPlay, onRemove, onMove, onShake)
     }
 }
@@ -175,6 +172,10 @@ private fun QueueHeader(text: String) {
     )
 }
 
+/** Вид очереди: фон строки и способ перетаскивания. По умолчанию — как на телефоне; desktop: прозрачный фон и перетаскивание без долгого нажатия. */
+class QueueStyle(val rowBackground: Color = Color(0xFF141418), val immediateDrag: Boolean = false)
+val LocalQueueStyle = androidx.compose.runtime.staticCompositionLocalOf { QueueStyle() }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> Unit, onMove: (Int, Int) -> Unit) {
@@ -190,6 +191,7 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
     LaunchedEffect(Unit) { state.scrollToItem((ui.currentIndex - 1).coerceIn(0, (queue.size - 1).coerceAtLeast(0))) }
     val keys = remember(queue) { uniqueQueueKeys("q_", queue) }
     val queueSize by rememberUpdatedState(queue.size)
+    val immediate = LocalQueueStyle.current.immediateDrag
     Column {
         Text(
             "Очередь · ${queue.size}", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold),
@@ -207,7 +209,8 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
                     state = swipe,
                     enableDismissFromStartToEnd = false,
                     backgroundContent = {
-                        Box(
+                        // фон «удалить» рисуется только во время свайпа (иначе просвечивает под прозрачными строками desktop)
+                        if (swipe.dismissDirection != SwipeToDismissBoxValue.Settled) Box(
                             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(end = 24.dp),
                             contentAlignment = Alignment.CenterEnd,
                         ) { Icon(Icons.Rounded.DeleteOutline, "Убрать из очереди", tint = MaterialTheme.colorScheme.onErrorContainer) }
@@ -215,7 +218,7 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
                     modifier = Modifier.height(64.dp)
                         .graphicsLayer { if (dragging == i) translationY = dragOffset },
                 ) {
-                    Box(Modifier.background(Color(0xFF141418))) {
+                    Box(Modifier.background(LocalQueueStyle.current.rowBackground)) {
                         TrackRow(
                             t, onClick = { onPlay(i) },
                             isCurrent = i == ui.currentIndex, isPlaying = ui.isPlaying,
@@ -224,21 +227,20 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
                                 Icon(
                                     Icons.Rounded.DragHandle, "Перетащить: ${t.title}",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp).size(28.dp).pointerInput(Unit) {
-                                        detectDragGesturesAfterLongPress(
-                                            onDragStart = { dragging = index; dragOffset = 0f },
-                                            onDrag = { change, d ->
-                                                change.consume()
-                                                dragOffset += d.y
-                                                if (dragOffset > rowPx * 0.6f && dragging < queueSize - 1) {
-                                                    onMove(dragging, dragging + 1); dragging += 1; dragOffset -= rowPx
-                                                } else if (dragOffset < -rowPx * 0.6f && dragging > 0) {
-                                                    onMove(dragging, dragging - 1); dragging -= 1; dragOffset += rowPx
-                                                }
-                                            },
-                                            onDragEnd = { dragging = -1; dragOffset = 0f },
-                                            onDragCancel = { dragging = -1; dragOffset = 0f },
-                                        )
+                                    modifier = Modifier.padding(horizontal = 8.dp).size(28.dp).pointerInput(immediate) {
+                                        val start: (androidx.compose.ui.geometry.Offset) -> Unit = { dragging = index; dragOffset = 0f }
+                                        val drag: (androidx.compose.ui.input.pointer.PointerInputChange, androidx.compose.ui.geometry.Offset) -> Unit = { change, d ->
+                                            change.consume()
+                                            dragOffset += d.y
+                                            if (dragOffset > rowPx * 0.6f && dragging < queueSize - 1) {
+                                                onMove(dragging, dragging + 1); dragging += 1; dragOffset -= rowPx
+                                            } else if (dragOffset < -rowPx * 0.6f && dragging > 0) {
+                                                onMove(dragging, dragging - 1); dragging -= 1; dragOffset += rowPx
+                                            }
+                                        }
+                                        val end = { dragging = -1; dragOffset = 0f }
+                                        if (immediate) detectDragGestures(onDragStart = start, onDrag = drag, onDragEnd = end, onDragCancel = end)
+                                        else detectDragGesturesAfterLongPress(onDragStart = start, onDrag = drag, onDragEnd = end, onDragCancel = end)
                                     },
                                 )
                             },
@@ -263,10 +265,9 @@ fun LyricsSheet(
 ) {
     val palette = rememberCoverPalette(ui.track?.thumbnailUrl, ui.track?.title ?: "volna")
     val bg = palette.dominant.toBackgroundTone(0.13f, 0.5f)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg, shape = SheetShape,
+    com.volna.music.ui.components.AppSheet(
+        onDismissRequest = onDismiss, skipPartiallyExpanded = true,
+        containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg,
     ) {
         LyricsSheetContent(ui, lyrics, onSeek, onRetry)
     }

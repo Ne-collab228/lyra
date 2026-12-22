@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -218,6 +221,47 @@ fun TracksDetailScreen(
         val nearEnd by remember { derivedStateOf { state.layoutInfo.let { it.visibleItemsInfo.lastOrNull()?.index ?: 0 } >= it_total(state) - 4 } }
         androidx.compose.runtime.LaunchedEffect(nearEnd) { if (nearEnd) onNearEnd() }
     }
+    val wide = com.volna.music.ui.LocalWideRows.current
+    if (wide) {
+        // desktop, широкое окно: слева обложка и информация, справа таблица треков на всю ширину
+        Box(modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().padding(top = 64.dp)) {
+                Column(Modifier.width(360.dp).fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = 24.dp, end = 16.dp, bottom = 16.dp)) {
+                    TracksHeaderWide(
+                        title = title, coverUrl = coverUrl, meta = meta, subtitle = subtitle,
+                        onPlay = { onPlay(null) }, onShuffle = onShuffle, onDownload = onDownload, extraActions = extraActions,
+                        coverIcon = coverIcon, onSubtitleClick = onSubtitleClick,
+                    )
+                }
+                LazyColumn(state = state, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = bottom + 16.dp, end = 8.dp)) {
+                    if (load is Load.Ready && load.data.isNotEmpty()) item(key = "cols") { TrackTableHeader(numbered) }
+                    when (load) {
+                        Load.Loading -> item { ListSkeleton(6, Modifier.padding(top = 8.dp)) }
+                        is Load.Error -> item { ErrorState(load.message, onRetry) }
+                        is Load.Ready -> {
+                            if (load.data.isEmpty()) item { EmptyState(Icons.Rounded.PlayArrow, "Здесь пока нет треков") }
+                            itemsIndexed(load.data, key = { i, t -> "${t.videoId}#$i" }) { i, t ->
+                                val d = downloads[t.videoId]
+                                TrackRow(
+                                    t, onClick = { onPlay(t) }, onMore = { onTrackMenu(t) },
+                                    isCurrent = t.videoId == currentVideoId, isPlaying = isPlaying,
+                                    index = if (numbered) i + 1 else null, showCover = !numbered,
+                                    downloadStatus = d?.status, downloadProgress = d?.progress ?: 0f,
+                                )
+                            }
+                        }
+                    }
+                    footer()
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onBack)
+                Spacer(Modifier.weight(1f))
+                OverflowButton(overflow)
+            }
+        }
+        return
+    }
     Box(modifier.fillMaxSize()) {
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
             item(key = "header") {
@@ -251,3 +295,52 @@ fun TracksDetailScreen(
 }
 
 private fun it_total(state: LazyListState): Int = state.layoutInfo.totalItemsCount
+
+/** Шапка таблицы треков (широкое окно). */
+@Composable
+private fun TrackTableHeader(numbered: Boolean) {
+    val c = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (numbered) Text("#", style = MaterialTheme.typography.labelMedium, color = c, modifier = Modifier.width(28.dp))
+        Text("Название", style = MaterialTheme.typography.labelMedium, color = c, modifier = Modifier.weight(1f).padding(start = if (numbered) 0.dp else 68.dp))
+        Text("Альбом", style = MaterialTheme.typography.labelMedium, color = c, modifier = Modifier.weight(0.8f).padding(horizontal = 12.dp))
+        Text("Время", style = MaterialTheme.typography.labelMedium, color = c, modifier = Modifier.padding(horizontal = 8.dp))
+        Spacer(Modifier.width(48.dp))
+    }
+    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(c.copy(alpha = 0.18f)))
+}
+
+/** Боковая шапка альбома/плейлиста для широкого окна: обложка, название, действия, всё по левому краю. */
+@Composable
+private fun TracksHeaderWide(
+    title: String, coverUrl: String?, meta: String?, subtitle: String?, onPlay: () -> Unit, onShuffle: () -> Unit,
+    onDownload: (() -> Unit)?, extraActions: @Composable () -> Unit, coverIcon: androidx.compose.ui.graphics.vector.ImageVector?,
+    onSubtitleClick: (() -> Unit)?,
+) {
+    Column {
+        Cover(coverUrl, title, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(28.dp), icon = coverIcon)
+        Spacer(Modifier.height(20.dp))
+        Text(
+            title, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold),
+            maxLines = 3, overflow = TextOverflow.Ellipsis,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.volna.onMediaVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = (if (onSubtitleClick != null) Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSubtitleClick) else Modifier).padding(vertical = 4.dp),
+            )
+        }
+        if (!meta.isNullOrBlank()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier.size(60.dp).clip(CircleShape).background(Color.White).clickableScale(onClick = onPlay),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.PlayArrow, "Играть", Modifier.size(34.dp), tint = Color(0xFF0A0A0C)) }
+            GlassIconButton(Icons.Rounded.Shuffle, "Перемешать и играть", onShuffle)
+            if (onDownload != null) GlassIconButton(Icons.Rounded.Download, "Скачать", onDownload)
+            extraActions()
+        }
+    }
+}
