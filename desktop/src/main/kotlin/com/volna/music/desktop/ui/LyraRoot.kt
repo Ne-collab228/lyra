@@ -125,7 +125,12 @@ private class ScreenStores {
     private val owners = HashMap<String, ScreenStoreOwner>()
     fun ownerFor(id: String): ViewModelStoreOwner = owners.getOrPut(id) { ScreenStoreOwner() }
     fun retain(alive: Set<String>): List<String> = owners.keys.filter { it !in alive }
-    fun clear(id: String) { owners.remove(id)?.viewModelStore?.clear() }
+    fun clear(id: String) {
+        val o = owners.remove(id) ?: return
+        val n = o.viewModelStore.keys().size
+        o.viewModelStore.clear()
+        com.volna.music.desktop.log.AppLog.i("Lyra", "ViewModel экрана очищены: $id ($n), осталось экранов с хранилищем: ${owners.size}")
+    }
     fun has(id: String) = id in owners
 }
 

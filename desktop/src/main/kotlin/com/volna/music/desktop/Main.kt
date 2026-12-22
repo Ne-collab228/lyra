@@ -90,6 +90,8 @@ fun main(args: Array<String>) {
             snapshotFlow { WindowPrefs.of(state) }.debounce(500).collect { WindowPrefs.save(it) }
         }
         var visible by remember { mutableStateOf(true) }
+        val hiddenByDriver = com.volna.music.desktop.debug.AutoDriver.forceHidden
+        LaunchedEffect(hiddenByDriver) { visible = !hiddenByDriver }
         var exiting by remember { mutableStateOf(false) }
         // выход: окно закрывается сразу, данные сохраняются после, а процесс завершается не позже чем через ~3 с
         val quit = remember { { WindowPrefs.save(WindowPrefs.of(state)); RenderMode.onExit(); startExitWatchdog(); exiting = true } }

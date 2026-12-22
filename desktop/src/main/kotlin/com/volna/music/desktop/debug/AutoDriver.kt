@@ -18,6 +18,8 @@ import javax.imageio.ImageIO
  */
 object AutoDriver {
     /** Только для замеров: команда `inactive`/`active` имитирует окно, спрятанное в трей. */
+    /** Только для проверок: `hide`/`show` имитируют окно, спрятанное в трей (visible = false). */
+    var forceHidden by androidx.compose.runtime.mutableStateOf(false)
     var forceInactive by androidx.compose.runtime.mutableStateOf(false)
 
     fun startIfRequested() {
@@ -28,6 +30,8 @@ object AutoDriver {
                 File(path).readLines().filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
                     val p = line.trim().split(" ", limit = 3)
                     when (p[0]) {
+                        "hide" -> forceHidden = true
+                        "show" -> forceHidden = false
                         "inactive" -> forceInactive = true
                         "active" -> forceInactive = false
                         "wait" -> Thread.sleep(p[1].toLong())

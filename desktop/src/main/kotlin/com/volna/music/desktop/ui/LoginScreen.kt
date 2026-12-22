@@ -116,7 +116,7 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                         phase = Phase.Running(LoginStatus.OpeningBrowser)
                         job = scope.launch {
                             // ожидание окна Edge идёт вне потока интерфейса: окно не зависает, отмена и уход с экрана не ждут
-                            val r = kotlinx.coroutines.withContext(Dispatchers.IO) { container.googleLogin.login { s -> phase = Phase.Running(s) } }
+                            val r = kotlinx.coroutines.withContext(Dispatchers.IO) { (com.volna.music.desktop.debug.DebugLogin.override ?: container.googleLogin).login { s -> phase = Phase.Running(s) } }
                             when (r) {
                                 is LoginResult.Success -> finish(r.cookieHeader)
                                 LoginResult.Cancelled -> phase = Phase.Error("Окно входа закрыто, но вход не выполнен. Нажмите «Войти через браузер», чтобы попробовать снова.")
