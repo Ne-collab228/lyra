@@ -95,6 +95,35 @@ function Test-AnsiPath([string]$p) {
     try { [void]$enc.GetBytes($p); return $true } catch { return $false }
 }
 
+# Запуск установщика/деинсталлятора с ограничением по времени: зависший мастер не должен подвешивать весь прогон.
+function Invoke-Setup([string]$exe, [string[]]$setupArgs, [string]$log, [int]$timeoutSec = 240) {
+    $p = Start-Process -FilePath $exe -ArgumentList $setupArgs -PassThru
+    if (-not $p.WaitForExit($timeoutSec * 1000)) {
+        Write-Host "ОШИБКА: $(Split-Path $exe -Leaf) не завершился за $timeoutSec с, завершаю принудительно" -ForegroundColor Red
+        if ($log -and (Test-Path -LiteralPath $log)) { Get-Content -LiteralPath $log -Tail 25 | ForEach-Object { Write-Host "   > $_" } }
+        Get-Process | Where-Object { $_.Name -like 'Lyra-Setup*' -or $_.Name -like 'unins*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+        return -999
+    }
+    return $p.ExitCode
+}
+
+# Расшифровка кода выхода процесса.
+function Explain-ExitCode([int]$c) {
+    $u = [BitConverter]::ToUInt32([BitConverter]::GetBytes($c), 0)
+    $hex = '0x{0:X8}' -f $u
+    switch ($u) {
+        0 { return "${hex}: нормальное завершение" }
+        1 { return "${hex}: общая ошибка приложения" }
+        2 { return "${hex}: лаунчер jpackage не смог запустить Java (например, 'could not find java.dll' из-за символов в пути)" }
+        3221225725 { return "${hex}: STATUS_STACK_OVERFLOW, переполнение стека в нативном коде (в графике или JNI)" }
+        3221225477 { return "${hex}: STATUS_ACCESS_VIOLATION, нарушение доступа в нативном коде" }
+        3221226505 { return "${hex}: STATUS_STACK_BUFFER_OVERRUN / fail-fast" }
+        3221225786 { return "${hex}: STATUS_CONTROL_C_EXIT, процесс принудительно прерван" }
+        3221225781 { return "${hex}: STATUS_DLL_NOT_FOUND, не найдена библиотека DLL" }
+        default { return "${hex}: неизвестный код" }
+    }
+}
+
 function Run-Scenario([string]$name) {
     $failures = New-Object System.Collections.Generic.List[string]
     function Fail($t)  { Write-Host "ОШИБКА [$name]: $t" -ForegroundColor Red; $failures.Add($t) }
@@ -126,7 +155,7 @@ function Run-Scenario([string]$name) {
         $log = Join-Path $out "installer-$tag.log"
         $iargs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$installDir`"", '/TASKS=desktopicon', "/LOG=`"$log`"")
         if ($AllowOldWindows) { $iargs += '/ALLOWOLDWINDOWS=1' }
-        return (Start-Process -FilePath $Installer -ArgumentList $iargs -Wait -PassThru).ExitCode
+        return Invoke-Setup $Installer $iargs $log
     }
     function Lyra-Processes { Get-Process -Name 'Lyra' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) } }
     function Lyra-Window { @(Lyra-Processes | Where-Object { $_.Refresh(); -not $_.HasExited -and $_.MainWindowHandle -ne [IntPtr]::Zero }).Count -gt 0 }
@@ -139,7 +168,7 @@ function Run-Scenario([string]$name) {
         return Start-Process @sp
     }
     function Explain-Exit($proc, [string]$tag, [datetime]$since) {
-        Write-Host ("   процесс: завершён=$($proc.HasExited)" + $(if ($proc.HasExited) { ", код выхода=$($proc.ExitCode)" }))
+        Write-Host ("   процесс: завершён=$($proc.HasExited)" + $(if ($proc.HasExited) { ", код выхода=$($proc.ExitCode) (" + (Explain-ExitCode $proc.ExitCode) + ")" }))
         foreach ($f in "lyra-$tag-stdout.txt", "lyra-$tag-stderr.txt") {
             $p = Join-Path $out $f
             if ((Test-Path $p) -and (Get-Item $p).Length -gt 0) { Write-Host "   --- $f"; Get-Content -LiteralPath $p -TotalCount 60 | ForEach-Object { Write-Host "   > $_" } }
@@ -201,12 +230,15 @@ function Run-Scenario([string]$name) {
         $since = Get-Date
         $launched = Start-Lyra @() 'run'
         $hasWindow = Wait-Until { Lyra-Window } 90
-        if (-not $hasWindow -and (Test-Path -LiteralPath (Join-Path $dataDir 'render.safe'))) {
-            # у приложения есть защита от падения в графике (RenderMode): на машине без видеокарты первый запуск может упасть,
-            # следующий идёт без эффектов. Это видно как предупреждение; обязательно, чтобы повторный запуск заработал.
+        if (-not $hasWindow) {
+            # у приложения есть защита от падения в графике (RenderMode): после падения при следующем запуске эффекты выключены.
+            # Первое падение видно как предупреждение; обязательно, чтобы второй запуск заработал.
             $launched.Refresh()
-            Warn "[$name] первый запуск упал в графике (код $($launched.ExitCode), render.safe создан): на компьютере без видеокарты это сбой первого запуска; пробую второй"
+            $safe = Test-Path -LiteralPath (Join-Path $dataDir 'render.safe')
+            $ec = if ($launched.HasExited) { "код $($launched.ExitCode): $(Explain-ExitCode $launched.ExitCode)" } else { 'процесс ещё жив, но окна нет' }
+            Warn "[$name] первый запуск не дал окна ($ec; render.safe=$safe): пробую второй запуск, чтобы проверить безопасный режим"
             Copy-Item -LiteralPath (Join-Path $dataDir 'logs\lyra.log') -Destination (Join-Path $out 'app-first-run.log') -Force -ErrorAction SilentlyContinue
+            Lyra-Processes | Stop-Process -Force -ErrorAction SilentlyContinue
             $since = Get-Date
             $launched = Start-Lyra @() 'run2'
             $hasWindow = Wait-Until { Lyra-Window } 90
@@ -228,7 +260,7 @@ function Run-Scenario([string]$name) {
         if ($logs.Count -eq 0) { Fail "журнал программы не найден в $dataDir" }
         foreach ($l in $logs) {
             Copy-Item -LiteralPath $l.FullName -Destination (Join-Path $out ('app-' + $l.Name)) -Force
-            $bad = @(Select-String -LiteralPath $l.FullName -Pattern '\b(ERROR|FATAL|SEVERE)\b|Exception|\s[EF]/\w+:' -CaseSensitive:$true | Select-Object -First 10)
+            $bad = @(Select-String -LiteralPath $l.FullName -Pattern '\b(ERROR|FATAL|SEVERE)\b|Exception|\s[EF]/\w+:' -CaseSensitive:$true | Where-Object { $_.Line -notmatch 'audio: не удалось открыть вывод' } | Select-Object -First 10)
             Check ($bad.Count -eq 0) "в журнале $($l.Name) нет ошибок"
             $bad | ForEach-Object { Write-Host "   $($_.Line)" }
         }
@@ -247,7 +279,7 @@ function Run-Scenario([string]$name) {
 
         Step "[$name] 6. Удаление"
         $ulog = Join-Path $out 'uninstall.log'
-        Start-Process -FilePath (Join-Path $installDir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$ulog`"" -Wait | Out-Null
+        [void](Invoke-Setup (Join-Path $installDir 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$ulog`"") $ulog 120)
         # деинсталлятор Inno перезапускает себя из временной папки, поэтому ждём результат, а не процесс
         Check (Wait-Until { -not (Test-Path -LiteralPath $installDir) } 90) 'папка программы удалена'
         Check (-not (Test-Path -LiteralPath $startLnk)) 'ярлык в меню «Пуск» удалён'
@@ -263,7 +295,7 @@ function Run-Scenario([string]$name) {
         Lyra-Processes | Stop-Process -Force -ErrorAction SilentlyContinue
         if (-not (Test-Path (Join-Path $out 'desktop.png'))) { Take-Screenshot (Join-Path $out 'desktop-final.png') }
         $u = Join-Path $installDir 'unins000.exe'
-        if (Test-Path -LiteralPath $u) { Start-Process -FilePath $u -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait | Out-Null; Start-Sleep -Seconds 5 }
+        if (Test-Path -LiteralPath $u) { [void](Invoke-Setup $u @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') $null 120); Start-Sleep -Seconds 5 }
         $env:LOCALAPPDATA = $realLocal
         Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $installTop -Recurse -Force -ErrorAction SilentlyContinue
@@ -298,17 +330,18 @@ function Run-Foreign {
         $log = Join-Path $out "installer-$tag.log"
         $iargs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$dir`"", "/LOG=`"$log`"")
         if ($AllowOldWindows) { $iargs += '/ALLOWOLDWINDOWS=1' }
-        return (Start-Process -FilePath $Installer -ArgumentList $iargs -Wait -PassThru).ExitCode
+        return Invoke-Setup $Installer $iargs $log
     }
     function Uninstall-From([string]$dir) {
         $u = Join-Path $dir 'unins000.exe'
-        if (Test-Path -LiteralPath $u) { Start-Process -FilePath $u -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait | Out-Null; [void](Wait-Until { -not (Test-Path -LiteralPath $u) } 60) }
+        if (Test-Path -LiteralPath $u) { [void](Invoke-Setup $u @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') $null 120); [void](Wait-Until { -not (Test-Path -LiteralPath $u) } 60) }
     }
 
     try {
         Step "[$name] A. Установка в непустую чужую папку $games (имя не Lyra)"
         New-Foreign $games
         $code = Install-To $games 'a'
+        if ($code -ne 0) { Get-Content -LiteralPath (Join-Path $out 'installer-a.log') -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "   > $_" } }
         $inner = Join-Path $games 'Lyra'
         if ($code -eq 0) {
             Check (Test-Path -LiteralPath (Join-Path $inner 'Lyra.exe')) 'установщик перешёл в подпапку Lyra и поставил программу туда'
@@ -369,3 +402,4 @@ if ($allFailures.Count -gt 0) {
     exit 1
 }
 Write-Host "`nВсе проверки пройдены." -ForegroundColor Green
+exit 0

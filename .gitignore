@@ -15,6 +15,13 @@ local.properties
 # Ключ подписи хранится вне git (только локально/в приватном хранилище).
 keystore/
 !desktop/src/main/kotlin/android/security/keystore/
+# даже в этой исключённой папке ключи и сертификаты не отслеживаются
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
 __pycache__/
 *.pyc
 docs/research/proto/newpipe/lib/
