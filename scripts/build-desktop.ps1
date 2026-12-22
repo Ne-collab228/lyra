@@ -8,6 +8,7 @@
 .PARAMETER Stage     All (по умолчанию), Tests, Dist, Installer, Smoke — выполнить только один этап (для CI)
 .PARAMETER SkipTests Не запускать тесты (быстрая пересборка)
 .PARAMETER SkipSmoke Не устанавливать и не запускать готовый установщик
+.PARAMETER SmokeScenario Ascii, Cyrillic или Both: какие сценарии проверки установки запускать (для CI по одному)
 .PARAMETER AllowOldWindows Только для CI на Windows Server: проверка установщика «нужна Windows 11» отключается. Дома не нужен.
 #>
 [CmdletBinding()]
@@ -15,7 +16,8 @@ param(
     [ValidateSet('All', 'Tests', 'Dist', 'Installer', 'Smoke')][string]$Stage = 'All',
     [switch]$SkipTests,
     [switch]$SkipSmoke,
-    [switch]$AllowOldWindows
+    [switch]$AllowOldWindows,
+    [ValidateSet('Ascii', 'Cyrillic', 'Both')][string]$SmokeScenario = 'Both'
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -118,7 +120,7 @@ if ($want.Installer) {
 if ($want.Smoke) {
     if (-not (Test-Path $setupExe)) { Die "Нет $setupExe. Сначала выполните этап Installer." }
     Step 'Проверка установки (тихая установка, запуск, обновление, удаление)'
-    $smokeArgs = @{ Installer = $setupExe; OutDir = (Join-Path $repo 'desktop\build\smoke') }
+    $smokeArgs = @{ Installer = $setupExe; OutDir = (Join-Path $repo 'desktop\build\smoke'); Scenario = $SmokeScenario }
     if ($AllowOldWindows) { $smokeArgs.AllowOldWindows = $true }
     & (Join-Path $repo 'desktop\installer\smoke-test.ps1') @smokeArgs
     if ($LASTEXITCODE -ne 0) { Die 'Проверка установки не пройдена, см. desktop\build\smoke' }
