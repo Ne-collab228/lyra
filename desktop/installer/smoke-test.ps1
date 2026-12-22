@@ -200,6 +200,16 @@ function Run-Scenario([string]$name) {
         $since = Get-Date
         $launched = Start-Lyra @() 'run'
         $hasWindow = Wait-Until { Lyra-Window } 90
+        if (-not $hasWindow -and (Test-Path -LiteralPath (Join-Path $dataDir 'render.safe'))) {
+            # у приложения есть защита от падения в графике (RenderMode): на машине без видеокарты первый запуск может упасть,
+            # следующий идёт без эффектов. Это видно как предупреждение; обязательно, чтобы повторный запуск заработал.
+            $launched.Refresh()
+            Warn "[$name] первый запуск упал в графике (код $($launched.ExitCode), render.safe создан): на компьютере без видеокарты это сбой первого запуска; пробую второй"
+            Copy-Item -LiteralPath (Join-Path $dataDir 'logs\lyra.log') -Destination (Join-Path $out 'app-first-run.log') -Force -ErrorAction SilentlyContinue
+            $since = Get-Date
+            $launched = Start-Lyra @() 'run2'
+            $hasWindow = Wait-Until { Lyra-Window } 90
+        }
         Check $hasWindow 'у программы появилось главное окно (за 90 с)'
         if ($hasWindow) {
             # пропустить приветствие настоящим щелчком мыши по «Пропустить» (смещение от левого верхнего угла окна 728x63 при размере по умолчанию)

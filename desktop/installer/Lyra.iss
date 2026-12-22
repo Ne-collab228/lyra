@@ -166,7 +166,8 @@ end;
 
 procedure InitializeWizard;
 begin
-  if not PathUsableByLauncher(WizardDirValue) then
+  { предлагаем безопасную папку только в обычном режиме; явный /DIR в тихом режиме не подменяется, а отклоняется в PrepareToInstall }
+  if (not WizardSilent) and (not PathUsableByLauncher(WizardDirValue)) then
     WizardForm.DirEdit.Text := 'C:\Lyra';
 end;
 
