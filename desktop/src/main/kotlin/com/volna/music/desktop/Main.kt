@@ -5,6 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.interceptPlatformTextInput
 import androidx.compose.ui.window.Tray
 import com.volna.music.desktop.ui.DesktopShortcuts
 import androidx.compose.runtime.snapshotFlow
@@ -28,7 +33,16 @@ import kotlinx.coroutines.flow.debounce
 import java.awt.Dimension
 import kotlin.system.exitProcess
 
-@OptIn(FlowPreview::class)
+/** Страховка выхода: если сохранение или закрытие зависло, процесс всё равно завершается. */
+private fun startExitWatchdog() {
+    Thread({
+        try { Thread.sleep(3000) } catch (_: InterruptedException) {}
+        AppLog.w("Lyra", "Выход затянулся дольше 3 с, завершаю принудительно")
+        Runtime.getRuntime().halt(0)
+    }, "lyra-exit-watchdog").apply { isDaemon = true }.start()
+}
+
+@OptIn(FlowPreview::class, ExperimentalComposeUiApi::class)
 fun main() {
     AppLog.init(AppPaths.logsDir)
     // распаковка нативных библиотек FFmpeg — в папку данных приложения, а не в %TEMP%
@@ -59,6 +73,11 @@ fun main() {
             snapshotFlow { WindowPrefs.of(state) }.debounce(500).collect { WindowPrefs.save(it) }
         }
         var visible by remember { mutableStateOf(true) }
+        var exiting by remember { mutableStateOf(false) }
+        // выход: окно закрывается сразу, данные сохраняются после, а процесс завершается не позже чем через ~3 с
+        val quit = remember { { WindowPrefs.save(WindowPrefs.of(state)); startExitWatchdog(); exiting = true } }
+        if (exiting) { LaunchedEffect(Unit) { exitApplication() }; return@application }
+        val windowActive = visible && !state.isMinimized && !com.volna.music.desktop.debug.AutoDriver.forceInactive
         DesktopShortcuts.closeToTray = remember { com.volna.music.desktop.di.DesktopPrefs(container.context).closeToTray }
         val trayOk = remember { androidx.compose.ui.window.isTraySupported }
         if (trayOk) {
@@ -72,15 +91,14 @@ fun main() {
                     Item("Следующий трек") { container.player.next() }
                     Item("Предыдущий трек") { container.player.previous() }
                     Separator()
-                    Item("Выход") { WindowPrefs.save(WindowPrefs.of(state)); exitApplication() }
+                    Item("Выход") { quit() }
                 },
             )
         }
         Window(
             visible = visible,
             onCloseRequest = {
-                WindowPrefs.save(WindowPrefs.of(state))
-                if (trayOk && DesktopShortcuts.closeToTray) visible = false else exitApplication()
+                if (trayOk && DesktopShortcuts.closeToTray) { WindowPrefs.save(WindowPrefs.of(state)); visible = false } else quit()
             },
             state = state,
             title = "Lyra",
@@ -95,8 +113,19 @@ fun main() {
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
             remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
-            LaunchedEffect(Unit) { instance.onActivate { window.isMinimized = false; window.toFront(); window.requestFocus() } }
-            LyraRoot(container, back)
+            LaunchedEffect(Unit) {
+                instance.onActivate {
+                    // второй запуск: показать окно из трея и из свёрнутого состояния
+                    visible = true
+                    state.isMinimized = false
+                    java.awt.EventQueue.invokeLater { window.isVisible = true; window.isMinimized = false; window.toFront(); window.requestFocus() }
+                }
+            }
+            // пока в поле ввода идёт набор текста, пробел и Ctrl+стрелки/Ctrl+L остаются обычными клавишами текста
+            Box(Modifier.fillMaxSize().interceptPlatformTextInput { request, next ->
+                DesktopShortcuts.textInputs.incrementAndGet()
+                try { next.startInputMethod(request) } finally { DesktopShortcuts.textInputs.decrementAndGet() }
+            }) { LyraRoot(container, back, windowActive) }
         }
     }
     container.close()

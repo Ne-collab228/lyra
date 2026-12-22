@@ -1,6 +1,8 @@
 package com.volna.music.desktop.debug
 
 import com.volna.music.desktop.log.AppLog
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import java.awt.Robot
 import java.awt.Toolkit
 import java.awt.event.InputEvent
@@ -12,9 +14,12 @@ import javax.imageio.ImageIO
 /**
  * Только для проверок на CI/в контейнере: если задано `-Dlyra.driver=<файл сценария>`, выполняет команды из файла
  * через java.awt.Robot. Команды: wait MS, move X Y, click X Y, rclick X Y, dclick X Y, wheel X Y N (N>0 вниз),
- * drag X1 Y1 X2 Y2, key NAME (или сочетание ctrl+f, shift+tab, alt+left), type TEXT, shot PATH. В обычном запуске не используется.
+ * drag X1 Y1 X2 Y2, key NAME (или сочетание ctrl+f, shift+tab, alt+left), type TEXT, shot PATH, inactive/active (замеры без окна). В обычном запуске не используется.
  */
 object AutoDriver {
+    /** Только для замеров: команда `inactive`/`active` имитирует окно, спрятанное в трей. */
+    var forceInactive by androidx.compose.runtime.mutableStateOf(false)
+
     fun startIfRequested() {
         val path = System.getProperty("lyra.driver") ?: return
         Thread({
@@ -23,6 +28,8 @@ object AutoDriver {
                 File(path).readLines().filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
                     val p = line.trim().split(" ", limit = 3)
                     when (p[0]) {
+                        "inactive" -> forceInactive = true
+                        "active" -> forceInactive = false
                         "wait" -> Thread.sleep(p[1].toLong())
                         "move" -> robot.mouseMove(p[1].toInt(), p[2].toInt())
                         "click" -> {
