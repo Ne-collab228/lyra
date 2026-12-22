@@ -133,7 +133,7 @@ begin
   Result := Copy(P, 1, Length(R)) = R;
 end;
 
-function WideCharToMultiByte(CodePage: Cardinal; Flags: Cardinal; WideStr: String; WideLen: Integer; var MultiStr: AnsiString; MultiLen: Integer; DefChar: Integer; var UsedDefault: Integer): Integer;
+function WideCharToMultiByte(CodePage: Cardinal; Flags: Cardinal; WideStr: String; WideLen: Integer; MultiStr: AnsiString; MultiLen: Integer; DefChar: Integer; var UsedDefault: Integer): Integer;
   external 'WideCharToMultiByte@kernel32.dll stdcall';
 function GetACP: Cardinal;
   external 'GetACP@kernel32.dll stdcall';
