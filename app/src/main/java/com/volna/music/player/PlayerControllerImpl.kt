@@ -91,7 +91,9 @@ class PlayerControllerImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logExceptionHandler(TAG))
     private val snapshotStore = QueueSnapshotStore(File(context.filesDir, "player/queue.json"), json)
 
-    private val player: ExoPlayer = ExoPlayer.Builder(context, levelsRenderersFactory(context, levelsProcessor))
+    private val audioTap = AudioTrackTap()
+
+    private val player: ExoPlayer = ExoPlayer.Builder(context, levelsRenderersFactory(context, levelsProcessor, audioTap))
         .setLooper(Looper.getMainLooper())
         .setMediaSourceFactory(dataSourceFactory.createMediaSourceFactory())
         // буфер вперёд ограничен по времени и зависит от типа сети (на лету), в волне — минимальный в первые секунды
@@ -140,7 +142,7 @@ class PlayerControllerImpl @Inject constructor(
     /** Плеер для MediaSession: «следующий/предыдущий» из уведомления и с гарнитуры идут через контроллер. */
     val sessionPlayer: Player = SessionPlayer(player)
 
-    private val audioRoute: AudioRouteMonitor = AudioRouteMonitor(context, onChanged = {
+    private val audioRoute: AudioRouteMonitor = AudioRouteMonitor(context, tap = audioTap, onChanged = {
         DiagLog.d("Route", "маршрут звука изменился: ${audioRoute.current()}")
         publish()
     })
@@ -223,6 +225,10 @@ class PlayerControllerImpl @Inject constructor(
         mainHandler.postDelayed(heartbeat, 2000L)
         player.addListener(PlayerListener())
         audioRoute.start()
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, c: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) = audioRoute.onAudioTrackEvent()
+            override fun onAudioTrackReleased(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, c: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) = audioRoute.onAudioTrackEvent()
+        })
         scope.launch { downloads.downloads.collect { list -> safely(TAG) {
             downloadedIds = list.filter { it.status == DownloadStatus.DONE }.mapTo(HashSet()) { it.track.videoId }
             publish()
@@ -947,7 +953,7 @@ class PlayerControllerImpl @Inject constructor(
 
 /** Стандартные рендереры, но аудио-синк с проходным процессором уровней (для экрана «Волна»), без Visualizer. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun levelsRenderersFactory(context: Context, processor: LevelsAudioProcessor) =
+private fun levelsRenderersFactory(context: Context, processor: LevelsAudioProcessor, tap: AudioTrackTap) =
     object : androidx.media3.exoplayer.DefaultRenderersFactory(context) {
         init { setEnableDecoderFallback(true) } // первый декодер не поднялся → пробуем следующий (в т.ч. программный для Opus)
 
@@ -958,5 +964,6 @@ private fun levelsRenderersFactory(context: Context, processor: LevelsAudioProce
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
                 .setAudioProcessors(arrayOf(processor))
+                .setAudioTrackProvider(tap.provider()) // только запоминает AudioTrack для определения маршрута вывода
                 .build()
     }
