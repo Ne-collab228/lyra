@@ -223,7 +223,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                                 }
                                 PlayerOverlay(playerOpen) {
                                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                                        FullPlayer(onCollapse = { playerOpen = false }, vm = playerVm)
+                                        DesktopFullPlayer(onCollapse = { playerOpen = false }, vm = playerVm)
                                     }
                                 }
                             }

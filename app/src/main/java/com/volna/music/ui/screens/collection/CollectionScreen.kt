@@ -155,7 +155,7 @@ fun CollectionContent(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(CollectionTab.entries.toList()) { t -> PillChip(t.title, ui.tab == t, { onTab(t) }, height = 40.dp) }
+                    items(CollectionTab.entries.filter { it != CollectionTab.Downloads || com.volna.music.ui.Features.downloads }) { t -> PillChip(t.title, ui.tab == t, { onTab(t) }, height = 40.dp) }
                 }
             }
             tabItems(ui, nowVideoId, nowPlaying, actions, onRetry, onLogin, onPlayDownload, onPlayAllDownloads, { confirmClear = true }, onRemoveDownloads, onTrackMenu)

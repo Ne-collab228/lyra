@@ -41,6 +41,7 @@ fun main() {
         AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
         exitProcess(0)
     }
+    com.volna.music.ui.Features.downloads = false
     RenderMode.choose()
     AppLog.i("Lyra", "Создаю контейнер")
     val container = AppContainer()
