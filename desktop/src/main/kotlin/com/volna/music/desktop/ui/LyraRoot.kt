@@ -105,15 +105,30 @@ class DesktopRootViewModel @Inject constructor(
     val isOnline: StateFlow<Boolean> = network.isOnline
 }
 
+/** Жизненный цикл окна для общего кода экранов: RESUMED, пока окно видно, иначе CREATED. */
+private class WindowLifecycleOwner : androidx.lifecycle.LifecycleOwner {
+    private val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)
+    override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+    init { registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+    fun setActive(active: Boolean) {
+        registry.currentState = if (active) androidx.lifecycle.Lifecycle.State.RESUMED else androidx.lifecycle.Lifecycle.State.CREATED
+    }
+}
+
 private class WindowViewModelStoreOwner : ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
 }
 
 /** Корень интерфейса: подключает «Hilt», контекст, «назад», тему и каркас окна. */
 @Composable
-fun LyraRoot(container: AppContainer, back: BackDispatcher) {
+fun LyraRoot(container: AppContainer, back: BackDispatcher, windowActive: Boolean = true) {
     val owner = remember { WindowViewModelStoreOwner() }
+    // Жизненный цикл окна: свёрнутое или спрятанное в трей окно = «в фоне» (CREATED), и бесконечные анимации
+    // (LivePhase, WaveBackground, WaveHeroBackground, логотип «Волны») не просят кадры.
+    val lifecycleOwner = remember { WindowLifecycleOwner() }
+    LaunchedEffect(windowActive) { lifecycleOwner.setActive(windowActive) }
     CompositionLocalProvider(
+        LocalLifecycleOwner provides lifecycleOwner,
         LocalServiceRegistry provides container.registry,
         LocalContext provides container.context,
         LocalViewModelStoreOwner provides owner,

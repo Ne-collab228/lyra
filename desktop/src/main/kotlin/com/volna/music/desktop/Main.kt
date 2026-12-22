@@ -5,6 +5,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.platform.PlatformTextInputSession
 import androidx.compose.ui.window.Tray
 import com.volna.music.desktop.ui.DesktopShortcuts
 import androidx.compose.runtime.snapshotFlow
@@ -28,7 +36,24 @@ import kotlinx.coroutines.flow.debounce
 import java.awt.Dimension
 import kotlin.system.exitProcess
 
-@OptIn(FlowPreview::class)
+/** Считает активные сессии ввода текста (поле с фокусом), чтобы горячие клавиши не мешали набору. */
+private val textInputCounter = object : PlatformTextInputInterceptor {
+    override suspend fun interceptStartInputMethod(request: PlatformTextInputMethodRequest, nextHandler: PlatformTextInputSession): Nothing {
+        DesktopShortcuts.textInputs.incrementAndGet()
+        try { nextHandler.startInputMethod(request) } finally { DesktopShortcuts.textInputs.decrementAndGet() }
+    }
+}
+
+/** Страховка выхода: если сохранение или закрытие зависло, процесс всё равно завершается. */
+private fun startExitWatchdog() {
+    Thread({
+        try { Thread.sleep(3000) } catch (_: InterruptedException) {}
+        AppLog.w("Lyra", "Выход затянулся дольше 3 с, завершаю принудительно")
+        Runtime.getRuntime().halt(0)
+    }, "lyra-exit-watchdog").apply { isDaemon = true }.start()
+}
+
+@OptIn(FlowPreview::class, ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
     // проверка установленной копии без окна: см. SelfTest; вызывается установочным тестом на CI
     if ("--self-test" in args) exitProcess(SelfTest.run())
@@ -41,11 +66,12 @@ fun main(args: Array<String>) {
     AppLog.i("Lyra", "Запуск, версия ${com.volna.music.BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java ${System.getProperty("java.version")}")
 
     val instance = acquireSingleInstance(AppPaths.dataDir)
-    if (instance.isPrimary) com.volna.music.desktop.platform.cleanupLoginLeftovers(AppPaths.dataDir, AppLog.logger)
     if (!instance.isPrimary) {
         AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
         exitProcess(0)
     }
+    // остатки прошлого входа (папка профиля Edge и т.п.) убираются при старте
+    com.volna.music.desktop.platform.cleanupLoginLeftovers(AppPaths.dataDir, AppLog.logger)
     com.volna.music.ui.Features.downloads = false
     RenderMode.choose()
     AppLog.i("Lyra", "Создаю контейнер")
@@ -64,6 +90,13 @@ fun main(args: Array<String>) {
             snapshotFlow { WindowPrefs.of(state) }.debounce(500).collect { WindowPrefs.save(it) }
         }
         var visible by remember { mutableStateOf(true) }
+        var exiting by remember { mutableStateOf(false) }
+        // выход: окно закрывается сразу, данные сохраняются после, а процесс завершается не позже чем через ~3 с
+        val quit = remember { { WindowPrefs.save(WindowPrefs.of(state)); startExitWatchdog(); exiting = true } }
+        if (exiting) { LaunchedEffect(Unit) { exitApplication() }; return@application }
+        // просьба завершить копию (Lyra.exe --quit, установщик): сохранить и выйти, даже если окно спрятано в трее
+        LaunchedEffect(Unit) { instance.onExitRequest { quit() } }
+        val windowActive = visible && !state.isMinimized && !com.volna.music.desktop.debug.AutoDriver.forceInactive
         DesktopShortcuts.closeToTray = remember { com.volna.music.desktop.di.DesktopPrefs(container.context).closeToTray }
         val trayOk = remember { androidx.compose.ui.window.isTraySupported }
         if (trayOk) {
@@ -77,15 +110,14 @@ fun main(args: Array<String>) {
                     Item("Следующий трек") { container.player.next() }
                     Item("Предыдущий трек") { container.player.previous() }
                     Separator()
-                    Item("Выход") { WindowPrefs.save(WindowPrefs.of(state)); exitApplication() }
+                    Item("Выход") { quit() }
                 },
             )
         }
         Window(
             visible = visible,
             onCloseRequest = {
-                WindowPrefs.save(WindowPrefs.of(state))
-                if (trayOk && DesktopShortcuts.closeToTray) visible = false else exitApplication()
+                if (trayOk && DesktopShortcuts.closeToTray) { WindowPrefs.save(WindowPrefs.of(state)); visible = false } else quit()
             },
             state = state,
             title = "Lyra",
@@ -100,9 +132,16 @@ fun main(args: Array<String>) {
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
             remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
-            LaunchedEffect(Unit) { instance.onExitRequest { WindowPrefs.save(WindowPrefs.of(state)); exitApplication() } }
-            LaunchedEffect(Unit) { instance.onActivate { window.isMinimized = false; window.toFront(); window.requestFocus() } }
-            LyraRoot(container, back)
+            LaunchedEffect(Unit) {
+                instance.onActivate {
+                    // второй запуск: показать окно из трея и из свёрнутого состояния
+                    visible = true
+                    state.isMinimized = false
+                    java.awt.EventQueue.invokeLater { window.isVisible = true; window.isMinimized = false; window.toFront(); window.requestFocus() }
+                }
+            }
+            // пока в поле ввода идёт набор текста, пробел и Ctrl+стрелки/Ctrl+L остаются обычными клавишами текста
+            InterceptPlatformTextInput(textInputCounter) { LyraRoot(container, back, windowActive) }
         }
     }
     container.close()
