@@ -97,7 +97,7 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.volna.music.desktop.MainKt"
-        jvmArgs += listOf("-Dlyra.version=$desktopVersion", "-Dfile.encoding=UTF-8", "-Xmx768m") + (if (providers.gradleProperty("lyra.software").isPresent) listOf("-Dskiko.renderApi=SOFTWARE") else emptyList())
+        jvmArgs += listOf("-Dlyra.version=$desktopVersion", "-Dfile.encoding=UTF-8", "-Xmx768m", "-Xss16m") + (if (providers.gradleProperty("lyra.software").isPresent) listOf("-Dskiko.renderApi=SOFTWARE") else emptyList())
         nativeDistributions {
             targetFormats(TargetFormat.AppImage)
             packageName = "Lyra"

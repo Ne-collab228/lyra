@@ -85,7 +85,8 @@ fun Modifier.glass(
     val backdrop = LocalBackdrop.current
     val blurLayer = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val canBlur = backdrop != null && Build.VERSION.SDK_INT >= 31
+    // desktop: слой-источник содержит саму плашку, Skiko рисует такой слой бесконечной рекурсией (падение), поэтому там без размытия
+    val canBlur = backdrop != null && Build.VERSION.SDK_INT >= 31 && !com.volna.music.ui.LocalDesktopUi.current
     val black = LocalVolnaColors.current.black
     this
         .onGloballyPositioned { origin = it.positionInRoot() }
