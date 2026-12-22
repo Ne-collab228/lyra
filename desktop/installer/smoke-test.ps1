@@ -2,7 +2,7 @@
 .SYNOPSIS
   Дымовая проверка установщика Lyra: тихая установка, запуск, установка поверх работающей программы, удаление.
 .DESCRIPTION
-  Работает и на CI (windows-latest), и локально в Windows 11. Сценарии считаются отдельно:
+  Работает и на CI (windows-latest), и локально в Windows 10 (сборка 19041 и новее) или 11. Сценарии считаются отдельно:
     Ascii    — установка в обычную папку (этот вариант получает пользователь по умолчанию), полный цикл;
     Latin1   — символы вне ASCII, но в системной кодовой странице 1252 («C:\Café Lýra»): проверяет, что допустимые символы работают;
     Foreign  — выбрана папка с чужими файлами (в том числе подпапки app и runtime): установка, обновление и удаление ничего чужого не трогают;
@@ -15,14 +15,12 @@
 .PARAMETER OutDir            Куда класть скриншоты и журналы
 .PARAMETER Scenario          Ascii, Latin1, Cyrillic, Foreign или Both (все, по умолчанию)
 .PARAMETER AliveSeconds      Сколько секунд программа должна непрерывно проработать с окном
-.PARAMETER AllowOldWindows   Только CI: передать установщику /ALLOWOLDWINDOWS=1 (windows-latest — это Windows Server)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Installer,
     [string]$OutDir = (Join-Path (Get-Location) 'smoke-out'),
     [ValidateSet('Ascii', 'Latin1', 'Cyrillic', 'Foreign', 'Both')][string]$Scenario = 'Both',
-    [int]$AliveSeconds = 20,
-    [switch]$AllowOldWindows
+    [int]$AliveSeconds = 20
 )
 $ErrorActionPreference = 'Stop'
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
@@ -154,7 +152,6 @@ function Run-Scenario([string]$name) {
     function Run-Installer([string]$tag) {
         $log = Join-Path $out "installer-$tag.log"
         $iargs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$installDir`"", '/TASKS=desktopicon', "/LOG=`"$log`"")
-        if ($AllowOldWindows) { $iargs += '/ALLOWOLDWINDOWS=1' }
         return Invoke-Setup $Installer $iargs $log
     }
     function Lyra-Processes { Get-Process -Name 'Lyra' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) } }
@@ -329,7 +326,6 @@ function Run-Foreign {
     function Install-To([string]$dir, [string]$tag) {
         $log = Join-Path $out "installer-$tag.log"
         $iargs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$dir`"", "/LOG=`"$log`"")
-        if ($AllowOldWindows) { $iargs += '/ALLOWOLDWINDOWS=1' }
         return Invoke-Setup $Installer $iargs $log
     }
     function Uninstall-From([string]$dir) {

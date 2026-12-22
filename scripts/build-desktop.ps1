@@ -2,21 +2,19 @@
 .SYNOPSIS
   Локальная сборка Lyra for Windows: тесты, дистрибутив, установщик, проверка установки.
 .DESCRIPTION
-  Запускать в PowerShell на Windows 11 x64 из любой папки. Результат: desktop\build\installer\Lyra-Setup-<версия>.exe
+  Запускать в PowerShell на Windows 10 x64 (сборка 19041 и новее) или Windows 11 из любой папки. Результат: desktop\build\installer\Lyra-Setup-<версия>.exe
   Нужны: JDK 17 или новее с jpackage (winget install EclipseAdoptium.Temurin.21.JDK) и
   Inno Setup 6.3 или новее (winget install JRSoftware.InnoSetup). Скрипт сначала проверяет, чего не хватает, и говорит об этом.
 .PARAMETER Stage     All (по умолчанию), Tests, Dist, Installer, Smoke — выполнить только один этап (для CI)
 .PARAMETER SkipTests Не запускать тесты (быстрая пересборка)
 .PARAMETER SkipSmoke Не устанавливать и не запускать готовый установщик
 .PARAMETER SmokeScenario Ascii, Latin1, Cyrillic, Foreign или Both: какие сценарии проверки установки запускать (для CI по одному)
-.PARAMETER AllowOldWindows Только для CI на Windows Server: проверка установщика «нужна Windows 11» отключается. Дома не нужен.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('All', 'Tests', 'Dist', 'Installer', 'Smoke')][string]$Stage = 'All',
     [switch]$SkipTests,
     [switch]$SkipSmoke,
-    [switch]$AllowOldWindows,
     [ValidateSet('Ascii', 'Latin1', 'Cyrillic', 'Foreign', 'Both')][string]$SmokeScenario = 'Both'
 )
 $ErrorActionPreference = 'Stop'
@@ -125,7 +123,6 @@ if ($want.Smoke) {
     if (-not (Test-Path $setupExe)) { Die "Нет $setupExe. Сначала выполните этап Installer." }
     Step 'Проверка установки (тихая установка, запуск, обновление, удаление)'
     $smokeArgs = @{ Installer = $setupExe; OutDir = (Join-Path $repo 'desktop\build\smoke'); Scenario = $SmokeScenario }
-    if ($AllowOldWindows) { $smokeArgs.AllowOldWindows = $true }
     & (Join-Path $repo 'desktop\installer\smoke-test.ps1') @smokeArgs
     if ($LASTEXITCODE -ne 0) { Die 'Проверка установки не пройдена, см. desktop\build\smoke' }
 }
