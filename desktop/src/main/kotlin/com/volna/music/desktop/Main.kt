@@ -3,6 +3,10 @@ package com.volna.music.desktop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Tray
+import com.volna.music.desktop.ui.DesktopShortcuts
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.Key
@@ -37,6 +41,8 @@ fun main() {
         AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
         exitProcess(0)
     }
+    com.volna.music.ui.Features.downloads = false
+    RenderMode.choose()
     AppLog.i("Lyra", "Создаю контейнер")
     val container = AppContainer()
     AppLog.i("Lyra", "Контейнер создан")
@@ -51,14 +57,34 @@ fun main() {
         LaunchedEffect(state) {
             snapshotFlow { WindowPrefs.of(state) }.debounce(500).collect { WindowPrefs.save(it) }
         }
+        var visible by remember { mutableStateOf(true) }
+        DesktopShortcuts.closeToTray = remember { com.volna.music.desktop.di.DesktopPrefs(container.context).closeToTray }
+        val trayOk = remember { androidx.compose.ui.window.isTraySupported }
+        if (trayOk) {
+            Tray(
+                icon = icon, tooltip = "Lyra",
+                onAction = { visible = true },
+                menu = {
+                    Item("Открыть Lyra") { visible = true }
+                    Separator()
+                    Item("Играть / пауза") { container.player.togglePlayPause() }
+                    Item("Следующий трек") { container.player.next() }
+                    Item("Предыдущий трек") { container.player.previous() }
+                    Separator()
+                    Item("Выход") { WindowPrefs.save(WindowPrefs.of(state)); exitApplication() }
+                },
+            )
+        }
         Window(
+            visible = visible,
             onCloseRequest = {
                 WindowPrefs.save(WindowPrefs.of(state))
-                exitApplication()
+                if (trayOk && DesktopShortcuts.closeToTray) visible = false else exitApplication()
             },
             state = state,
             title = "Lyra",
             icon = icon,
+            onKeyEvent = { e -> DesktopShortcuts.onKey(e) },
             onPreviewKeyEvent = { e ->
                 // Esc и Alt+← — «назад»
                 val isBack = e.type == KeyEventType.KeyDown && (e.key == Key.Escape || (e.isAltPressed && e.key == Key.DirectionLeft))
@@ -66,6 +92,8 @@ fun main() {
             },
         ) {
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
+            remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
             LaunchedEffect(Unit) { instance.onActivate { window.isMinimized = false; window.toFront(); window.requestFocus() } }
             LyraRoot(container, back)
         }

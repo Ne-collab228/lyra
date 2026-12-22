@@ -89,6 +89,8 @@ import com.volna.music.ui.theme.volna
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.isBackPressed
 
 /** Состояние корня для общих ViewModel-механизмов (настройки и координатор интерфейса). */
 class DesktopRootViewModel @Inject constructor(
@@ -133,6 +135,7 @@ private data class ScreenKey(val tab: Tab, val depth: Int, val route: Route?) {
     val id: String get() = "${tab.name}/$depth/${route ?: "root"}"
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
     val nav = rememberAppNavState()
@@ -170,6 +173,22 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
     androidx.activity.compose.BackHandler(enabled = nav.canGoBack()) { nav.back() }
     androidx.activity.compose.BackHandler(enabled = playerOpen) { playerOpen = false }
 
+    val desktopPlayer = LocalServiceRegistry.current.get<com.volna.music.desktop.player.DesktopPlayerController>()
+    androidx.compose.runtime.DisposableEffect(nav, playerVm) {
+        DesktopShortcuts.handler = { a ->
+            when (a) {
+                DesktopShortcuts.Action.PlayPause -> playerVm.playPause()
+                DesktopShortcuts.Action.Next -> playerVm.next()
+                DesktopShortcuts.Action.Previous -> playerVm.previous()
+                DesktopShortcuts.Action.VolumeUp -> desktopPlayer.setVolume((desktopPlayer.volume.value + 0.05f).coerceAtMost(1f))
+                DesktopShortcuts.Action.VolumeDown -> desktopPlayer.setVolume((desktopPlayer.volume.value - 0.05f).coerceAtLeast(0f))
+                DesktopShortcuts.Action.Search -> { playerOpen = false; nav.select(Tab.Search) }
+                DesktopShortcuts.Action.Like -> playerVm.toggleLike()
+            }
+        }
+        onDispose { DesktopShortcuts.handler = null }
+    }
+
     val palette = rememberCoverPalette(currentTrack?.thumbnailUrl, currentTrack?.title ?: "lyra")
     val auraColors = if (currentTrack == null) BrandAura else listOf(palette.dominant.aura(), palette.vibrant.aura(), BrandAura[2])
     val coverAccent = if (currentTrack == null) null else palette.toAccent()
@@ -183,7 +202,9 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
         LocalReselectTick provides nav.reselectTick,
         LocalCoverAccent provides coverAccent,
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.input.pointer.PointerEventPass.Initial) { e ->
+            if (e.buttons.isBackPressed) back.dispatch()
+        }) {
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
                 if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
@@ -198,11 +219,13 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                             )
                             Box(Modifier.weight(1f).fillMaxSize()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                    Box(Modifier.widthIn(max = 1240.dp).fillMaxSize()) { NavContent(nav) }
+                                    BoxWithConstraints(Modifier.widthIn(max = 1240.dp).fillMaxSize()) {
+                                        CompositionLocalProvider(com.volna.music.ui.LocalWideRows provides (maxWidth >= 760.dp)) { NavContent(nav) }
+                                    }
                                 }
                                 PlayerOverlay(playerOpen) {
                                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                                        FullPlayer(onCollapse = { playerOpen = false }, vm = playerVm)
+                                        DesktopFullPlayer(onCollapse = { playerOpen = false }, vm = playerVm)
                                     }
                                 }
                             }

@@ -168,7 +168,7 @@ fun TrackMenuHost(vm: TrackMenuViewModel = hiltViewModel()) {
                 MenuItem(Icons.Rounded.QueueMusic, "Добавить в очередь", 2) { vm.addToQueue(t); close() }
                 MenuItem(com.volna.music.ui.components.WaveIcon, "Волна по треку", 3) { vm.wave(t); close() }
                 MenuItem(if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUpOutline, if (liked) "Убрать из «Мне нравится»" else "В «Мне нравится»", 4) { vm.toggleLike(t); close() }
-                MenuItem(Icons.Rounded.Download, "Скачать", 5) { vm.download(t); close() }
+                if (com.volna.music.ui.Features.downloads) MenuItem(Icons.Rounded.Download, "Скачать", 5) { vm.download(t); close() }
                 MenuItem(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", 6) { close(); vm.loadPlaylists(); coordinator.showAddToPlaylist(t) }
                 if (t.artists.any { it.id != null }) {
                     val label = if (t.artists.size == 1) "К исполнителю: ${t.artists[0].name}" else "К исполнителю"

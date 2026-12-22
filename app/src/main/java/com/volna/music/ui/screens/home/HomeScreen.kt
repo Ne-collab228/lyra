@@ -327,7 +327,7 @@ private fun QuickAccess(onClick: (QuickTarget) -> Unit) {
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        itemsIndexed(QuickTarget.entries.toList()) { i, t ->
+        itemsIndexed(QuickTarget.entries.filter { it != QuickTarget.Downloads || com.volna.music.ui.Features.downloads }) { i, t ->
             Row(
                 Modifier.cascadeIn("home/quickItem/$i", i + 2, shiftDp = 0f).height(52.dp).glass(CircleShape, density = 0.45f).clickableScale { onClick(t) }.padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,

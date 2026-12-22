@@ -204,7 +204,7 @@ class AppContainer(
     val auth: AuthRepositoryImpl get() = registry.get()
     val settings: SettingsRepository get() = registry.get()
 
-    /** Первый запуск: тема «Аура» (в Android по умолчанию «Чёрная»). Выполняется один раз. */
+    /** Первый запуск: тема «Чёрная», как в Android. Выполняется один раз. */
     fun applyFirstRunDefaults() {
         val prefs = DesktopPrefs(context)
         audio.setNormalization(prefs.normalize)
@@ -215,7 +215,7 @@ class AppContainer(
             s.loaded.first { it }
             val prefs = context.getSharedPreferences("lyra_desktop", Context.MODE_PRIVATE)
             if (!prefs.getBoolean("defaults_applied", false)) {
-                s.update { it.copy(theme = ThemeMode.AURA) }
+                s.update { it.copy(theme = ThemeMode.BLACK) }
                 prefs.edit().putBoolean("defaults_applied", true).apply()
             }
         }
@@ -238,6 +238,9 @@ class DesktopPrefs(context: Context) {
     var output: String?
         get() = p.getString("output", null)
         set(v) { p.edit().putString("output", v).apply() }
+    var closeToTray: Boolean
+        get() = p.getBoolean("close_to_tray", false)
+        set(v) { p.edit().putBoolean("close_to_tray", v).apply() }
     var volumePercent: Int
         get() = p.getInt("volume", 100)
         set(v) { p.edit().putInt("volume", v).apply() }

@@ -94,7 +94,7 @@ fun AlbumScreen(
         onBack = nav.back,
         onPlay = { t -> if (t == null) actions.playAll(tracks, source = source) else actions.play(t, tracks, source) },
         onShuffle = { actions.playAll(tracks, shuffle = true, source = source) },
-        onDownload = if (tracks.isEmpty()) null else ({ actions.download(tracks, album?.title ?: "") }),
+        onDownload = if (tracks.isEmpty() || !com.volna.music.ui.Features.downloads) null else ({ actions.download(tracks, album?.title ?: "") }),
         onTrackMenu = actions::menu,
         onRetry = { vm.load(id, force = true) },
         currentVideoId = now.videoId, isPlaying = now.isPlaying, downloads = downloads,
@@ -102,7 +102,7 @@ fun AlbumScreen(
             if (album != null) {
                 add(OverflowAction("Волна по альбому") { actions.playWave(WaveSeed.ByAlbum(album.id, album.title)) })
                 add(OverflowAction(if (album.isLiked) "Убрать из библиотеки" else "Добавить в библиотеку") { vm.toggleLibrary() })
-                add(OverflowAction("Скачать альбом") { actions.download(tracks, album.title) })
+                if (com.volna.music.ui.Features.downloads) add(OverflowAction("Скачать альбом") { actions.download(tracks, album.title) })
                 add(OverflowAction("Поделиться") {
                     shareText(context, "${album.title} — ${album.artists.joinToString { it.name }}\nhttps://music.youtube.com/playlist?list=${album.playlistId ?: album.id}")
                 })
