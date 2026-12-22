@@ -17,6 +17,7 @@ import androidx.compose.ui.window.Tray
 import com.volna.music.desktop.ui.DesktopShortcuts
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -28,6 +29,7 @@ import androidx.compose.ui.window.application
 import com.volna.music.desktop.di.AppContainer
 import com.volna.music.desktop.log.AppLog
 import com.volna.music.desktop.platform.acquireSingleInstance
+import com.volna.music.desktop.platform.setTitleBarTheme
 import com.volna.music.desktop.ui.BackDispatcher
 import com.volna.music.desktop.ui.LyraRoot
 import com.volna.music.desktop.ui.WindowPrefs
@@ -55,6 +57,8 @@ private fun startExitWatchdog() {
 
 @OptIn(FlowPreview::class, ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
+    // проба графики в отдельном процессе (см. RenderMode): до журнала, блокировки единственного экземпляра и данных пользователя
+    if (args.firstOrNull() == RenderMode.PROBE_KEY) { RenderProbe.main(args.drop(1).toTypedArray()); exitProcess(0) }
     // проверка установленной копии без окна: см. SelfTest; вызывается установочным тестом на CI
     if ("--self-test" in args) exitProcess(SelfTest.run())
     // просьба завершить работающую копию (установщик перед обновлением): до захвата блокировки единственного экземпляра
@@ -137,6 +141,12 @@ fun main(args: Array<String>) {
             LaunchedEffect(focused) { com.volna.music.ui.components.DesktopMotion.fps = System.getProperty("lyra.motionFps")?.toIntOrNull() ?: if (focused) 30 else 8 }
             remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
+            // прогрев Direct3D: без него поток видеодрайвера AMD занимает ядро целиком, пока интерфейс стоит на месте (см. RenderMode)
+            LaunchedEffect(Unit) {
+                repeat(RenderMode.warmupFrames(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN"))) { androidx.compose.runtime.withFrameNanos {} }
+            }
+            // проба графики, если её ещё не было: в фоне, чтобы не задерживать показ окна
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(3000); RenderMode.startPendingProbe() }
             LaunchedEffect(Unit) {
                 instance.onActivate {
                     // второй запуск: показать окно из трея и из свёрнутого состояния
@@ -146,7 +156,11 @@ fun main(args: Array<String>) {
                 }
             }
             // пока в поле ввода идёт набор текста, пробел и Ctrl+стрелки/Ctrl+L остаются обычными клавишами текста
-            InterceptPlatformTextInput(textInputCounter) { LyraRoot(container, back, windowActive) }
+            InterceptPlatformTextInput(textInputCounter) {
+                LyraRoot(container, back, windowActive) { dark, background ->
+                    setTitleBarTheme(window, dark, background.toArgb())
+                }
+            }
         }
     }
     RenderMode.onExit()

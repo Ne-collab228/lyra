@@ -48,6 +48,17 @@ fun acquireSingleInstance(dataDir: Path): SingleInstance = FileSocketSingleInsta
 fun requestRunningInstanceExit(dataDir: Path): Boolean = FileSocketSingleInstance.sendCommand(dataDir, "EXIT")
 
 /**
+ * Красит родную полосу заголовка окна Windows под тему: тёмные или светлые кнопки и цвет фона [backgroundArgb] (0xAARRGGBB).
+ * Окно должно быть уже создано (displayable), видимым быть не обязано. Не Windows, старая сборка или ошибка вызова: ничего не происходит.
+ */
+fun setTitleBarTheme(window: java.awt.Window, dark: Boolean, backgroundArgb: Int) {
+    if (!isWindows()) return
+    try {
+        applyTitleBar(com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Native.getWindowPointer(window)), dark, backgroundArgb)
+    } catch (_: Throwable) {}
+}
+
+/**
  * Удаляет остатки прошлого входа (одноразовый профиль браузера с сессией), если процесс был убит посреди входа.
  * Вызывать при старте приложения, до любого входа. Журнал без секретов.
  */

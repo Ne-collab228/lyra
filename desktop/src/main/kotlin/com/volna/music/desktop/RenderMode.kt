@@ -13,20 +13,59 @@ import java.nio.file.Path
  * Обычный выход (даже в первые секунды) файл render.pending убирает. Безопасный режим повторно пробуется после обновления
  * приложения и по кнопке в настройках.
  * Принудительно: -Dlyra.effects=on|off.
+ * Проба графики идёт в фоне после показа окна: первый запуск новой версии (или после смены видеокарты) проходит без эффектов,
+ * они включаются со следующего запуска (на ходу не переключаются: SDK_INT не является состоянием Compose).
  */
 object RenderMode {
+    /** Служебный ключ Lyra.exe: в собранном комплекте нет java.exe, поэтому пробу запускает сама программа. */
+    const val PROBE_KEY = "--render-probe"
+    /** Переменная окружения пробы: из неё новая проба не запускается никогда. */
+    private const val PROBE_ENV = "LYRA_RENDER_PROBE"
+    private const val PROBE_TIMEOUT_S = 40L
+
     private val pending: Path get() = AppPaths.dataDir.resolve("render.pending")
     private val safe: Path get() = AppPaths.dataDir.resolve("render.safe")
     private val VERSION: String get() = com.volna.music.BuildConfig.VERSION_NAME
 
-    /** Эффекты выключены из-за сбоя графики на прошлом запуске. */
-    val safeMode: Boolean get() = Files.exists(safe) || runCatching { Files.readString(AppPaths.dataDir.resolve("render.probe")).trimEnd().endsWith("fail") }.getOrDefault(false)
+    /** Эффекты выключены из-за сбоя графики на прошлом запуске или непройденной пробы. */
+    val safeMode: Boolean get() = safeMode(AppPaths.dataDir, VERSION)
 
-    /** Из настроек: снять безопасный режим, эффекты будут пробоваться при следующем запуске. */
-    fun resetSafeMode() { runCatching { Files.deleteIfExists(safe); Files.deleteIfExists(AppPaths.dataDir.resolve("render.probe")) } }
+    /** Выключены именно потому, что не пройдена проба: после сброса она сначала повторится, эффекты будут только потом. */
+    val probeFailed: Boolean get() = probeFailed(AppPaths.dataDir, VERSION)
+
+    /** Из настроек: снять безопасный режим. */
+    fun resetSafeMode() = resetSafeMode(AppPaths.dataDir)
+
+    internal fun safeMode(dir: Path, version: String): Boolean = Files.exists(dir.resolve("render.safe")) || probeFailed(dir, version)
+
+    // неудача пробы прошлой версии не в счёт: для новой версии проба повторяется
+    internal fun probeFailed(dir: Path, version: String): Boolean = runCatching {
+        val text = Files.readString(dir.resolve("render.probe")).trim()
+        text.startsWith("$version|") && text.endsWith("fail")
+    }.getOrDefault(false)
+
+    /** Удачный результат пробы сохраняется: иначе после сброса следующий запуск снова прошёл бы без эффектов. */
+    internal fun resetSafeMode(dir: Path) {
+        runCatching { Files.deleteIfExists(dir.resolve("render.safe")) }
+        runCatching {
+            val file = dir.resolve("render.probe")
+            if (Files.readString(file).trim().endsWith("fail")) Files.delete(file)
+        }
+    }
+
+    /** Сохранённый результат пробы для [key] (версия и видеоадаптер); null — пробы для него ещё не было. */
+    internal fun cachedProbe(file: Path, key: String): Boolean? = runCatching {
+        val lines = Files.readString(file).trim().split("\n")
+        if (lines.first().trim() == key) lines.getOrElse(1) { "" }.trim() == "ok" else null
+    }.getOrNull()
 
     /** Нормальный выход: сбоя графики не было, даже если приложение проработало меньше 8 секунд. */
-    fun onExit() { runCatching { Files.deleteIfExists(pending) } }
+    fun onExit() {
+        runCatching { Files.deleteIfExists(pending) }
+        // недоделанная проба не переживает Lyra (иначе мешала бы обновлению) и не считается неудачной
+        exiting = true
+        probeProcess?.let { kill(it) }
+    }
 
     fun choose() {
         val forced = System.getProperty("lyra.effects")
@@ -55,36 +94,94 @@ object RenderMode {
      * Эффекты включаются только после пробы в отдельном процессе ([RenderProbe]): окно с теми же шейдерами и размытием.
      * Результат хранится в render.probe вместе с версией и описанием видеоадаптера; смена версии или видеокарты — новая проба.
      * Нет видеокарты (Microsoft Basic Render, WARP), виртуальная машина или удалённый рабочий стол, падение или зависание пробы — без эффектов.
+     * Здесь только читается сохранённый результат; если его нет, проба откладывается до [startPendingProbe].
      */
     private fun probeOk(): Boolean {
         val gpu = gpuSignature()
         val key = "$VERSION|$gpu"
         val file = AppPaths.dataDir.resolve("render.probe")
-        runCatching {
-            if (Files.exists(file)) {
-                val (k, r) = Files.readString(file).trim().split("\n").let { it.first() to it.getOrElse(1) { "" } }
-                if (k == key) return r == "ok"
-            }
-        }
+        cachedProbe(file, key)?.let { return it }
         if (!gpuLooksReal(gpu)) { AppLog.i("Lyra", "Видеоадаптер «$gpu» похож на программный или виртуальный: эффекты выключены"); remember(file, key, false); return false }
-        val ok = runCatching { runProbeProcess() }.getOrDefault(false)
-        AppLog.i("Lyra", "Проба графики в отдельном процессе: ${if (ok) "успешно" else "не удалась"}")
-        remember(file, key, ok)
-        return ok
+        if (System.getenv(PROBE_ENV) == null) pendingKey = key
+        return false
+    }
+
+    @Volatile private var pendingKey: String? = null
+    @Volatile private var probeProcess: Process? = null
+    @Volatile private var exiting = false
+
+    /** Запускает отложенную пробу в фоновом потоке. Вызывать после показа окна; повторный вызов ничего не делает. */
+    fun startPendingProbe() {
+        val key = pendingKey ?: return
+        pendingKey = null
+        Thread({
+            val (outcome, detail) = runCatching { runProbeProcess() }.getOrElse { ProbeOutcome.NOT_STARTED to it.toString() }
+            if (exiting) return@Thread
+            val file = AppPaths.dataDir.resolve("render.probe")
+            when (outcome) {
+                ProbeOutcome.OK -> { remember(file, key, true); AppLog.i("Lyra", "Проба графики успешна: эффекты включатся со следующего запуска") }
+                ProbeOutcome.FAILED -> { remember(file, key, false); AppLog.w("Lyra", "Проба графики не пройдена ($detail): эффекты выключены") }
+                // результат не сохраняется: проба повторится при следующем запуске
+                ProbeOutcome.NOT_STARTED -> AppLog.w("Lyra", "Проба графики не запустилась ($detail): повторим при следующем запуске")
+                ProbeOutcome.INTERRUPTED -> AppLog.i("Lyra", "Проба графики прервана: повторим при следующем запуске")
+            }
+        }, "lyra-render-probe").apply { isDaemon = true }.start()
     }
 
     private fun remember(file: Path, key: String, ok: Boolean) { runCatching { Files.writeString(file, key + "\n" + (if (ok) "ok" else "fail")) } }
 
-    private fun runProbeProcess(): Boolean {
-        val home = java.io.File(System.getProperty("java.home"), "bin")
-        val exe = listOf("javaw.exe", "java.exe", "java").map { java.io.File(home, it) }.firstOrNull { it.exists() } ?: return false
-        val cmd = mutableListOf(exe.absolutePath, "-Xss16m", "-Xmx256m", "-Dfile.encoding=UTF-8", "-cp", System.getProperty("java.class.path"))
-        System.getProperty("skiko.renderApi")?.let { cmd += "-Dskiko.renderApi=$it" }
-        System.getProperty("lyra.probeArgs")?.split(' ')?.filter { it.isNotBlank() }?.let { cmd += it }
-        cmd += "com.volna.music.desktop.RenderProbe"
-        val p = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-        if (!p.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)) { p.destroyForcibly(); return false }
-        return p.exitValue() == 0
+    internal enum class ProbeOutcome { OK, FAILED, NOT_STARTED, INTERRUPTED }
+
+    /**
+     * [started] — проба дошла до своего кода (создала файл-отметку), [finished] — завершилась сама, не по тайм-ауту.
+     * Всё, что случилось до отметки, не говорит о графике и эффекты не выключает.
+     */
+    internal fun probeOutcome(started: Boolean, finished: Boolean, exitCode: Int): ProbeOutcome = when {
+        finished && exitCode == RenderProbe.EXIT_INTERRUPTED -> ProbeOutcome.INTERRUPTED
+        !started -> ProbeOutcome.NOT_STARTED
+        finished && exitCode == 0 -> ProbeOutcome.OK
+        else -> ProbeOutcome.FAILED
+    }
+
+    /**
+     * Команда пробы. В собранной программе это Lyra.exe: путь из свойства jpackage.app-path ([appPath]), а если оно пустое или
+     * по нему файла нет (путь с кириллицей мог исказиться) — путь самого процесса ([processPath]). Параметры JVM Lyra.exe берёт
+     * из Lyra.cfg, те же, что у приложения. Без упаковки (Gradle) — java из [javaHome] с тем же classpath. null — запускать нечем.
+     */
+    internal fun probeCommand(appPath: String?, processPath: String?, javaHome: String, classPath: String, jvmArgs: List<String>): List<String>? {
+        val own = processPath?.takeIf { java.io.File(it).name.equals("Lyra.exe", ignoreCase = true) }
+        if (appPath != null || own != null) return listOfNotNull(appPath, own).firstOrNull { java.io.File(it).isFile }?.let { listOf(it, PROBE_KEY) }
+        val exe = listOf("javaw.exe", "java.exe", "java").map { java.io.File(java.io.File(javaHome, "bin"), it) }.firstOrNull { it.isFile } ?: return null
+        return listOf(exe.absolutePath, "-Xss16m", "-Xmx256m", "-Dfile.encoding=UTF-8", "-cp", classPath) + jvmArgs + "com.volna.music.desktop.RenderProbe"
+    }
+
+    private fun runProbeProcess(): Pair<ProbeOutcome, String> {
+        val jvmArgs = listOfNotNull(System.getProperty("skiko.renderApi")?.let { "-Dskiko.renderApi=$it" }) +
+            System.getProperty("lyra.probeArgs").orEmpty().split(' ').filter { it.isNotBlank() }
+        val command = probeCommand(
+            System.getProperty("jpackage.app-path"), ProcessHandle.current().info().command().orElse(null),
+            System.getProperty("java.home"), System.getProperty("java.class.path"), jvmArgs,
+        ) ?: return ProbeOutcome.NOT_STARTED to "нет файла для запуска"
+        // пробе передаётся только имя: она работает в dataDir, а полный путь с кириллицей мог бы исказиться в командной строке
+        val markerName = "render.probe.started"
+        val marker = AppPaths.dataDir.resolve(markerName)
+        Files.deleteIfExists(marker)
+        val builder = ProcessBuilder(command + listOf(ProcessHandle.current().pid().toString(), markerName))
+            .directory(AppPaths.dataDir.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        builder.environment()[PROBE_ENV] = "1"
+        val p = builder.start()
+        probeProcess = p
+        val finished = p.waitFor(PROBE_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS)
+        if (!finished) kill(p)
+        val outcome = probeOutcome(Files.exists(marker), finished, if (finished) p.exitValue() else -1)
+        runCatching { Files.deleteIfExists(marker) }
+        return outcome to if (finished) "код выхода ${p.exitValue()}" else "тайм-аут $PROBE_TIMEOUT_S с"
+    }
+
+    /** Lyra.exe запускает JVM дочерним процессом: завершаем и его. */
+    private fun kill(p: Process) {
+        runCatching { p.descendants().forEach { it.destroyForcibly() } }
+        p.destroyForcibly()
     }
 
     private fun gpuSignature(): String {
@@ -101,19 +198,36 @@ object RenderMode {
         return names.joinToString("+").ifEmpty { "unknown" } + if (remote) "+RDP" else ""
     }
 
-    private fun gpuLooksReal(sig: String): Boolean {
+    /**
+     * [sig] — имена адаптеров через «+» (см. [gpuSignature]). Виртуальный адаптер рядом с настоящей видеокартой (Parsec,
+     * виртуальный монитор) не мешает: нужен хотя бы один настоящий. Сеанс удалённого рабочего стола (пометка RDP) выключает всегда.
+     */
+    internal fun gpuLooksReal(sig: String): Boolean {
         val bad = listOf("basic", "remote", "rdp", "hyper-v", "virtual", "vmware", "svga", "qxl", "parallels", "warp", "unknown")
-        return bad.none { sig.contains(it, ignoreCase = true) }
+        val names = sig.split('+')
+        if ("RDP" in names) return false
+        return names.any { name -> name.isNotBlank() && bad.none { name.contains(it, ignoreCase = true) } }
     }
 
     /** Окно создано; если Skiko всё же выбрал программное рисование, выключаем эффекты до первого кадра. */
     fun onWindowReady(renderApi: String) {
+        AppLog.i("Lyra", "Рисование: $renderApi")
         if (System.getProperty("lyra.effects") == "force") return // только для проверок падения: эффекты и на программном рисовании
         if (renderApi.equals("SOFTWARE", true) || renderApi.equals("SOFTWARE_FAST", true) || renderApi.equals("SOFTWARE_COMPAT", true)) {
             if (android.os.Build.VERSION.SDK_INT > 30) AppLog.i("Lyra", "Рисование программное ($renderApi): эффекты выключены")
             android.os.Build.VERSION.SDK_INT = 30
         }
     }
+
+    /**
+     * Сколько кадров подряд вывести после показа окна. Замеры на AMD Radeon (Ryzen) с Direct3D 12: после запуска поток драйвера
+     * amdxc64 занимает целое ядро, пока окно не вывело достаточно кадров, после этого он засыпает насовсем. OpenGL не годится
+     * (на той же карте пропадают градиенты и полупрозрачные заливки). Кадры считаются, а не время: свёрнутое окно прогрев откладывает.
+     */
+    fun warmupFrames(renderApi: String): Int =
+        System.getProperty("lyra.warmupFrames")?.toIntOrNull() ?: if (renderApi == "DIRECT3D") WARMUP_FRAMES else 0
+
+    private const val WARMUP_FRAMES = 600
 
     /** Приложение проработало достаточно, графика стабильна. */
     fun markStable() { runCatching { Files.deleteIfExists(pending) } }

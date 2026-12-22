@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +33,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -140,7 +142,11 @@ private class WindowViewModelStoreOwner : ViewModelStoreOwner {
 
 /** Корень интерфейса: подключает «Hilt», контекст, «назад», тему и каркас окна. */
 @Composable
-fun LyraRoot(container: AppContainer, back: BackDispatcher, windowActive: Boolean = true) {
+fun LyraRoot(
+    container: AppContainer, back: BackDispatcher, windowActive: Boolean = true,
+    /** Цвета темы для того, что вне Compose (полоса заголовка окна): тёмная ли она и фон. */
+    onThemeColors: (dark: Boolean, background: Color) -> Unit = { _, _ -> },
+) {
     val owner = remember { WindowViewModelStoreOwner() }
     // Жизненный цикл окна: свёрнутое или спрятанное в трей окно = «в фоне» (CREATED), и бесконечные анимации
     // (LivePhase, WaveBackground, WaveHeroBackground, логотип «Волны») не просят кадры.
@@ -158,6 +164,10 @@ fun LyraRoot(container: AppContainer, back: BackDispatcher, windowActive: Boolea
         val settings by vm.settings.collectAsStateWithLifecycle()
         val loaded by vm.settingsLoaded.collectAsStateWithLifecycle()
         VolnaTheme(settings.theme) {
+            val dark = MaterialTheme.volna.isDark
+            val background = MaterialTheme.colorScheme.background
+            // DisposableEffect выполняется сразу при применении композиции, то есть ещё до показа окна
+            DisposableEffect(dark, background) { onThemeColors(dark, background); onDispose {} }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (loaded) Scaffold(vm, showOnboarding = !settings.onboardingDone)
             }

@@ -24,16 +24,28 @@ import kotlin.system.exitProcess
  * Проба графики в ОТДЕЛЬНОМ процессе (запускает [RenderMode] перед первым включением эффектов).
  * Рисует крошечное окно с теми же шейдерами и размытием, что использует интерфейс. Если драйвер, WARP или удалённый рабочий стол
  * роняют процесс (например, переполнение стека в Skia), падает только проба, а Lyra просто работает без эффектов.
- * Код выхода 0 — кадры нарисованы без сбоев.
+ * Код выхода 0 — кадры нарисованы без сбоев, [EXIT_INTERRUPTED] — пробу прервали, результата нет.
+ * Аргументы: PID запустившей Lyra и имя файла-отметки «проба началась» в рабочей папке. Данные пользователя не читаются и не пишутся.
  */
 object RenderProbe {
+    const val EXIT_INTERRUPTED = 3
+
     @JvmStatic
     fun main(args: Array<String>) {
+        args.getOrNull(1)?.let { runCatching { java.io.File(it).writeText("1") } }
+        // проба не должна оставаться после выхода Lyra и не должна висеть бесконечно
+        args.getOrNull(0)?.toLongOrNull()?.let { pid ->
+            val parent = ProcessHandle.of(pid)
+            if (!parent.isPresent) Runtime.getRuntime().halt(EXIT_INTERRUPTED)
+            parent.get().onExit().thenRun { Runtime.getRuntime().halt(EXIT_INTERRUPTED) }
+        }
+        Thread { Thread.sleep(60_000); Runtime.getRuntime().halt(4) }.apply { isDaemon = true }.start()
         android.os.Build.VERSION.SDK_INT = 33
         Thread.setDefaultUncaughtExceptionHandler { _, _ -> Runtime.getRuntime().halt(2) }
         application(exitProcessOnExit = false) {
             Window(
-                onCloseRequest = ::exitApplication, undecorated = true, focusable = false, title = "Lyra probe",
+                // окно закрыли снаружи (taskkill установщика): кадры не проверены
+                onCloseRequest = { Runtime.getRuntime().halt(EXIT_INTERRUPTED) }, undecorated = true, focusable = false, title = "Lyra probe",
                 state = rememberWindowState(size = DpSize(96.dp, 96.dp), position = WindowPosition(-4000.dp, -4000.dp)),
             ) {
                 androidx.compose.runtime.CompositionLocalProvider(

@@ -115,8 +115,15 @@ fun DesktopSettingsScreen() {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
                 if (com.volna.music.desktop.RenderMode.safeMode) {
                     var reset by remember { mutableStateOf(false) }
+                    val probeFailed = remember { com.volna.music.desktop.RenderMode.probeFailed }
+                    val hint = when {
+                        probeFailed && reset -> "Lyra проверит графику при следующем запуске. Если проверка пройдёт, размытие и фон включатся ещё через один запуск"
+                        probeFailed -> "Проверка графики не пройдена. Можно проверить ещё раз."
+                        reset -> "Размытие и анимированный фон включатся при следующем запуске"
+                        else -> "Прошлый запуск закончился сбоем в графике. Можно попробовать снова."
+                    }
                     Divider()
-                    Row2("Эффекты выключены", if (reset) "Размытие и анимированный фон включатся при следующем запуске" else "Прошлый запуск закончился сбоем в графике. Можно попробовать снова.") {
+                    Row2("Эффекты выключены", hint) {
                         OutlinedButton(enabled = !reset, onClick = { com.volna.music.desktop.RenderMode.resetSafeMode(); reset = true }) { Text("Включить снова") }
                     }
                 }
