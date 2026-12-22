@@ -292,6 +292,7 @@ fun TrackRow(
         modifier.fillMaxWidth()
             .clickable(onClick = onClick)
             .let { m -> if (onMore != null) m.onSecondaryClick(onMore) else m }
+            .onHoverRest(track.videoId)
             .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

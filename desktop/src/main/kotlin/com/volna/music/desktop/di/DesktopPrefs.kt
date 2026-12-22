@@ -29,10 +29,14 @@ class DesktopPrefs(context: Context) {
         get() = store.data.volume
         set(v) = store.update { it.copy(volume = v.coerceIn(0, 100)) }
 
+    var closeToTray: Boolean
+        get() = store.data.closeToTray
+        set(v) = store.update { it.copy(closeToTray = v) }
+
     fun flush() = store.flush()
 
     @Serializable
-    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100)
+    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100, val closeToTray: Boolean = false)
 
     internal class Store private constructor(private val file: File, private val log: (String) -> Unit, private val delayMs: Long) {
         @Volatile var data: Data = SafeFiles.readParsed(file, log) { Json { ignoreUnknownKeys = true }.decodeFromString(Data.serializer(), it) } ?: Data()
