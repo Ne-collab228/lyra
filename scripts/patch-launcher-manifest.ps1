@@ -79,6 +79,9 @@ if ($xml -match '<windowsSettings>') {
 } else {
     $xml = $xml -replace '</assembly>', "<application xmlns=`"urn:schemas-microsoft-com:asm.v3`"><windowsSettings>$setting</windowsSettings></application></assembly>"
 }
+# лаунчер из JDK копируется с атрибутом «только чтение»: BeginUpdateResource в этом случае отвечает «носитель защищён от записи»
+$item = Get-Item -LiteralPath $Exe
+if ($item.IsReadOnly) { $item.IsReadOnly = $false }
 [LyraRes]::Write($Exe, $xml, $lang)
 
 $check = [LyraRes]::Read($Exe, [ref]$lang)
