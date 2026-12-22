@@ -1,0 +1,93 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// Lyra для Windows. Платформенно-независимый код Android-приложения подключается прямо из app/src/main/java
+// (без копирования) по правилам из shared-sources.txt; Android-специфичные места закрывают подмены в
+// src/main/kotlin/{android,androidx,dagger}. Подробности: desktop/README.md.
+plugins {
+    alias(libs.plugins.desktop.kotlin.jvm)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.desktop.compose.multiplatform)
+}
+
+val desktopVersion = providers.gradleProperty("desktopVersion").get()
+val androidMain = rootProject.file("app/src/main/java")
+
+// Правила общих исходников: «+префикс» подключает, «-префикс» исключает (побеждает последнее совпадение).
+val sharedRules = file("shared-sources.txt").readLines()
+    .map { it.substringBefore('#').trim() }
+    .filter { it.isNotEmpty() }
+    .map { (it[0] == '+') to it.substring(1).trim() }
+
+fun isShared(relativePath: String): Boolean {
+    var included = false
+    for ((plus, prefix) in sharedRules) if (relativePath.startsWith(prefix)) included = plus
+    return included
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        freeCompilerArgs.addAll("-jvm-default=no-compatibility", "-opt-in=kotlin.RequiresOptIn")
+    }
+}
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+val notShared: List<String> = androidMain.walkTopDown().filter { it.isFile }
+    .map { it.relativeTo(androidMain).invariantSeparatorsPath }
+    .filter { !isShared(it) }.toList()
+
+// Временные заглушки контрактов desktop-audio / desktop-platform, пока настоящих модулей в сборке нет.
+val audioModule = rootProject.findProject(":desktop-audio")
+val platformModule = rootProject.findProject(":desktop-platform")
+
+sourceSets.main {
+    kotlin.srcDir(androidMain)
+    if (audioModule == null) kotlin.srcDir("src/tempcontracts-audio/kotlin")
+    if (platformModule == null) kotlin.srcDir("src/tempcontracts-platform/kotlin")
+    // фильтр действует только на дерево Android-приложения (пути исключений заведомо не совпадают со своими исходниками модуля)
+    kotlin.exclude(notShared)
+}
+
+dependencies {
+    val cmp = libs.versions.desktop.composeMultiplatform.get()
+    implementation("org.jetbrains.compose.ui:ui:$cmp")
+    implementation("org.jetbrains.compose.foundation:foundation:$cmp")
+    implementation("org.jetbrains.compose.material3:material3:$cmp")
+    implementation("org.jetbrains.compose.desktop:desktop-jvm:$cmp")
+    implementation(libs.desktop.compose.icons)
+    implementation(libs.desktop.coroutines.core)
+    implementation(libs.desktop.coroutines.swing)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+    implementation(libs.desktop.javax.inject)
+    implementation(libs.newpipe.extractor)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    audioModule?.let { implementation(it) }
+    platformModule?.let { implementation(it) }
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.volna.music.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.AppImage)
+            packageName = "Lyra"
+            packageVersion = desktopVersion
+            modules("java.net.http", "jdk.unsupported", "java.sql", "java.naming", "jdk.crypto.ec", "java.management")
+        }
+    }
+}
+
+tasks.test {
+    maxHeapSize = "1g"
+}

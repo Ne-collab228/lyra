@@ -1,0 +1,11 @@
+# Какие исходники Android-приложения (app/src/main/java) входят в desktop-сборку. Пути относительно app/src/main/java.
+# «+префикс» — подключить, «-префикс» — исключить; побеждает последнее совпадающее правило.
++com/volna/music/domain/
++com/volna/music/data/innertube/
+-com/volna/music/data/innertube/di/
++com/volna/music/data/stream/
+-com/volna/music/data/stream/di/
++com/volna/music/data/auth/
+-com/volna/music/data/auth/di/
++com/volna/music/data/likes/
++com/volna/music/util/
