@@ -54,6 +54,8 @@ fun requestRunningInstanceExit(dataDir: Path): Boolean = FileSocketSingleInstanc
 fun cleanupLoginLeftovers(dataDir: Path, log: (String) -> Unit) {
     val dir = dataDir.resolve("login-profile")
     if (!java.nio.file.Files.exists(dir)) return
+    // браузер с этим профилем мог пережить приложение: он наш, закрываем
+    ProfileBrowser(dir).processes().forEach { it.destroyForcibly() }
     repeat(5) {
         runCatching { dir.toFile().deleteRecursively() }
         if (!java.nio.file.Files.exists(dir)) { log("удалён остаток профиля входа от прошлого запуска"); return }

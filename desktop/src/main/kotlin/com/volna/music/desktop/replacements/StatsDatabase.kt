@@ -125,9 +125,14 @@ class FileStatsDao(
     }
 
     /** Записать накопленное прямо сейчас. */
-    fun flush() {
+    fun flush() = synchronized(writeLock) { writeNow() }
+
+    /** Один писатель: flush() дожидается уже идущей записи и отменяет отложенную, чтобы та не повторила запись раньше срока. */
+    private val writeLock = Any()
+
+    private fun writeNow() {
         val snapshot: StatsFile
-        synchronized(lock) { if (!dirty) return; dirty = false; snapshot = state.value }
+        synchronized(lock) { scheduled?.cancel(false); scheduled = null; if (!dirty) return; dirty = false; snapshot = state.value }
         try {
             val text = json.encodeToString(StatsFile.serializer(), snapshot)
             com.volna.music.desktop.data.SafeFiles.writeAtomic(file, text)

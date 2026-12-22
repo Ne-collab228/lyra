@@ -12,7 +12,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 
 /** Настройки входа. В продакшене — Google/YouTube; тесты подставляют локальный сайт и Chromium из окружения. */
 internal class LoginConfig(
@@ -30,6 +29,12 @@ internal class LoginConfig(
     val mode: LoginMode = LoginMode.CLOSE_THEN_READ,
     /** Через сколько секунд без видимых окон браузера (процесс при этом жив) считать окно закрытым. 0 — не проверять. */
     val noWindowSeconds: Int = 10,
+    /** Сколько ждать появления браузера в профиле после выхода запущенного процесса. */
+    val appearMs: Long = 8_000L,
+    /** Запретить Edge перезапуск из-за слоя совместимости (ключ и удаление __COMPAT_LAYER). Выключается только в тестах. */
+    val preventCompatRelaunch: Boolean = true,
+    /** Дополнительные переменные окружения браузера (тесты). */
+    val environment: Map<String, String> = emptyMap(),
 ) {
     companion object {
         fun production() = LoginConfig(
@@ -80,27 +85,45 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
      */
     override suspend fun login(onStatus: (LoginStatus) -> Unit): LoginResult = withContext(Dispatchers.IO) { loginOnIo(onStatus) }
 
+    private val presence = ProfileBrowser(profileDir)
+
     private suspend fun loginOnIo(onStatus: (LoginStatus) -> Unit): LoginResult {
         onStatus(LoginStatus.OpeningBrowser)
-        val browser = cfg.browsers().firstOrNull { Files.isRegularFile(it) }
-            ?: return LoginResult.Failed("no_browser", "Не найден Microsoft Edge или Google Chrome. Установите один из них или вставьте cookie вручную.")
+        val browsers = cfg.browsers().filter { Files.isRegularFile(it) }.distinct()
+        if (browsers.isEmpty()) {
+            return LoginResult.Failed("no_browser", "Не найден Microsoft Edge или Google Chrome. Установите один из них или вставьте cookie вручную.")
+        }
         // остаток от прошлого запуска, если он оборвался: вторая копия сессии на диске не нужна
+        shutdown(null)
         deleteProfile()
-        val hook = Thread { deleteProfileQuietly() }
+        val hook = Thread { presence.processes().forEach { it.destroyForcibly() }; deleteProfileQuietly() }
         runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+        try {
+            var result: LoginResult = windowExited
+            for (browser in browsers) {
+                result = attempt(browser, onStatus)
+                // окно не появилось вовсе: пользователь ещё ничего не вводил, можно молча взять следующий браузер
+                if ((result as? LoginResult.Failed)?.reason !in setOf("window_exited", "launch_failed")) break
+            }
+            return result
+        } finally {
+            withContext(NonCancellable) { runCatching { Runtime.getRuntime().removeShutdownHook(hook) } }
+        }
+    }
+
+    private suspend fun attempt(browser: Path, onStatus: (LoginStatus) -> Unit): LoginResult {
         val run = Run()
         try {
-            withContext(Dispatchers.IO) { Files.createDirectories(profileDir) }
+            Files.createDirectories(profileDir)
+            log("вход: браузер ${browser.fileName} ${browserVersion(browser)}, повышенные права=${isElevated()}")
             return when (cfg.mode) {
                 LoginMode.LIVE -> liveFlow(browser, run, onStatus)
                 LoginMode.CLOSE_THEN_READ -> closeThenReadFlow(browser, run, onStatus)
             }
         } finally {
             withContext(NonCancellable) {
-                run.cdp?.let { c -> runCatching { c.call("Browser.close", timeoutMs = 1500) }; c.close() }
-                run.process?.let { shutdown(it) }
+                stop(run)
                 deleteProfile()
-                runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
             }
         }
     }
@@ -108,28 +131,65 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
     private class Run { var process: Process? = null; var cdp: CdpClient? = null }
 
     private val failedToTalk = LoginResult.Failed("cdp_connect", "Не удалось связаться с браузером. Попробуйте ещё раз или вставьте cookie вручную.")
+    private val windowExited = LoginResult.Failed("window_exited", "Окно входа не открылось: браузер сразу завершился. Попробуйте ещё раз или вставьте cookie вручную.")
+    private fun launchFailed(browser: Path) = LoginResult.Failed("launch_failed", "Не удалось запустить ${browser.fileName}. Вставьте cookie вручную.")
 
     private suspend fun launch(browser: Path, run: Run, url: String, debug: Boolean, headless: Boolean): Process? {
         val cmd = mutableListOf(browser.toString(), "--user-data-dir=$profileDir", "--no-first-run", "--no-default-browser-check", "--disable-background-mode")
+        if (cfg.preventCompatRelaunch) cmd += "--edge-skip-compat-layer-relaunch"
         if (debug) cmd += "--remote-debugging-port=0"
         if (headless) cmd += "--headless=new" else cmd += "--window-size=560,820"
         // для тестов: дополнительные флаги (--no-sandbox и т. п.); в продакшене пусто
         cmd += cfg.extraArgs.filter { !(headless && it.startsWith("--headless")) }
         cmd += url
         return try {
-            withContext(Dispatchers.IO) { ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
-                .also { run.process = it; log("вход: запущен ${browser.fileName} (отладка=$debug, скрыто=$headless)") }
+            val builder = ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            builder.environment().putAll(cfg.environment)
+            if (cfg.preventCompatRelaunch) builder.environment().keys.removeIf { it.equals("__COMPAT_LAYER", ignoreCase = true) }
+            builder.start().also { run.process = it; log("вход: запущен ${browser.fileName} (отладка=$debug, скрыто=$headless)") }
         } catch (e: IOException) {
             log("браузер не запустился: ${e.javaClass.simpleName}")
             null
         }
     }
 
-    private suspend fun openDevTools(p: Process, run: Run): LoginResult.Failed? {
-        val wsUrl = waitForDevToolsPort(p) ?: return if (!p.isAlive) {
-            LoginResult.Failed("browser_exited", "Браузер закрылся сразу после запуска. Попробуйте ещё раз или вставьте cookie вручную.")
-        } else {
-            LoginResult.Failed("port_timeout", "Браузер запустился, но не ответил приложению. Закройте окно и попробуйте снова или вставьте cookie вручную.")
+    private fun windowCount(p: Process): Int {
+        val own = presence.processes().map { it.pid() }
+        val launched = if (p.isAlive) listOf(p.pid()) + p.descendants().toList().map { it.pid() } else emptyList()
+        return visibleWindowCount((own + launched).toSet())
+    }
+
+    private fun describe(phase: String, p: Process, startedAt: Long, windows: Int) {
+        val exit = if (p.isAlive) "жив" else p.exitValue().toString()
+        log("вход[$phase]: запущенный процесс=$exit, прошло ${(System.nanoTime() - startedAt) / 1_000_000} мс, профиль занят=${presence.inUse()}, окон=$windows")
+    }
+
+    /** Ждёт DevToolsActivePort. Выход запущенного процесса не считается концом, пока профиль занят (перезапуск браузера). */
+    private suspend fun waitForDevToolsPort(p: Process): String? {
+        val file = profileDir.resolve("DevToolsActivePort")
+        val deadline = System.nanoTime() + cfg.portWaitMs * 1_000_000
+        var goneSince = 0L
+        while (System.nanoTime() < deadline) {
+            val lines = runCatching { Files.readAllLines(file) }.getOrNull()
+            if (lines != null && lines.size >= 2) {
+                val port = lines[0].trim().toIntOrNull()
+                if (port != null && port in 1..65535 && lines[1].startsWith("/devtools/browser/")) return "ws://127.0.0.1:$port${lines[1].trim()}"
+            }
+            if (p.isAlive || presence.inUse()) goneSince = 0L
+            else if (goneSince == 0L) goneSince = System.nanoTime()
+            else if (System.nanoTime() - goneSince > cfg.appearMs * 1_000_000) return null
+            delay(150)
+        }
+        return null
+    }
+
+    /** null при успехе; иначе причина: браузер завершился ([exited]) или не ответил ([timeout]). */
+    private suspend fun openDevTools(p: Process, run: Run, exited: LoginResult.Failed, timeout: LoginResult.Failed): LoginResult.Failed? {
+        val startedAt = System.nanoTime()
+        val wsUrl = waitForDevToolsPort(p)
+        if (wsUrl == null) {
+            describe("отладка", p, startedAt, windowCount(p))
+            return if (p.isAlive || presence.inUse()) timeout else exited
         }
         try {
             run.cdp = runInterruptible(Dispatchers.IO) { CdpClient.connect(wsUrl) }
@@ -142,66 +202,85 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
     }
 
     private suspend fun liveFlow(browser: Path, run: Run, onStatus: (LoginStatus) -> Unit): LoginResult {
-        val p = launch(browser, run, cfg.loginUrl, debug = true, headless = false)
-            ?: return LoginResult.Failed("launch_failed", "Не удалось запустить ${browser.fileName}. Вставьте cookie вручную.")
-        openDevTools(p, run)?.let { return it }
+        val p = launch(browser, run, cfg.loginUrl, debug = true, headless = false) ?: return launchFailed(browser)
+        openDevTools(
+            p, run, windowExited,
+            LoginResult.Failed("port_timeout", "Браузер запустился, но не ответил приложению. Закройте окно и попробуйте снова или вставьте cookie вручную."),
+        )?.let { return it }
         onStatus(LoginStatus.WaitingForUser)
         return waitForSession(p, run.cdp!!, onStatus)
     }
 
     private suspend fun closeThenReadFlow(browser: Path, run: Run, onStatus: (LoginStatus) -> Unit): LoginResult {
-        val p = launch(browser, run, cfg.loginUrl, debug = false, headless = false)
-            ?: return LoginResult.Failed("launch_failed", "Не удалось запустить ${browser.fileName}. Вставьте cookie вручную.")
+        val p = launch(browser, run, cfg.loginUrl, debug = false, headless = false) ?: return launchFailed(browser)
         onStatus(LoginStatus.WaitingForUser)
         val started = System.nanoTime()
         val deadline = started + cfg.timeoutMs * 1_000_000
+        var seenInUse = false
         var sawWindow = false
-        var noWindowTicks = 0
-        while (p.isAlive) {
-            if (System.nanoTime() > deadline) {
+        var windows = -1
+        var noWindowSince = 0L
+        var goneSince = 0L
+        // пока профиль занят, окно не считается закрытым, даже если запущенный нами процесс уже вышел
+        while (true) {
+            val now = System.nanoTime()
+            if (now > deadline) {
                 return LoginResult.Failed("timeout", "Время ожидания входа истекло. Попробуйте ещё раз или вставьте cookie вручную.")
             }
-            // Edge может остаться жить в фоне после закрытия окна: тогда ориентируемся на отсутствие видимых окон
-            if (cfg.noWindowSeconds > 0) {
-                val windows = visibleWindowCount((listOf(p.toHandle()) + p.descendants().toList()).map { it.pid() }.toSet())
-                if (windows > 0) { sawWindow = true; noWindowTicks = 0 } else if (windows == 0 && sawWindow) noWindowTicks++
-                if (noWindowTicks * 0.5 >= cfg.noWindowSeconds) break
+            val inUse = presence.inUse()
+            if (inUse) seenInUse = true
+            windows = windowCount(p)
+            if (windows > 0) sawWindow = true
+            if (inUse || (!seenInUse && p.isAlive)) goneSince = 0L
+            else {
+                if (goneSince == 0L) goneSince = now
+                // профиль уже был занят и освободился: браузер закрыт; не был: даём перезапуску время появиться
+                if (now - goneSince > (if (seenInUse) 1_500L else cfg.appearMs) * 1_000_000) break
             }
-            delay(500)
+            // Edge может остаться жить в фоне после закрытия окна: тогда ориентируемся на отсутствие видимых окон
+            if (cfg.noWindowSeconds > 0 && sawWindow && windows == 0) {
+                if (noWindowSince == 0L) noWindowSince = now
+                else if (now - noWindowSince >= cfg.noWindowSeconds * 1_000_000_000L) break
+            } else noWindowSince = 0L
+            delay(300)
         }
-        val quick = (System.nanoTime() - started) < 3_000_000_000L
-        if (!p.isAlive && quick && p.exitValue() != 0) {
-            return LoginResult.Failed("browser_exited", "Браузер закрылся сразу после запуска. Попробуйте ещё раз или вставьте cookie вручную.")
-        }
+        describe("окно", p, started, windows)
+        val lived = (if (goneSince != 0L) goneSince else System.nanoTime()) - started
+        // Windows: окна проверяемы (не -1); исчезнуть за 3 с, не показав окна, мог только сбой запуска
+        if (!sawWindow && (!seenInUse || (windows >= 0 && lived < 3_000_000_000L))) return windowExited
+
         onStatus(LoginStatus.ReadingSession)
-        shutdown(p) // дождаться выхода всех процессов окна: cookie сбрасываются на диск при закрытии
-        run.process = null
-        val reader = launch(browser, run, "about:blank", debug = true, headless = true)
-            ?: return LoginResult.Failed("launch_failed", "Не удалось запустить ${browser.fileName}. Вставьте cookie вручную.")
-        openDevTools(reader, run)?.let { return it }
-        val header = try {
-            readHeader(run.cdp!!)
-        } catch (e: IOException) {
-            log("чтение cookie: ${e.javaClass.simpleName}")
-            return failedToTalk
+        stop(run) // дождаться освобождения профиля: cookie сбрасываются на диск при закрытии
+        if (presence.inUse()) {
+            return LoginResult.Failed("browser_still_running", "Окно входа закрыто, но браузер не завершил работу. Попробуйте ещё раз или вставьте cookie вручную.")
         }
-        // окно закрыли, а входа не было
-        return if (header == null) LoginResult.Cancelled else LoginResult.Success(header)
+        return readSession(browser, run)
     }
 
-    private suspend fun waitForDevToolsPort(p: Process): String? {
-        val file = profileDir.resolve("DevToolsActivePort")
-        val deadline = System.nanoTime() + cfg.portWaitMs * 1_000_000
-        while (System.nanoTime() < deadline) {
-            val lines = runCatching { Files.readAllLines(file) }.getOrNull()
-            if (lines != null && lines.size >= 2) {
-                val port = lines[0].trim().toIntOrNull()
-                if (port != null && port in 1..65535 && lines[1].startsWith("/devtools/browser/")) return "ws://127.0.0.1:$port${lines[1].trim()}"
+    /** Второй этап: тот же профиль невидимо, только чтобы прочитать cookie. Одна повторная попытка. */
+    private suspend fun readSession(browser: Path, run: Run): LoginResult {
+        var failure = LoginResult.Failed("reader_exited", "Вход в окне выполнен, но прочитать его не удалось: служебный запуск браузера сразу завершился. Попробуйте ещё раз или вставьте cookie вручную.")
+        repeat(2) {
+            Files.deleteIfExists(profileDir.resolve("DevToolsActivePort"))
+            val reader = launch(browser, run, "about:blank", debug = true, headless = true) ?: return launchFailed(browser)
+            val error = openDevTools(
+                reader, run, failure,
+                LoginResult.Failed("reader_timeout", "Вход в окне выполнен, но прочитать его не удалось: браузер не ответил приложению. Попробуйте ещё раз или вставьте cookie вручную."),
+            )
+            if (error == null) {
+                val header = try {
+                    readHeader(run.cdp!!)
+                } catch (e: IOException) {
+                    log("чтение cookie: ${e.javaClass.simpleName}")
+                    return failedToTalk
+                }
+                // окно закрыли, а входа не было
+                return if (header == null) LoginResult.Cancelled else LoginResult.Success(header)
             }
-            if (!p.isAlive) return null
-            delay(150)
+            failure = error
+            stop(run)
         }
-        return null
+        return failure
     }
 
     private suspend fun waitForSession(p: Process, cdp: CdpClient, onStatus: (LoginStatus) -> Unit): LoginResult {
@@ -209,7 +288,7 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         var failures = 0
         var noPages = 0
         while (System.nanoTime() < deadline) {
-            if (!p.isAlive) return LoginResult.Cancelled
+            if (!p.isAlive && !presence.inUse()) return LoginResult.Cancelled
             try {
                 val header = readHeader(cdp)
                 if (header != null) {
@@ -226,7 +305,7 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
                 if (noPages >= 3) return LoginResult.Cancelled
                 failures = 0
             } catch (e: IOException) {
-                if (!p.isAlive) return LoginResult.Cancelled
+                if (!p.isAlive && !presence.inUse()) return LoginResult.Cancelled
                 if (++failures >= 5) return LoginResult.Failed("cdp_lost", "Связь с браузером потеряна. Попробуйте ещё раз или вставьте cookie вручную.")
             }
             delay(cfg.pollMs)
@@ -247,13 +326,34 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
                 .map { it["url"]?.jsonPrimitive?.content.orEmpty() }
         }
 
-    private fun shutdown(p: Process) {
-        val tree = p.descendants().toList()
-        runCatching { p.waitFor(3, TimeUnit.SECONDS) }
-        tree.forEach { runCatching { it.destroyForcibly() } }
-        runCatching { p.destroyForcibly() }
-        runCatching { p.waitFor(3, TimeUnit.SECONDS) }
-        tree.forEach { h -> runCatching { h.onExit().get(3, TimeUnit.SECONDS) } }
+    private suspend fun stop(run: Run) {
+        run.cdp?.let { c -> runCatching { c.call("Browser.close", timeoutMs = 1500) }; c.close() }
+        run.cdp = null
+        shutdown(run.process)
+        run.process = null
+    }
+
+    /** Закрывает браузер нашего профиля (и запущенный нами процесс): сначала вежливо, потом принудительно. */
+    private suspend fun shutdown(p: Process?) {
+        val all = LinkedHashSet<ProcessHandle>()
+        fun collect() {
+            all += presence.processes()
+            if (p != null && p.isAlive) { all += p.toHandle(); all += p.descendants().toList() }
+        }
+        collect()
+        if (presence.inUse()) presence.requestClose()
+        suspend fun waitGone(ms: Long): Boolean {
+            val until = System.nanoTime() + ms * 1_000_000
+            while (System.nanoTime() < until) {
+                if (!presence.inUse() && all.none { it.isAlive }) return true
+                delay(100)
+            }
+            return false
+        }
+        if (waitGone(6_000)) return
+        collect()
+        all.forEach { runCatching { it.destroyForcibly() } }
+        waitGone(5_000)
     }
 
     private fun deleteProfileQuietly() { runCatching { profileDir.toFile().deleteRecursively() } }

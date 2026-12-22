@@ -63,7 +63,7 @@ class GoogleLoginTest {
     private fun cfg(path: String, browsers: () -> List<Path> = { listOfNotNull(browser) }, timeoutMs: Long = 60_000, portWaitMs: Long = 20_000, mode: LoginMode = LoginMode.CLOSE_THEN_READ) = LoginConfig(
         loginUrl = base + path, cookieHost = "127.0.0.1", rejectedUrlFragment = "/signin/rejected", browsers = browsers,
         extraArgs = listOf("--headless=new", "--no-sandbox", "--disable-gpu", "--password-store=basic"),
-        timeoutMs = timeoutMs, portWaitMs = portWaitMs, pollMs = 300, settleMs = 500, mode = mode, noWindowSeconds = 0,
+        timeoutMs = timeoutMs, portWaitMs = portWaitMs, pollMs = 300, settleMs = 500, mode = mode, noWindowSeconds = 0, appearMs = 2_000,
     )
 
     private fun login(c: LoginConfig, statuses: MutableList<LoginStatus> = mutableListOf()) =
@@ -168,8 +168,25 @@ class GoogleLoginTest {
         val fake = dataDir.resolve("fake-exit.sh")
         Files.writeString(fake, "#!/bin/sh\nexit 3\n"); fake.toFile().setExecutable(true)
         val r = login(cfg("/login", browsers = { listOf(fake) }))
-        assertTrue("$r", r is LoginResult.Failed && r.reason == "browser_exited")
+        assertTrue("$r", r is LoginResult.Failed && r.reason == "window_exited")
         profileGone()
+    }
+
+    @Test fun launcherThatExitsAtOnce_isNotTreatedAsClosedWindow() {
+        assumeTrue(browser != null && !isWindows())
+        val stub = dataDir.resolve("relaunch.sh")
+        Files.writeString(stub, "#!/bin/sh\n'$browser' \"$@\" >/dev/null 2>&1 &\nexit 0\n"); stub.toFile().setExecutable(true)
+        homeHits.set(0)
+        val statuses = CopyOnWriteArrayList<LoginStatus>()
+        val r = runBlocking {
+            val job = async(Dispatchers.Default) { BrowserGoogleLogin(dataDir, { logs += it }, cfg("/login", browsers = { listOf(stub) })).login { statuses += it } }
+            withTimeout(30_000) { while (homeHits.get() == 0) delay(100) }
+            delay(3000)
+            assertFalse("окно ещё открыто, вход не должен заканчиваться", job.isCompleted)
+            closeWindow()
+            withTimeout(60_000) { job.await() }
+        }
+        assertSuccess(r, statuses)
     }
 
     /** Подтверждение, что защита DevTools осталась включённой: подключение с чужим Origin отвергается, без Origin работает. */
