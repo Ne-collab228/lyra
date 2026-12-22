@@ -225,7 +225,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
     val auraColors = if (currentTrack == null) BrandAura else listOf(palette.dominant.aura(), palette.vibrant.aura(), BrandAura[2])
     val coverAccent = if (currentTrack == null) null else palette.toAccent()
     val isDark = MaterialTheme.volna.isDark
-    val backdrop = rememberBackdrop()
+    // без слоя-источника размытия: на desktop он рисовал сам себя (бесконечная рекурсия Skiko), см. Modifier.glass
     val chromeVisible = !nav.hidesChrome
     val onWave = nav.top == Route.Wave
     val sidebarVisible = chromeVisible || onWave // на «Волне» боковая панель остаётся, нижней панели плеера нет
@@ -252,9 +252,9 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
                     e.changes.firstOrNull()?.position?.let { com.volna.music.ui.components.DesktopPointer.x = it.x.toInt(); com.volna.music.ui.components.DesktopPointer.y = it.y.toInt() }
                 },
         ) {
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+            Box(Modifier.fillMaxSize()) {
                 if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
-                CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                run {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {
                             if (sidebarVisible) Sidebar(
