@@ -25,18 +25,20 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Минимальный клиент DevTools Protocol к браузерной точке `ws://127.0.0.1:порт/devtools/browser/...`.
  * Заголовок Origin не отправляется (JDK его не добавляет), поэтому проверка источников в браузере остаётся включённой.
- * К вкладкам не подключаемся: используются только методы уровня браузера (Storage.getCookies, Target.getTargets, Browser.close).
+ * При входе к вкладкам не подключаемся (только Storage.getCookies, Target.getTargets, Browser.close). Скрытое обновление
+ * сохранённого профиля подключается к своей вкладке, чтобы открыть YouTube Music и прочитать признак входа.
  */
 internal class CdpClient private constructor(private val socket: WebSocket, private val pending: ConcurrentHashMap<Int, CompletableFuture<JsonObject>>) : AutoCloseable {
     private val ids = AtomicInteger()
 
-    fun call(method: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = 10_000): JsonObject {
+    fun call(method: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = 10_000, sessionId: String? = null): JsonObject {
         val id = ids.incrementAndGet()
         val future = CompletableFuture<JsonObject>()
         pending[id] = future
         try {
             val msg = buildJsonObject {
                 put("id", JsonPrimitive(id)); put("method", JsonPrimitive(method)); put("params", params)
+                sessionId?.let { put("sessionId", JsonPrimitive(it)) }
             }
             socket.sendText(msg.toString(), true).get(timeoutMs, TimeUnit.MILLISECONDS)
             val reply = future.get(timeoutMs, TimeUnit.MILLISECONDS)

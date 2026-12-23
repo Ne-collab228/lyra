@@ -39,6 +39,14 @@ internal class LoginConfig(
     val preventCompatRelaunch: Boolean = true,
     /** Дополнительные переменные окружения браузера (тесты). */
     val environment: Map<String, String> = emptyMap(),
+    /** Страница, которую открывает скрытое обновление сохранённого профиля; признак входа — `ytcfg.LOGGED_IN`. */
+    val homeUrl: String = "https://music.youtube.com/",
+    val pageWaitMs: Long = 30_000L,
+    /** Пауза после загрузки страницы, чтобы браузер успел обновить привязанную сессию. */
+    val pageSettleMs: Long = 5_000L,
+    val refreshTimeoutMs: Long = 90_000L,
+    /** Больше этого размера в сохранённом профиле очищаются кэши. */
+    val profileLimitBytes: Long = 200L * 1024 * 1024,
 ) {
     companion object {
         fun production() = LoginConfig(
@@ -94,12 +102,19 @@ internal class NoWindowWait(private val noticeNs: Long, private val giveUpNs: Lo
 private val SIGNING = listOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
 
 /**
- * Вход в Google в отдельном окне Edge/Chrome с одноразовым профилем внутри папки данных Lyra.
+ * Вход в Google в отдельном окне Edge/Chrome с отдельным профилем внутри папки данных Lyra.
  * Профиль обычного браузера пользователя не трогается. Порт отладки: только loopback, выбирается ОС (0),
- * проверка Origin не отключается, браузер закрывается и профиль удаляется сразу после входа, отмены или сбоя.
+ * проверка Origin не отключается, браузер закрывается сразу после входа, отмены или сбоя; профиль удаляется,
+ * кроме профиля успешного входа при заданном [slots].
  */
-internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Unit, private val cfg: LoginConfig) : GoogleLogin {
-    private val profileDir: Path = dataDir.resolve("login-profile")
+internal class BrowserGoogleLogin(
+    private val dataDir: Path,
+    private val log: (String) -> Unit,
+    private val cfg: LoginConfig,
+    /** Если задано, профиль успешного входа не удаляется, а остаётся ждать подтверждения приложением ([KeptBrowser.adopt]). */
+    private val slots: ProfileSlots? = null,
+) : GoogleLogin {
+    @Volatile private var profileDir: Path = dataDir.resolve("login-profile")
 
     /**
      * Безопасно вызывать из потока интерфейса: вся работа (запуск браузера, ожидание, закрытие, удаление профиля) идёт на Dispatchers.IO.
@@ -110,7 +125,7 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         withContext(Dispatchers.IO) { mutex.withLock { loginOnIo(onStatus) } }
 
     private val mutex = Mutex()
-    private val presence = ProfileBrowser(profileDir)
+    @Volatile private var presence = ProfileBrowser(profileDir)
 
     /** Последний запущенный нами процесс (окно входа или скрытая копия): для уборки при закрытии приложения. */
     @Volatile private var launched: Process? = null
@@ -143,6 +158,11 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         if (browsers.isEmpty()) {
             return LoginResult.Failed("no_browser", "Не найден Microsoft Edge или Google Chrome. Установите один из них или вставьте cookie вручную.")
         }
+        if (slots != null) {
+            slots.pending = null
+            profileDir = slots.freeSlot()
+            presence = ProfileBrowser(profileDir)
+        }
         // остаток от прошлого запуска, если он оборвался: вторая копия сессии на диске не нужна
         shutdown(null)
         deleteProfile()
@@ -164,17 +184,23 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
 
     private suspend fun attempt(browser: Path, onStatus: (LoginStatus) -> Unit): LoginResult {
         val run = Run()
+        var keep = false
         try {
             Files.createDirectories(profileDir)
             log("вход: браузер ${browser.fileName} ${browserVersion(browser)}, повышенные права=${isElevated()}")
-            return when (cfg.mode) {
+            val result = when (cfg.mode) {
                 LoginMode.LIVE -> liveFlow(browser, run, onStatus)
                 LoginMode.CLOSE_THEN_READ -> closeThenReadFlow(browser, run, onStatus)
             }
+            if (slots != null && result is LoginResult.Success) {
+                slots.pending = KeptState(profileDir.fileName.toString(), browser, null)
+                keep = true
+            }
+            return result
         } finally {
             withContext(NonCancellable) {
                 stop(run)
-                deleteProfile()
+                if (!keep) deleteProfile()
             }
         }
     }
@@ -186,10 +212,14 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
     private fun launchFailed(browser: Path) = LoginResult.Failed("launch_failed", "Не удалось запустить ${browser.fileName}. Вставьте cookie вручную.")
 
     private suspend fun launch(browser: Path, run: Run, url: String, debug: Boolean, headless: Boolean): Process? {
-        val cmd = mutableListOf(browser.toString(), "--user-data-dir=$profileDir", "--no-first-run", "--no-default-browser-check", "--disable-background-mode")
+        val cmd = mutableListOf(browser.toString(), "--user-data-dir=$profileDir")
+        cmd += PROFILE_ARGS
         if (cfg.preventCompatRelaunch) cmd += "--edge-skip-compat-layer-relaunch"
-        if (debug) cmd += "--remote-debugging-port=0"
-        if (headless) cmd += "--headless=new" else cmd += "--window-size=560,820"
+        if (headless) cmd += HIDDEN_ARGS
+        else {
+            if (debug) cmd += "--remote-debugging-port=0"
+            cmd += "--window-size=560,820"
+        }
         // для тестов: дополнительные флаги (--no-sandbox и т. п.); в продакшене пусто
         cmd += cfg.extraArgs.filter { !(headless && it.startsWith("--headless")) }
         cmd += url

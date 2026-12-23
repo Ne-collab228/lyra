@@ -39,7 +39,20 @@ interface SingleInstance : AutoCloseable {
     fun onExitRequest(block: () -> Unit)
 }
 
-fun createGoogleLogin(dataDir: Path, log: (String) -> Unit): GoogleLogin = BrowserGoogleLogin(dataDir, log, LoginConfig.production())
+/** Вход и сохранённый после него профиль браузера. */
+class BrowserSession(val login: GoogleLogin, val kept: KeptBrowser)
+
+fun createBrowserSession(dataDir: Path, log: (String) -> Unit): BrowserSession {
+    val cfg = LoginConfig.production()
+    val slots = ProfileSlots(dataDir, log)
+    return BrowserSession(BrowserGoogleLogin(dataDir, log, cfg, slots), KeptEdge(slots, log, cfg))
+}
+
+/** Для удаления программы и `Lyra.exe --stop-browser`: завершить скрытый браузер профилей Lyra, ничего не удаляя. */
+fun stopKeptBrowser(dataDir: Path) {
+    val slots = ProfileSlots(dataDir) {}
+    listOf("p1", "p2", "../login-profile").forEach { slots.killProcesses(slots.dir(it).normalize()) }
+}
 fun createSecretStore(dataDir: Path, log: (String) -> Unit): SecretStore = createSecretStoreImpl(dataDir, log)
 fun createMediaControls(log: (String) -> Unit): MediaControls = createMediaControlsImpl(log)
 fun acquireSingleInstance(dataDir: Path): SingleInstance = FileSocketSingleInstance(dataDir)
@@ -59,10 +72,16 @@ fun setTitleBarTheme(window: java.awt.Window, dark: Boolean, backgroundArgb: Int
 }
 
 /**
- * Удаляет остатки прошлого входа (одноразовый профиль браузера с сессией), если процесс был убит посреди входа.
+ * Удаляет остатки прошлого входа (одноразовый профиль браузера с сессией), если процесс был убит посреди входа,
+ * и завершает скрытый браузер, переживший приложение. Сохранённый профиль не удаляется.
  * Вызывать при старте приложения, до любого входа. Журнал без секретов.
  */
 fun cleanupLoginLeftovers(dataDir: Path, log: (String) -> Unit) {
+    val slots = ProfileSlots(dataDir, log)
+    if (java.nio.file.Files.exists(slots.root)) {
+        slots.active()?.let { slots.killProcesses(slots.dir(it.slot)) }
+        slots.removeUnused()
+    }
     val dir = dataDir.resolve("login-profile")
     if (!java.nio.file.Files.exists(dir)) return
     // браузер с этим профилем мог пережить приложение: он наш, закрываем

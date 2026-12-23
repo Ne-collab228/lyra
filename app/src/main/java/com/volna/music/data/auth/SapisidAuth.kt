@@ -31,6 +31,10 @@ object SapisidAuth {
     fun hasSigningCookie(cookies: Map<String, String>): Boolean =
         !cookies[SAPISID].isNullOrEmpty() || !cookies[SAPISID_3P].isNullOrEmpty() || !cookies[SAPISID_1P].isNullOrEmpty()
 
+    /** Ключ подписи (постоянен в пределах одного входа Google); null — его нет. */
+    fun signingValue(cookies: Map<String, String>): String? =
+        cookies[SAPISID]?.takeIf { it.isNotEmpty() } ?: cookies[SAPISID_3P]?.takeIf { it.isNotEmpty() } ?: cookies[SAPISID_1P]?.takeIf { it.isNotEmpty() }
+
     /**
      * `SAPISIDHASH ts_h [SAPISID1PHASH ts_h1] [SAPISID3PHASH ts_h3]`.
      * SAPISIDHASH берётся из SAPISID, иначе из __Secure-3PAPISID, иначе из __Secure-1PAPISID.

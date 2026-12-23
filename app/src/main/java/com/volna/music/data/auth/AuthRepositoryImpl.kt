@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,6 +49,8 @@ class AuthRepositoryImpl(
     private val store: SessionStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    /** Windows: сохранённый профиль браузера, из которого берутся свежие cookie. На Android null. */
+    private val browser: SessionBrowser? = null,
 ) : AuthRepository {
 
     private val _state = MutableStateFlow<AuthState>(AuthState.Guest)
@@ -71,6 +74,7 @@ class AuthRepositoryImpl(
 
     private fun setSession(new: StoredSession?) = synchronized(sessionLock) {
         session = new
+        dormant = null
         generation.incrementAndGet()
     }
     private val _sessionChanges = MutableStateFlow<String?>(null)
@@ -83,6 +87,12 @@ class AuthRepositoryImpl(
     private val loggedCookieNames = HashSet<String>()
     /** Когда в журнал последний раз писали смену значения этой cookie. */
     private val cookieChangeLoggedAt = HashMap<String, Long>()
+
+    /** Вход, признанный недействительным, но не забытый: свежие cookie из [browser] могут его вернуть. */
+    @Volatile private var dormant: StoredSession? = null
+    @Volatile private var browserAppliedAt: Long? = null
+    @Volatile override var browserRevision: Long = 0
+        private set
 
     @Volatile private var guestVisitor: String? = null
     private val _expired = MutableStateFlow(false)
@@ -137,6 +147,7 @@ class AuthRepositoryImpl(
     private fun restoreExpired(s: StoredSession) {
         val gen = synchronized(sessionLock) {
             if (session != null || generation.get() != 0L) return
+            dormant = s
             generation.get()
         }
         /** false, если за это время пользователь вошёл или вышел. */
@@ -166,6 +177,8 @@ class AuthRepositoryImpl(
             }
             slow.cancel()
             if (!alive) {
+                // сначала спрашиваем сохранённый профиль браузера: при успехе вход уже восстановлен
+                if (browser?.ownsCookies() == true && browser.revive() && session != null) return@launch
                 markExpired(notify = rejected)
                 return@launch
             }
@@ -221,6 +234,7 @@ class AuthRepositoryImpl(
             dead = s.copy(expiredAt = now)
             Log.w(TAG, "вход недействителен, признак: $signal; ${lifetime(s, now)}")
             session = null
+            dormant = s
             after = generation.incrementAndGet()
             _expired.value = true
             _expiredNotice.value = true
@@ -245,7 +259,13 @@ class AuthRepositoryImpl(
             // «гостевые» ответы приходят пачками: после «вход жив» или неудачной проверки минуту не переспрашиваем
             if (sentKey == probedKey && clock() - probedAt in 0 until PROBE_REUSE_MS) return
             val gen = generation.get()
-            val signal = probeSessionExpired()
+            var signal = probeSessionExpired()
+            if (signal != null && browser?.ownsCookies() == true) {
+                // копия cookie могла отстать от браузера: обновить из профиля и проверить ещё раз, прежде чем объявлять потерю
+                browser.revive()
+                if (sentKey != sessionKey) return
+                signal = probeSessionExpired()
+            }
             if (signal == null) {
                 probedKey = sentKey
                 probedAt = clock()
@@ -270,6 +290,96 @@ class AuthRepositoryImpl(
         else { Log.w(TAG, "проверить вход не удалось: ${describe(e)}; вход сохранён"); null }
     }
 
+    /** Есть ли вход (в том числе признанный недействительным), который стоит поддерживать. */
+    suspend fun hasKeptSession(): Boolean {
+        awaitLoad()
+        return session != null || dormant != null
+    }
+
+    /** Есть ли вообще сохранённый вход: false только если файла сессии нет. */
+    suspend fun hasSavedSession(): Boolean {
+        if (hasKeptSession()) return true
+        return withContext(Dispatchers.IO) { runCatching { store.exists() }.getOrDefault(true) }
+    }
+
+    /**
+     * Заменяет cookie сессии свежими из профиля браузера. «Личность» сессии не меняется (коллекция не перезагружается).
+     * Сначала проверяется, что сервер принимает их и что это тот же аккаунт и канал. Вход, признанный потерянным,
+     * при этом восстанавливается.
+     */
+    suspend fun applyBrowserCookies(cookies: String): CookieRefresh {
+        awaitLoad()
+        val gen = generation.get()
+        val base = session ?: dormant ?: return CookieRefresh.NO_SESSION
+        if (!SapisidAuth.hasSigningCookie(parseCookies(cookies))) return CookieRefresh.REJECTED
+        val candidate = base.copy(cookies = cookies, expiredAt = null)
+        val accounts = try {
+            val answer = accountsList(candidate, reportExpiry = false)
+            if (SessionSignals.loggedOutSignal(answer) != null) return CookieRefresh.REJECTED
+            AccountsParser.parse(answer)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is HttpStatusException && e.authFailure) return CookieRefresh.REJECTED
+            Log.w(TAG, "проверить cookie из браузера не удалось: ${describe(e)}")
+            return CookieRefresh.FAILED
+        }
+        if (accounts.isEmpty()) return CookieRefresh.FAILED
+        if (!sameAccount(base, cookies, accounts)) return CookieRefresh.FOREIGN_ACCOUNT
+        return withContext(Dispatchers.IO) {
+            storeMutex.withLock {
+                var revived = false
+                val applied = synchronized(sessionLock) {
+                    // пока проверяли, могли выйти, войти заново или сменить аккаунт
+                    if (generation.get() != gen) return@synchronized null
+                    val current = session
+                    val next = current?.copy(cookies = cookies) ?: candidate
+                    session = next
+                    if (current == null) {
+                        revived = true
+                        dormant = null
+                        generation.incrementAndGet()
+                        _expired.value = false
+                        _expiredNotice.value = false
+                        _state.value = AuthState.LoggedIn(next.account.toAccount())
+                    }
+                    browserAppliedAt = clock()
+                    browserRevision++
+                    next
+                } ?: return@withLock CookieRefresh.NO_SESSION
+                if (revived) {
+                    publishSession()
+                    Log.i(TAG, "вход восстановлен из профиля браузера, ${lifetime(applied)}")
+                }
+                runCatchingCancellable { store.save(applied) }
+                CookieRefresh.APPLIED
+            }
+        }
+    }
+
+    /**
+     * Тот же аккаунт и канал: канал бренда опознаётся по pageId; основной — тем же ключом подписи (тот же вход Google)
+     * либо совпадением адреса, имени канала или названия. authUser остаётся прежним.
+     */
+    private fun sameAccount(base: StoredSession, cookies: String, accounts: List<ParsedAccount>): Boolean {
+        val stored = base.account
+        val pageId = stored?.pageId
+        if (pageId != null) return accounts.any { it.account.pageId == pageId }
+        val main = accounts.filter { it.account.pageId == null }
+        val key = SapisidAuth.signingValue(parseCookies(base.cookies))
+        if (main.isNotEmpty() && key != null && key == SapisidAuth.signingValue(parseCookies(cookies))) return true
+        if (stored == null) return false
+        return main.any { (a, _) ->
+            val email = stored.email?.takeIf { '@' in it }
+            val otherEmail = a.email?.takeIf { '@' in it }
+            when {
+                email != null && otherEmail != null -> email == otherEmail
+                stored.handle != null && a.handle != null -> stored.handle == a.handle
+                else -> stored.name == a.name && stored.name != UNKNOWN_ACCOUNT
+            }
+        }
+    }
+
     private suspend fun accountsList(s: StoredSession?, reportExpiry: Boolean): JsonObject =
         postJson("account/accounts_list", JsonObject(mapOf("context" to WebRemix.context(s?.visitorData))), authed = true, reportExpiry = reportExpiry, using = s)
 
@@ -283,6 +393,15 @@ class AuthRepositoryImpl(
                 val s = session ?: return@withLock
                 // ответ на запрос прежней сессии не должен подмешивать свои cookie в новую
                 if (sentKey != null && sentKey != sessionKey) return@withLock
+                var setCookieHeaders = setCookieHeaders
+                if (browser?.ownsCookies() == true) {
+                    // Привязанной сессией владеет профиль браузера: значения из ответов Lyra не должны затирать его cookie.
+                    // Сразу после обновления пропускаем всё: это могут быть ответы на запросы со старыми cookie.
+                    val applied = browserAppliedAt
+                    if (applied != null && clock() - applied in 0 until BROWSER_SETTLE_MS) return@withLock
+                    setCookieHeaders = setCookieHeaders.filterNot { isBoundCookie(it.substringBefore('=').trim()) }
+                    if (setCookieHeaders.isEmpty()) return@withLock
+                }
                 val seen = SessionSignals.describeSetCookies(s.cookies, setCookieHeaders, clock())
                 val fresh = seen.filter { (name, what) -> worthLogging(name, changed = !what.startsWith("без изменений")) }
                 if (fresh.isNotEmpty()) Log.i(TAG, "куки от сервера: " + fresh.entries.joinToString("; ") { "${it.key} (${it.value})" })
@@ -327,7 +446,7 @@ class AuthRepositoryImpl(
             .onFailure { Log.w(TAG, "вход: список аккаунтов не получен: ${describe(it)}") }
             .getOrDefault(emptyList())
         val chosen = accounts.firstOrNull { it.isSelected } ?: accounts.firstOrNull()
-        s = s.copy(account = chosen?.account?.toStored() ?: StoredAccount(name = "Аккаунт YouTube"))
+        s = s.copy(account = chosen?.account?.toStored() ?: StoredAccount(name = UNKNOWN_ACCOUNT))
         withContext(Dispatchers.IO) {
             storeMutex.withLock {
                 // за время запросов могли выйти/войти заново — тогда не затираем
@@ -356,6 +475,7 @@ class AuthRepositoryImpl(
                 Log.i(TAG, "выход из аккаунта")
             }
         }
+        browser?.let { withContext(NonCancellable) { it.forget() } }
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { c -> CookieManager.getInstance().removeAllCookies { c.resume(Unit) } }
             CookieManager.getInstance().flush()
@@ -459,7 +579,12 @@ class AuthRepositoryImpl(
             if (!r.isSuccessful) {
                 Log.w(TAG, "$endpoint -> HTTP ${r.code}")
                 val authFailure = SessionSignals.isAuthFailure(r.code, text)
-                if (reportExpiry && authed && s != null && authFailure) expire(gen, "HTTP ${r.code} на $endpoint")
+                if (reportExpiry && authed && s != null && authFailure) {
+                    val key = sessionKey
+                    // с сохранённым профилем сначала пробуем обновить cookie из него (вне этого запроса)
+                    if (browser?.ownsCookies() != true) expire(gen, "HTTP ${r.code} на $endpoint")
+                    else if (generation.get() == gen) scope.launch { verifyAndReportExpired(key) }
+                }
                 throw HttpStatusException(r.code, authFailure, endpoint)
             }
             json.parseToJsonElement(text).jsonObject
@@ -467,7 +592,7 @@ class AuthRepositoryImpl(
     }
 
     private fun StoredAccount?.toAccount() = this?.let { Account(it.name, it.email, it.handle, it.avatarUrl, it.pageId) }
-        ?: Account(name = "Аккаунт YouTube")
+        ?: Account(name = UNKNOWN_ACCOUNT)
 
     private fun Account.toStored() = StoredAccount(name, email, handle, avatarUrl, pageId)
 
@@ -480,6 +605,10 @@ class AuthRepositoryImpl(
         private const val RESTORE_STATE_MS = 4_000L
         private const val PROBE_REUSE_MS = 60_000L
         private const val COOKIE_LOG_EVERY_MS = 3_600_000L
+        /** Дольше таймаута запроса: за это время приходят ответы на запросы, отправленные до обновления cookie. */
+        private const val BROWSER_SETTLE_MS = 60_000L
+        private const val UNKNOWN_ACCOUNT = "Аккаунт YouTube"
+        private fun isBoundCookie(name: String) = name.endsWith("PSIDTS") || name.endsWith("PSIDRTS")
         fun defaultStore(context: Context, json: Json) =
             SessionStore(File(context.filesDir, "volna_session.bin"), KeystoreSecretBox(), json)
     }

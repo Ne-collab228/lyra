@@ -49,7 +49,8 @@ private sealed interface Phase {
 
 /**
  * Вход в Google. Основной путь — отдельное окно Microsoft Edge с профилем Lyra (ваш обычный профиль браузера не читается):
- * пользователь входит как обычно, Lyra получает cookie сервиса YouTube Music и закрывает окно. Запасной путь — вставить cookie вручную.
+ * пользователь входит как обычно и закрывает окно, Lyra получает cookie сервиса YouTube Music и сохраняет этот профиль,
+ * чтобы вход держался ([com.volna.music.desktop.data.SessionKeeper]). Запасной путь — вставить cookie вручную.
  */
 @Composable
 fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
@@ -64,9 +65,15 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
     var pasted by remember { mutableStateOf("") }
     var pasteError by remember { mutableStateOf<String?>(null) }
 
-    suspend fun finish(cookie: String) {
+    val keeper = container.sessionKeeper
+
+    suspend fun finish(cookie: String, fromBrowser: Boolean = false) {
         try {
-            kotlinx.coroutines.withContext(Dispatchers.IO) { auth.completeLogin(cookie) }
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                auth.completeLogin(cookie)
+                // профиль этого входа сохраняется; при входе другим способом прежний профиль больше не нужен
+                if (fromBrowser) keeper.adopt() else keeper.forget()
+            }
             coordinator.message("Вы вошли в аккаунт")
             onDone()
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -89,8 +96,8 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
-                "Ваш обычный профиль браузера не используется и не читается. Пароль Lyra не видит: она сохраняет только сеансовые cookie YouTube Music, " +
-                    "зашифрованные для вашей учётной записи Windows.",
+                "Ваш обычный профиль браузера не используется и не читается. Пароль Lyra не видит. Чтобы вход держался, Lyra хранит " +
+                    "на этом компьютере отдельный профиль браузера с вашим входом и время от времени открывает его без окна. «Выйти» в настройках его удаляет.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             when (val p = phase) {
@@ -115,6 +122,8 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                     Button(onClick = {
                         phase = Phase.Running(LoginStatus.OpeningBrowser)
                         job = scope.launch {
+                            keeper.beginLogin()
+                            try {
                             // ожидание окна Edge идёт вне потока интерфейса: окно не зависает, отмена и уход с экрана не ждут
                             val r = try {
                                 kotlinx.coroutines.withContext(Dispatchers.IO) { (com.volna.music.desktop.debug.DebugLogin.override ?: container.googleLogin).login { s -> phase = Phase.Running(s) } }
@@ -128,9 +137,14 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                                 return@launch
                             }
                             when (r) {
-                                is LoginResult.Success -> finish(r.cookieHeader)
+                                is LoginResult.Success -> finish(r.cookieHeader, fromBrowser = true)
                                 LoginResult.Cancelled -> phase = Phase.Error("Окно входа закрыто, но вход не выполнен. Нажмите «Войти через браузер», чтобы попробовать снова.")
                                 is LoginResult.Failed -> { AppLog.w("Login", "Вход через браузер: ${r.reason}"); phase = Phase.Error(r.userMessage); manual = true }
+                            }
+                            } finally {
+                                // непринятый вход не оставляет профиля на диске
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { keeper.discardPending() }
+                                keeper.endLogin()
                             }
                         }
                     }) { Text("Войти через браузер") }
@@ -142,7 +156,8 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
                 Text(
                     "1. Откройте music.youtube.com в любом браузере и войдите в аккаунт.\n" +
                         "2. Нажмите F12, вкладка «Сеть» (Network), обновите страницу и выберите любой запрос к music.youtube.com.\n" +
-                        "3. В «Заголовках запроса» найдите строку Cookie, скопируйте её значение целиком и вставьте сюда.",
+                        "3. В «Заголовках запроса» найдите строку Cookie, скопируйте её значение целиком и вставьте сюда.\n" +
+                        "Вход по вставленным cookie сам не обновляется и со временем перестанет действовать.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(

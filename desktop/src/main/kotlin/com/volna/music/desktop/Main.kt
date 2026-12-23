@@ -63,6 +63,8 @@ fun main(args: Array<String>) {
     if ("--self-test" in args) exitProcess(SelfTest.run())
     // просьба завершить работающую копию (установщик перед обновлением): до захвата блокировки единственного экземпляра
     if ("--quit" in args) { com.volna.music.desktop.platform.requestRunningInstanceExit(AppPaths.dataDir); exitProcess(0) }
+    // удаление программы: завершить скрытый браузер, если он пережил приложение
+    if ("--stop-browser" in args) { com.volna.music.desktop.platform.stopKeptBrowser(AppPaths.dataDir); exitProcess(0) }
     AppLog.init(AppPaths.logsDir)
     // распаковка нативных библиотек FFmpeg — в папку данных приложения, а не в %TEMP%
     System.setProperty("org.bytedeco.javacpp.cachedir", java.io.File(AppPaths.dataDir.toFile(), "natives").absolutePath)

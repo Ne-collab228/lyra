@@ -79,7 +79,11 @@ fun DesktopSettingsScreen() {
             Group("Аккаунт") {
                 when (val a = ui.auth) {
                     is AuthState.LoggedIn -> {
-                        Row2("Вы вошли как ${a.account.name}", a.account.email) { OutlinedButton(onClick = { dialog = "logout" }) { Text("Выйти") } }
+                        val kept = remember(a) { container.sessionKeeper.ownsCookies() }
+                        val note = "Lyra хранит отдельный профиль браузера, чтобы вход держался. «Выйти» его удаляет".takeIf { kept }
+                        Row2("Вы вошли как ${a.account.name}", listOfNotNull(a.account.email, note).joinToString("\n").ifEmpty { null }) {
+                            OutlinedButton(onClick = { dialog = "logout" }) { Text("Выйти") }
+                        }
                     }
                     AuthState.Guest -> Row2(
                         if (ui.sessionExpired) "Сеанс истёк" else "Вы гость",
@@ -171,7 +175,7 @@ fun DesktopSettingsScreen() {
     }
 
     when (dialog) {
-        "logout" -> Confirm("Выйти из аккаунта?", "Lyra забудет сохранённый вход на этом компьютере.", "Выйти", { vm.logout(); dialog = null }) { dialog = null }
+        "logout" -> Confirm("Выйти из аккаунта?", "Lyra забудет сохранённый вход на этом компьютере и удалит свой профиль браузера.", "Выйти", { vm.logout(); dialog = null }) { dialog = null }
         "resetWave" -> Confirm("Сбросить «Мою волну»?", "Профиль вкусов будет очищен, волна начнёт знакомство заново.", "Сбросить", { vm.resetWave(); dialog = null }) { dialog = null }
         "resetStats" -> Confirm("Сбросить статистику?", "История прослушиваний будет удалена с этого компьютера.", "Сбросить", { statsVm.reset(); dialog = null }) { dialog = null }
         "exportStats" -> Choice("Экспорт статистики", listOf(StatsExportFormat.CSV to "Таблица CSV", StatsExportFormat.JSON to "JSON"), null, {

@@ -77,16 +77,21 @@ class InnertubeClient @Inject constructor(
         kind: InnertubeClientKind,
         extraQuery: Map<String, String>,
         personal: Boolean,
+        retried: Boolean = false,
     ): JsonElement {
         // авторизован ли запрос — фиксируем до отправки (состояние могло смениться за время ответа)
         val authed = auth.state.value is AuthState.LoggedIn
         val sentKey = auth.sessionKey
+        val revision = auth.browserRevision
+        // пока проверяли вход, cookie обновились из браузера: этот запрос ушёл со старыми
+        fun stale() = !retried && sentKey == auth.sessionKey && revision != auth.browserRevision
         val request = buildRequest(endpoint, body, continuation, kind, extraQuery)
         val resp = executeWithRetry(request)
         val (code, text) = resp
         // истечением считаем только 401/403 от WEB_REMIX (ANDROID_MUSIC и лимиты/бот-проверки — не повод), с подтверждением
         if (authed && kind == InnertubeClientKind.WEB_REMIX && SessionSignals.isAuthFailure(code, text)) {
             softlySuspend { auth.verifyAndReportExpired(sentKey) }
+            if (stale()) return request(endpoint, body, continuation, kind, extraQuery, personal, retried = true)
             if (personal && auth.state.value !is AuthState.LoggedIn) throw NotLoggedInException()
         }
         if (code !in 200..299) throw InnertubeHttpException(code, text.take(300))
@@ -101,6 +106,7 @@ class InnertubeClient @Inject constructor(
         if (loggedOut != null) {
             InnertubeLog.warn("гостевой ответ на $endpoint, признак: $loggedOut; перепроверяю вход")
             softlySuspend { auth.verifyAndReportExpired(sentKey) }
+            if (stale()) return request(endpoint, body, continuation, kind, extraQuery, personal, retried = true)
             if (personal) {
                 if (auth.state.value !is AuthState.LoggedIn) throw NotLoggedInException()
                 throw InnertubeOperationException("YouTube Music не принял вход. Повторите позже")

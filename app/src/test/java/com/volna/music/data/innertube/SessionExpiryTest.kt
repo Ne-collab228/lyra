@@ -24,7 +24,9 @@ class SessionExpiryTest {
         val verified = mutableListOf<String?>()
         var legacyReports = 0
         override fun reportSessionExpired() { legacyReports++ }
-        override suspend fun verifyAndReportExpired(sentKey: String?) { verified += sentKey }
+        var refreshOnVerify = false
+        override var browserRevision = 0L
+        override suspend fun verifyAndReportExpired(sentKey: String?) { verified += sentKey; if (refreshOnVerify) browserRevision++ }
         override suspend fun completeLogin(cookies: String) = Unit
         override suspend fun logout() = Unit
         override suspend fun availableAccounts() = emptyList<Account>()
@@ -61,6 +63,12 @@ class SessionExpiryTest {
         val auth = Auth()
         client(auth, 200, guestAnswer).post("browse")
         assertEquals(listOf<String?>("k1"), auth.verified)
+    }
+
+    @Test(timeout = 60_000) fun requestIsRepeatedOnceWhenBrowserCookiesWereRefreshed() = runBlocking {
+        val auth = Auth().apply { refreshOnVerify = true }
+        runCatching { client(auth, 200, guestAnswer).post("browse") }
+        assertEquals("один повтор, не цикл", 2, auth.verified.size)
     }
 
     /** Личный запрос не выдаёт «гостевой» ответ за пустую коллекцию, даже если выход не подтвердился. */

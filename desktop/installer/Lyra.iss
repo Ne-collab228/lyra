@@ -334,9 +334,15 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
+var
+  Code: Integer;
+  Exe: String;
 begin
   Result := True;
   StopLyra(ExpandConstant('{app}'));
+  { скрытый браузер Lyra мог пережить принудительное завершение и держать файлы своего профиля в данных пользователя }
+  Exe := ExpandConstant('{app}\{#AppExe}');
+  if FileExists(Exe) then Exec(Exe, '--stop-browser', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 { Удаление данных пользователя: в обычном режиме спрашиваем (по умолчанию «Нет»), в тихом — только с /REMOVEUSERDATA=1. }

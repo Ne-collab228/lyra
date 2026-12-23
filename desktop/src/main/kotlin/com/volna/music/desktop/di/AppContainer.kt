@@ -45,10 +45,12 @@ import com.volna.music.desktop.data.FileWaveStore
 import com.volna.music.desktop.data.NoDownloads
 import com.volna.music.desktop.data.SafeFiles
 import com.volna.music.desktop.log.AppLog
+import com.volna.music.desktop.data.SessionKeeper
+import com.volna.music.desktop.platform.BrowserSession
 import com.volna.music.desktop.platform.GoogleLogin
 import com.volna.music.desktop.platform.MediaControls
 import com.volna.music.desktop.platform.SecretStore
-import com.volna.music.desktop.platform.createGoogleLogin
+import com.volna.music.desktop.platform.createBrowserSession
 import com.volna.music.desktop.platform.createMediaControls
 import com.volna.music.desktop.platform.createSecretStore
 import com.volna.music.desktop.player.DesktopPlayerController
@@ -92,13 +94,16 @@ import java.util.concurrent.TimeUnit
 class AppContainer(
     val log: (String) -> Unit = AppLog.logger,
     val secrets: SecretStore = createSecretStore(AppPaths.dataDir, AppLog.logger),
-    val googleLogin: GoogleLogin = createGoogleLogin(AppPaths.dataDir, AppLog.logger),
+    browserSession: BrowserSession = createBrowserSession(AppPaths.dataDir, AppLog.logger),
     val audio: AudioEngine = createAudioEngine(AppLog.logger),
     val mediaControls: MediaControls = createMediaControls(AppLog.logger),
 ) : AutoCloseable {
     val appScope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> AppLog.e("AppScope", "Необработанное исключение в корутине", e) },
     )
+    val googleLogin: GoogleLogin = browserSession.login
+    /** Держит вход живым: время от времени скрыто открывает профиль браузера, в котором выполнен вход. */
+    val sessionKeeper = SessionKeeper(browserSession.kept, appScope, log)
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -118,7 +123,12 @@ class AppContainer(
 
         // вход: сессия хранится зашифрованной (ключ — под защитой SecretStore/DPAPI)
         bind<AuthRepositoryImpl> {
-            AuthRepositoryImpl(context, http, json, SessionStore(File(AppPaths.filesDir, "volna_session.bin"), SecretStoreBox(secrets), json))
+            val repo = AuthRepositoryImpl(
+                context, http, json, SessionStore(File(AppPaths.filesDir, "volna_session.bin"), SecretStoreBox(secrets), json),
+                browser = sessionKeeper,
+            )
+            sessionKeeper.attach(SessionKeeper.Target(repo::applyBrowserCookies, repo::hasKeptSession, repo::hasSavedSession))
+            repo
         }
         bind<AuthRepository> { get<AuthRepositoryImpl>() }
 
@@ -226,6 +236,8 @@ class AppContainer(
         if (mediaBridge == null) mediaBridge = MediaControlsBridge(mediaControls, player)
         // потеря входа и повторный вход (на Android это делает AppSession)
         registry.get<com.volna.music.ui.navigation.AccountWatcher>().start()
+        auth // создать репозиторий: он подключается к удержанию входа
+        sessionKeeper.start()
         val prefs = DesktopPrefs(context)
         audio.setNormalization(prefs.normalize)
         prefs.output?.let { runCatching { audio.selectOutput(it) } }
@@ -259,6 +271,8 @@ class AppContainer(
                 val ms = (System.nanoTime() - t) / 1_000_000
                 if (ms > 300) AppLog.i("Lyra", "завершение: «$name» занял $ms мс")
             }
+            // первым: скрытый браузер должен успеть закрыться до выхода процесса
+            step("скрытый браузер") { sessionKeeper.close(1_200) }
             step("мост медиа-клавиш") { mediaBridge?.close() }
             step("плеер и очередь") { player.close() }
             step("статистика") { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(1_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
