@@ -56,6 +56,15 @@ internal class JavaSoundSinkFactory(private val log: (String) -> Unit) : SinkFac
     }
 }
 
+/** Запись в журнал идёт на диск: из потока микшера она сама задержала бы звук, поэтому пишет отдельный поток. */
+internal object OffMixerLog {
+    private val worker by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "lyra-audio-log").apply { isDaemon = true } }
+    }
+
+    fun post(log: (String) -> Unit, message: String) = worker.execute { log(message) }
+}
+
 internal class JavaSoundSink(private val deviceId: String?, private val log: (String) -> Unit) : AudioSink {
     private val format = JavaSoundSinkFactory.pcmFormat()
     private var line: SourceDataLine? = null
@@ -206,7 +215,7 @@ internal class JavaSoundSink(private val deviceId: String?, private val log: (St
         val now = System.nanoTime()
         if (lastGapLogNs == 0L || now - lastGapLogNs > 10_000_000_000L) {
             lastGapLogNs = now
-            log("audio: провал вывода, всего с запуска устройства: $gaps")
+            OffMixerLog.post(log, "audio: провал вывода, всего с запуска устройства: $gaps")
         }
     }
 

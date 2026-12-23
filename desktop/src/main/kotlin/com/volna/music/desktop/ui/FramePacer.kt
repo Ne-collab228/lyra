@@ -5,10 +5,41 @@ import com.volna.music.desktop.platform.waitForScreenRefresh
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.SkikoRenderDelegate
 import java.awt.Container
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
- * Ограничитель частоты кадров. Вертикальная синхронизация Skiko выключена (см. [com.volna.music.desktop.RenderMode.configureRendering]),
- * а без неё Direct3D рисует непрерывные анимации сотни раз в секунду. Здесь кадры, идущие подряд, придерживаются до
+ * Ожидание обновления экрана на отдельном потоке и не дольше [capMs]: DwmFlush при погашенном экране, блокировке или
+ * удалённом подключении может отвечать долго или не отвечать вовсе, а зовут его из потока интерфейса. Пока прошлое
+ * ожидание не вернулось, новое не начинается (false: ждать нечем, ограничитель досыпает сам).
+ */
+internal class BoundedRefresh(private val flush: () -> Boolean, private val capMs: Long = 50) : () -> Boolean {
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "lyra-dwm-flush").apply { isDaemon = true } }
+    private var pending: Future<Boolean>? = null
+
+    override fun invoke(): Boolean {
+        if (pending?.isDone == false) return false
+        val wait = worker.submit(Callable { flush() }).also { pending = it }
+        return try {
+            wait.get(capMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            false
+        } catch (_: ExecutionException) {
+            false
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+}
+
+/**
+ * Ограничитель частоты кадров. Работает только там, где вертикальная синхронизация Skiko выключена (AMD и Direct3D,
+ * см. [com.volna.music.desktop.RenderMode.configureRendering]): без неё Direct3D рисует непрерывные анимации сотни раз в секунду. Здесь кадры, идущие подряд, придерживаются до
  * следующего обновления экрана (не чаще [intervalNanos]); редкие кадры не задерживаются вовсе.
  * Первые [freeFrames] кадров не придерживаются: это прогрев (см. [WARMUP_FRAMES]).
  */
@@ -25,8 +56,13 @@ internal class FramePacer(
     @Volatile var frames = 0
         private set
 
-    /** Прогрев закончен: выведено не меньше [freeFrames] кадров. */
-    val warm: Boolean get() = frames >= freeFrames
+    @Volatile private var warmupOver = false
+
+    /** Прогрев закончен: выведено не меньше [freeFrames] кадров или вышло время ([finishWarmup]). */
+    val warm: Boolean get() = warmupOver || frames >= freeFrames
+
+    /** С этого момента кадры придерживаются, даже если нужное число кадров прогрева не набралось. */
+    fun finishWarmup() { warmupOver = true }
 
     /** Вызывать перед рисованием кадра. Возвращает, сколько наносекунд подождали. */
     fun beforeFrame(): Long {
@@ -70,6 +106,9 @@ internal class FramePacer(
             if (ms > 0) try { Thread.sleep(ms) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         }
 
+        /** Описание видеокарты, на которой рисует окно; null, пока слой не готов. */
+        fun rendererInfo(window: java.awt.Window): String? = runCatching { findLayer(window)?.renderInfo }.getOrNull()
+
         /** Подключает ограничитель к окну Compose. null — слой рисования не найден. */
         fun install(window: java.awt.Window, lowPower: () -> Boolean): FramePacer? {
             val layer = findLayer(window)
@@ -91,7 +130,7 @@ internal class FramePacer(
                     }
                     interval(hz, if (lowPower()) MAX_FPS_LOW_POWER else 500)
                 },
-                waitRefresh = ::waitForScreenRefresh,
+                waitRefresh = BoundedRefresh(::waitForScreenRefresh),
                 freeFrames = if (window.isDirect3d()) System.getProperty("lyra.warmupFrames")?.toIntOrNull() ?: WARMUP_FRAMES else 0,
             )
             layer.renderDelegate = Paced(inner, pacer)

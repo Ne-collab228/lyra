@@ -1,8 +1,10 @@
 package com.volna.music.desktop
 
+import com.volna.music.desktop.ui.BoundedRefresh
 import com.volna.music.desktop.ui.FramePacer
 import com.volna.music.desktop.ui.LowPower
 import com.volna.music.desktop.ui.LowPowerMode
+import com.volna.music.ui.components.decorativeDelayMs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,6 +64,46 @@ class PerformanceTest {
         assertEquals(0L, slept)
         p.beforeFrame()
         assertEquals(frame - 1_000_000L, slept)
+    }
+
+    @Test fun finishedWarmupStartsHoldingFrames() {
+        var t = 1_000_000_000L
+        var slept = 0L
+        val p = FramePacer({ frame }, { false }, now = { t }, sleep = { slept += it; t += it }, freeFrames = 600)
+        p.beforeFrame()
+        t += 1_000_000L
+        p.finishWarmup() // время прогрева вышло, а кадров набралось мало
+        assertTrue(p.warm)
+        p.beforeFrame()
+        assertEquals(frame - 1_000_000L, slept)
+    }
+
+    @Test fun hungScreenRefreshDoesNotHoldTheCaller() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val refresh = BoundedRefresh({ calls.incrementAndGet(); release.await(); true }, capMs = 20)
+        val started = System.nanoTime()
+        assertFalse(refresh()) // не дождались за отведённое время
+        repeat(50) { assertFalse(refresh()) } // пока прошлое ожидание висит, новые не копятся
+        assertTrue(System.nanoTime() - started < 2_000_000_000L)
+        assertEquals(1, calls.get())
+        release.countDown()
+        var ok = false
+        for (i in 0 until 200) { if (refresh()) { ok = true; break }; Thread.sleep(5) }
+        assertTrue(ok) // ожидание вернулось: снова пользуемся им
+    }
+
+    @Test fun decorativeClocksShareOneBeat() {
+        val period = 1_000_000_000L / 30
+        val mark = 1000 * period
+        // часы, спросившие в разные моменты одного такта, просыпаются на одной отметке
+        for (offset in longArrayOf(0L, 3_000_000L, 16_000_000L, 30_000_000L)) { // в т. ч. кадр вышел поздно: такт не пропускается
+            val wake = mark + offset + decorativeDelayMs(mark + offset, 30) * 1_000_000
+            assertTrue("$offset", wake - (mark + period) in 0L until 1_000_000L)
+        }
+        // таймер разбудил чуть раньше отметки: следующая пауза ведёт к следующей отметке, а не к этой же
+        assertTrue(decorativeDelayMs(mark - 1_000_000L, 30) in 34L..35L)
+        assertTrue(decorativeDelayMs(mark, 1000) >= 1L)
     }
 
     @Test fun intervalFollowsTheScreenButNeverExceedsTheCap() {

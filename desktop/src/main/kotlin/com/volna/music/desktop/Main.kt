@@ -146,25 +146,37 @@ fun main(args: Array<String>) {
             val lowPower = com.volna.music.desktop.ui.LowPower.enabled
             LaunchedEffect(focused, lowPower) {
                 com.volna.music.ui.components.DesktopMotion.fps = System.getProperty("lyra.motionFps")?.toIntOrNull() ?: com.volna.music.desktop.ui.LowPower.motionFps(focused, lowPower)
+                com.volna.music.ui.components.DesktopMotion.still = lowPower
             }
-            // вертикальная синхронизация выключена (см. RenderMode.configureRendering), частоту кадров держит ограничитель
             LaunchedEffect(Unit) {
-                val pacer = com.volna.music.desktop.ui.FramePacer.install(window) { com.volna.music.desktop.ui.LowPower.enabled } ?: return@LaunchedEffect
-                // прогрев Direct3D: подряд выводятся кадры, пока их не наберётся достаточно (см. FramePacer.WARMUP_FRAMES).
-                // Свёрнутое и спрятанное окно кадров не выводит: прогрев ждёт, пока его снова покажут.
-                // Предел по времени на виду — на случай, когда кадры не рисуются вовсе (окно целиком закрыто другим)
+                // на AMD вертикальная синхронизация выключена (см. RenderMode.configureRendering), частоту кадров держит ограничитель
+                val pacer = if (RenderMode.frameLimiter) {
+                    com.volna.music.desktop.ui.FramePacer.install(window) { com.volna.music.desktop.ui.LowPower.enabled }
+                } else null
+                // прогрев Direct3D: подряд выводятся кадры. С ограничителем они идут без задержек, пока их не наберётся
+                // достаточно (FramePacer.WARMUP_FRAMES); без него — как было в 0.1.5 (RenderMode.warmupDone).
+                // Свёрнутое и спрятанное окно кадров не выводит: прогрев ждёт, пока его снова покажут
+                val minFrames = if (pacer == null) RenderMode.warmupFrames(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")) else 0
+                var frames = 0
                 var shownNanos = 0L
                 var previous = 0L
-                while (!pacer.warm && shownNanos < 15_000_000_000L) {
+                while (
+                    if (pacer != null) !pacer.warm && shownNanos < 15_000_000_000L
+                    else !RenderMode.warmupDone(frames, shownNanos / 1_000_000, minFrames)
+                ) {
                     if (!visible || state.isMinimized) {
                         previous = 0L
                         kotlinx.coroutines.delay(200)
                     } else androidx.compose.runtime.withFrameNanos { now ->
+                        // долгий разрыв между кадрами (сон компьютера, зависание) за работу не считается
                         if (previous != 0L) shownNanos += (now - previous).coerceAtMost(250_000_000L)
                         previous = now
+                        frames++
                     }
                 }
-                AppLog.i("Lyra", "Прогрев графики закончен: ${pacer.frames} кадров")
+                pacer?.finishWarmup()
+                if (frames > 0) AppLog.i("Lyra", "Прогрев графики закончен: ${pacer?.frames ?: frames} кадров")
+                RenderMode.rememberAdapter(com.volna.music.desktop.ui.FramePacer.rendererInfo(window))
             }
             remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }

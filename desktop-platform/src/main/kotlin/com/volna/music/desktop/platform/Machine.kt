@@ -1,6 +1,8 @@
 package com.volna.music.desktop.platform
 
 import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.Structure
 import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.Kernel32Util
 import com.sun.jna.platform.win32.WinBase
@@ -14,6 +16,33 @@ private interface DwmFlushApi : StdCallLibrary {
 }
 
 private val dwmFlush: DwmFlushApi? by lazy { runCatching { Native.load("dwmapi", DwmFlushApi::class.java) }.getOrNull() }
+
+@Structure.FieldOrder("cb", "deviceName", "deviceString", "stateFlags", "deviceId", "deviceKey")
+internal class DisplayDevice : Structure() {
+    @JvmField var cb = 0
+    @JvmField var deviceName = CharArray(32)
+    @JvmField var deviceString = CharArray(128)
+    @JvmField var stateFlags = 0
+    @JvmField var deviceId = CharArray(128)
+    @JvmField var deviceKey = CharArray(128)
+}
+
+private interface DisplayApi : StdCallLibrary {
+    fun EnumDisplayDevicesW(device: Pointer?, index: Int, info: DisplayDevice, flags: Int): Boolean
+}
+
+private const val PRIMARY_DEVICE = 0x4
+
+/** Видеокарта основного экрана; null, если узнать не удалось. */
+fun primaryAdapterName(): String? = runCatching {
+    val api = Native.load("user32", DisplayApi::class.java)
+    for (i in 0 until 16) {
+        val d = DisplayDevice().apply { cb = size() }
+        if (!api.EnumDisplayDevicesW(null, i, d, 0)) break
+        if (d.stateFlags and PRIMARY_DEVICE != 0) return@runCatching Native.toString(d.deviceString).ifEmpty { null }
+    }
+    null
+}.getOrNull()
 
 /** Ждёт следующего обновления экрана композитором Windows. false — ждать нечем. */
 fun waitForScreenRefresh(): Boolean = runCatching { dwmFlush?.DwmFlush() == 0 }.getOrDefault(false)

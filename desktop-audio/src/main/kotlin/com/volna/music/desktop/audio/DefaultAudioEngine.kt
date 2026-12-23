@@ -720,7 +720,7 @@ internal class NullSink(private val log: (String) -> Unit = {}) : AudioSink {
         // настоящее устройство держит запас LINE_FRAMES: блок, опоздавший сильнее, был бы слышен как провал звука
         val late = System.nanoTime() - (t0 + written * 1_000_000_000L / 48_000)
         if (t0 != 0L && late > JavaSoundSink.LINE_FRAMES * 1_000_000_000L / 48_000) {
-            log("audio: провал вывода ${++gaps}: блок опоздал на ${late / 1_000_000} мс")
+            OffMixerLog.post(log, "audio: провал вывода ${++gaps}: блок опоздал на ${late / 1_000_000} мс")
             t0 += late
         }
         written += frames

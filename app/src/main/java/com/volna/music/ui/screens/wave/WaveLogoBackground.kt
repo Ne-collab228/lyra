@@ -35,6 +35,7 @@ import kotlin.math.sin
 
 private const val TWO_PI = (2.0 * PI).toFloat()
 private const val RAYS = 28
+private val StillBands = Bands(bass = 0.25f, mid = 0.3f, treble = 0.25f)
 
 /**
  * Фаза «дыхания» фона (рад). Кадры запрашиваются ТОЛЬКО когда играет музыка, приложение на экране и анимации
@@ -46,13 +47,14 @@ fun rememberWavePhase(playing: Boolean): State<Float> {
     val motion = LocalMotionEnabled.current
     val started = rememberAppStarted()
     val desktop = com.volna.music.ui.LocalDesktopUi.current
+    val still = desktop && com.volna.music.ui.components.DesktopMotion.still
     val phase = remember { mutableFloatStateOf(frozen ?: 0.8f) }
     if (frozen != null) {
         phase.floatValue = frozen
         return phase
     }
-    LaunchedEffect(playing, motion, started, desktop) {
-        if (!playing || !motion || !started) return@LaunchedEffect
+    LaunchedEffect(playing, motion, started, desktop, still) {
+        if (!playing || !motion || !started || still) return@LaunchedEffect
         var last = 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
@@ -60,7 +62,7 @@ fun rememberWavePhase(playing: Boolean): State<Float> {
                 last = now
             }
             // desktop: фон не просит каждый кадр экрана, ему хватает частоты декоративных анимаций (см. DesktopMotion)
-            if (desktop) kotlinx.coroutines.delay((1000L / com.volna.music.ui.components.DesktopMotion.fps.coerceIn(1, 60) - 8L).coerceAtLeast(1L))
+            if (desktop) kotlinx.coroutines.delay(com.volna.music.ui.components.decorativeDelayMs(System.nanoTime(), com.volna.music.ui.components.DesktopMotion.fps))
         }
     }
     return phase
@@ -132,6 +134,8 @@ fun WaveLogoBackground(
     centerY: () -> Float = { 0.4f },
 ) {
     val fit = LocalWaveLogoFit.current
+    // desktop, «меньше нагрузки»: неподвижный кадр со средними уровнями
+    val still = fit && com.volna.music.ui.components.DesktopMotion.still
     val forced = LocalWaveLevelsOverride.current
     val energy by animateFloatAsState(if (playing) 1f else 0f, tween(1200), label = "waveBgEnergy")
     val painter = painterResource(R.drawable.ic_launcher_monochrome)
@@ -148,7 +152,7 @@ fun WaveLogoBackground(
             val dtMs = if (lastNs[0] == 0L) 0f else (nowNs - lastNs[0]) / 1e6f
             lastNs[0] = nowNs
             // desktop: уровни читаются без подписки, перерисовку задаёт только фаза (иначе кадров было бы вдвое больше)
-            val s = smoother.update(
+            val s = if (still) StillBands else smoother.update(
                 if (e > 0.01f) forced ?: (if (fit) Snapshot.withoutReadObservation { levels() } else levels()) else Bands.Silent, dtMs,
             )
             val bass = s.bass * e

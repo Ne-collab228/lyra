@@ -41,6 +41,7 @@ object RenderProbe {
         }
         Thread { Thread.sleep(60_000); Runtime.getRuntime().halt(4) }.apply { isDaemon = true }.start()
         android.os.Build.VERSION.SDK_INT = 33
+        System.getenv(RenderMode.PROBE_VSYNC_ENV)?.let { System.setProperty("skiko.vsync.enabled", it) }
         Thread.setDefaultUncaughtExceptionHandler { _, _ -> Runtime.getRuntime().halt(2) }
         application(exitProcessOnExit = false) {
             Window(

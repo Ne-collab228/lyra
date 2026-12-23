@@ -28,7 +28,7 @@ fun ScrollingText(
     color: Color = Color.Unspecified,
     active: Boolean = true,
 ) {
-    val scroll = active && LocalMotionEnabled.current
+    val scroll = active && LocalMotionEnabled.current && !DesktopMotion.still // still бывает только на desktop
     Text(
         text, style = style, color = color, maxLines = 1,
         overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
