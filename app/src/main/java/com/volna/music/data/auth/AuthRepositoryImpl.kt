@@ -73,9 +73,22 @@ class AuthRepositoryImpl(
         session = new
         generation.incrementAndGet()
     }
+    private val _sessionChanges = MutableStateFlow<String?>(null)
+    override val sessionChanges: StateFlow<String?> = _sessionChanges.asStateFlow()
+
+    /** Вызывать после изменения [_state]: подписчики перечитывают данные аккаунта. */
+    private fun publishSession() { _sessionChanges.value = sessionKey }
+
+    /** Имена cookie из Set-Cookie, уже попавшие в журнал в этом процессе. */
+    private val loggedCookieNames = HashSet<String>()
+    /** Когда в журнал последний раз писали смену значения этой cookie. */
+    private val cookieChangeLoggedAt = HashMap<String, Long>()
+
     @Volatile private var guestVisitor: String? = null
     private val _expired = MutableStateFlow(false)
     override val sessionExpired: StateFlow<Boolean> = _expired.asStateFlow()
+    private val _expiredNotice = MutableStateFlow(false)
+    override val sessionExpiredNotice: StateFlow<Boolean> = _expiredNotice.asStateFlow()
     private val prefs by lazy { context.getSharedPreferences("volna_auth_guest", Context.MODE_PRIVATE) }
     private val visitorMutex = Mutex()
     private val storeMutex = Mutex()
@@ -87,6 +100,10 @@ class AuthRepositoryImpl(
             var attempt = 0
             while (true) {
                 val s = try { store.load() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                if (s?.expiredAt != null) {
+                    restoreExpired(s)
+                    break
+                }
                 if (s != null) {
                     // вход мог завершиться, пока читали файл — не затираем
                     synchronized(sessionLock) {
@@ -94,6 +111,8 @@ class AuthRepositoryImpl(
                             session = s.copy(visitorData = s.visitorData?.let(WebRemix::normalizeVisitor))
                             generation.incrementAndGet()
                             _state.value = AuthState.LoggedIn(s.account.toAccount())
+                            publishSession()
+                            Log.i(TAG, "сессия восстановлена, ${lifetime(s)}")
                         }
                     }
                     break
@@ -110,6 +129,75 @@ class AuthRepositoryImpl(
         }
     }
 
+    /**
+     * В файле вход, признанный недействительным: остаёмся гостем. Один раз за запуск спрашиваем YouTube снова: если
+     * отказ был временным (например, из-за сети или IP), вход вернётся сам, и пугать сообщением незачем. Сообщаем
+     * только после отказа сервера; если ответа нет, через [RESTORE_STATE_MS] показываем состояние без сообщения.
+     */
+    private fun restoreExpired(s: StoredSession) {
+        val gen = synchronized(sessionLock) {
+            if (session != null || generation.get() != 0L) return
+            generation.get()
+        }
+        /** false, если за это время пользователь вошёл или вышел. */
+        fun markExpired(notify: Boolean): Boolean = synchronized(sessionLock) {
+            if (session != null || generation.get() != gen) return false
+            _expired.value = true
+            if (notify) _expiredNotice.value = true
+            true
+        }
+        Log.i(TAG, "сохранённый вход ранее признан недействительным, ${lifetime(s, s.expiredAt)}")
+        scope.launch(Dispatchers.IO) {
+            val slow = launch {
+                delay(RESTORE_STATE_MS)
+                markExpired(notify = false)
+            }
+            var rejected = false
+            val alive = try {
+                val answer = accountsList(s, reportExpiry = false)
+                rejected = SessionSignals.loggedOutSignal(answer) != null
+                SessionSignals.isLoggedIn(answer)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                rejected = e is HttpStatusException && e.authFailure
+                Log.w(TAG, "повторная проверка входа не удалась: ${describe(e)}")
+                false
+            }
+            slow.cancel()
+            if (!alive) {
+                markExpired(notify = rejected)
+                return@launch
+            }
+            storeMutex.withLock {
+                val restored = s.copy(expiredAt = null)
+                synchronized(sessionLock) {
+                    // за время проверки пользователь мог войти или выйти
+                    if (session != null || generation.get() != gen) return@withLock
+                    session = restored
+                    generation.incrementAndGet()
+                    _expired.value = false
+                    _expiredNotice.value = false
+                    _state.value = AuthState.LoggedIn(restored.account.toAccount())
+                }
+                publishSession()
+                Log.w(TAG, "вход снова действует: прежний отказ был временным")
+                runCatchingCancellable { store.save(restored) }
+            }
+        }
+    }
+
+    private fun lifetime(s: StoredSession, until: Long? = null): String {
+        val from = s.loginAt ?: return "время входа неизвестно"
+        val minutes = ((until ?: clock()) - from) / 60_000
+        return "вход был ${minutes / 60} ч ${minutes % 60} мин назад"
+            .let { if (until == null) it else "вход прожил ${minutes / 60} ч ${minutes % 60} мин" }
+    }
+
+    /** Только класс и HTTP-код: тексты исключений могут содержать адреса и данные. */
+    private fun describe(e: Throwable): String =
+        e.javaClass.simpleName + ((e as? HttpStatusException)?.let { " HTTP ${it.code}" } ?: "")
+
     /** Ждём восстановления сессии не дольше [LOAD_WAIT_MS]; дальше работаем как гость, повторы идут в фоне. */
     private suspend fun awaitLoad() {
         withTimeoutOrNull(LOAD_WAIT_MS) { loadJob.join() }
@@ -118,60 +206,107 @@ class AuthRepositoryImpl(
     override suspend fun awaitRestored() { awaitLoad() }
 
     override fun reportSessionExpired() {
-        expire(generation.get())
+        expire(generation.get(), "сообщение приложения")
     }
 
     /** Сбросить сессию, только если её «личность» всё ещё [gen] (запрос мог уйти со старой сессией). */
-    private fun expire(gen: Long) {
+    private fun expire(gen: Long, signal: String) {
+        val dead: StoredSession
+        val after: Long
         synchronized(sessionLock) {
             // во время самого входа (state ещё Guest) 401 не считается протуханием
-            if (session == null || _state.value !is AuthState.LoggedIn || generation.get() != gen) return
-            Log.w(TAG, "сессия недействительна (401/403/loggedOut)")
+            val s = session
+            if (s == null || _state.value !is AuthState.LoggedIn || generation.get() != gen) return
+            val now = clock()
+            dead = s.copy(expiredAt = now)
+            Log.w(TAG, "вход недействителен, признак: $signal; ${lifetime(s, now)}")
             session = null
-            generation.incrementAndGet()
+            after = generation.incrementAndGet()
             _expired.value = true
+            _expiredNotice.value = true
             _state.value = AuthState.Guest
         }
-        scope.launch(Dispatchers.IO) { storeMutex.withLock { if (session == null) store.clear() } }
+        publishSession()
+        // файл не удаляется: после перезапуска пользователь всё равно увидит, что вход потерян, а не окажется гостем молча
+        scope.launch(Dispatchers.IO) {
+            storeMutex.withLock { if (session == null && generation.get() == after) runCatchingCancellable { store.save(dead) } }
+        }
     }
 
     private val probeMutex = Mutex()
+    /** Сессия и время последней проверки, не признавшей вход потерянным (под [probeMutex]). */
+    private var probedKey: String? = null
+    private var probedAt = 0L
 
     override suspend fun verifyAndReportExpired(sentKey: String?) {
         if (sentKey == null || sentKey != sessionKey) return
         probeMutex.withLock {
             if (sentKey != sessionKey) return
+            // «гостевые» ответы приходят пачками: после «вход жив» или неудачной проверки минуту не переспрашиваем
+            if (sentKey == probedKey && clock() - probedAt in 0 until PROBE_REUSE_MS) return
             val gen = generation.get()
-            if (probeSessionExpired()) expire(gen)
+            val signal = probeSessionExpired()
+            if (signal == null) {
+                probedKey = sentKey
+                probedAt = clock()
+                return
+            }
+            expire(gen, "$signal (проверка accounts_list)")
         }
     }
 
-    /** accounts_list: 401/403 или loggedOut — сессия действительно мертва; сеть/5xx/успех — нет. */
-    private suspend fun probeSessionExpired(): Boolean = try {
-        val resp = postJson("account/accounts_list", JsonObject(mapOf("context" to WebRemix.context(session?.visitorData))), authed = true, reportExpiry = false)
-        SessionSignals.isLoggedOut(resp)
+    /**
+     * accounts_list: 401, 403 с ответом API или «гостевой» ответ — сессия действительно мертва (вернуть признак);
+     * сеть, 5xx, HTML-страница ограничения по IP, успех — нет (null).
+     */
+    private suspend fun probeSessionExpired(): String? = try {
+        val signal = SessionSignals.loggedOutSignal(accountsList(session, reportExpiry = false))
+        if (signal == null) Log.i(TAG, "подозрение на потерю входа не подтверждено: accounts_list принял вход")
+        signal
     } catch (e: CancellationException) {
         throw e
-    } catch (e: HttpStatusException) {
-        SessionSignals.isAuthFailure(e.code)
     } catch (e: Exception) {
-        false
+        if (e is HttpStatusException && e.authFailure) "HTTP ${e.code}"
+        else { Log.w(TAG, "проверить вход не удалось: ${describe(e)}; вход сохранён"); null }
     }
 
-    private class HttpStatusException(val code: Int, endpoint: String) : java.io.IOException("HTTP $code на $endpoint")
+    private suspend fun accountsList(s: StoredSession?, reportExpiry: Boolean): JsonObject =
+        postJson("account/accounts_list", JsonObject(mapOf("context" to WebRemix.context(s?.visitorData))), authed = true, reportExpiry = reportExpiry, using = s)
 
-    override suspend fun updateCookies(setCookieHeaders: List<String>) {
+    private class HttpStatusException(val code: Int, val authFailure: Boolean, endpoint: String) : java.io.IOException("HTTP $code на $endpoint")
+
+    override suspend fun updateCookies(setCookieHeaders: List<String>, sentKey: String?) {
         if (setCookieHeaders.isEmpty()) return
         withContext(Dispatchers.IO) {
             // чтение → слияние → запись целиком под мьютексом; выход/протухание/смена аккаунта не воскресятся
             storeMutex.withLock {
                 val s = session ?: return@withLock
+                // ответ на запрос прежней сессии не должен подмешивать свои cookie в новую
+                if (sentKey != null && sentKey != sessionKey) return@withLock
+                val seen = SessionSignals.describeSetCookies(s.cookies, setCookieHeaders, clock())
+                val fresh = seen.filter { (name, what) -> worthLogging(name, changed = !what.startsWith("без изменений")) }
+                if (fresh.isNotEmpty()) Log.i(TAG, "куки от сервера: " + fresh.entries.joinToString("; ") { "${it.key} (${it.value})" })
                 val merged = SessionSignals.mergeSetCookies(s.cookies, setCookieHeaders) ?: return@withLock
                 val ns = s.copy(cookies = merged)
                 if (!casSession(s, ns)) return@withLock
                 runCatchingCancellable { store.save(ns) }
             }
         }
+    }
+
+    /**
+     * Первое появление cookie — всегда; смена значения — не чаще раза в час на имя (SIDCC и *PSIDCC меняются почти
+     * в каждом ответе). Смены *PSIDTS и *PSIDRTS пишутся все: по ним видно ротацию сессии.
+     */
+    private fun worthLogging(name: String, changed: Boolean): Boolean {
+        val first = loggedCookieNames.add(name)
+        if (!changed) return first
+        val now = clock()
+        val last = cookieChangeLoggedAt[name]
+        val rotation = name.endsWith("PSIDTS") || name.endsWith("PSIDRTS")
+        if (!first && !rotation && last != null && now - last in 0 until COOKIE_LOG_EVERY_MS) return false
+        cookieChangeLoggedAt[name] = now
+        return true
     }
 
     override suspend fun completeLogin(cookies: String) = completeLogin(cookies, null, null)
@@ -181,13 +316,16 @@ class AuthRepositoryImpl(
         awaitLoad()
         val map = parseCookies(cookies)
         require(SapisidAuth.hasSigningCookie(map)) { "В cookie нет SAPISID — вход не завершён" }
-        var s = StoredSession(cookies = cookies, visitorData = visitorData?.takeIf { it.isNotBlank() }?.let(WebRemix::normalizeVisitor), dataSyncId = dataSyncId?.takeIf { it.isNotBlank() })
+        Log.i(TAG, "вход: получены куки " + map.keys.joinToString(", ") { SessionSignals.safeName(it) })
+        var s = StoredSession(cookies = cookies, loginAt = clock(), visitorData = visitorData?.takeIf { it.isNotBlank() }?.let(WebRemix::normalizeVisitor), dataSyncId = dataSyncId?.takeIf { it.isNotBlank() })
         setSession(s)
         if (s.visitorData == null) {
-            s = s.copy(visitorData = runCatchingCancellable { fetchVisitorData(authed = true) }.getOrNull())
+            s = s.copy(visitorData = runCatchingCancellable { fetchVisitorData(authed = true, reportExpiry = false) }.getOrNull())
             if (!casSession(session, s)) return
         }
-        val accounts = runCatchingCancellable { fetchAccounts() }.getOrDefault(emptyList())
+        val accounts = runCatchingCancellable { fetchAccounts(reportExpiry = false) }
+            .onFailure { Log.w(TAG, "вход: список аккаунтов не получен: ${describe(it)}") }
+            .getOrDefault(emptyList())
         val chosen = accounts.firstOrNull { it.isSelected } ?: accounts.firstOrNull()
         s = s.copy(account = chosen?.account?.toStored() ?: StoredAccount(name = "Аккаунт YouTube"))
         withContext(Dispatchers.IO) {
@@ -197,7 +335,10 @@ class AuthRepositoryImpl(
                 setSession(s)
                 store.save(s)
                 _expired.value = false
+                _expiredNotice.value = false
                 _state.value = AuthState.LoggedIn(s.account.toAccount())
+                publishSession()
+                Log.i(TAG, "вход выполнен")
             }
         }
     }
@@ -208,8 +349,11 @@ class AuthRepositoryImpl(
             storeMutex.withLock {
                 setSession(null)
                 _expired.value = false
+                _expiredNotice.value = false
                 store.clear()
                 _state.value = AuthState.Guest
+                publishSession()
+                Log.i(TAG, "выход из аккаунта")
             }
         }
         withContext(Dispatchers.Main) {
@@ -234,6 +378,7 @@ class AuthRepositoryImpl(
                 if (!casSession(s, ns, bump = true)) return@withLock
                 store.save(ns)
                 _state.value = AuthState.LoggedIn(account)
+                publishSession()
             }
         }
     }
@@ -275,20 +420,24 @@ class AuthRepositoryImpl(
         return visitorData()
     }
 
-    private suspend fun fetchVisitorData(authed: Boolean): String {
-        val resp = postJson("visitor_id", JsonObject(mapOf("context" to WebRemix.context())), authed)
+    private suspend fun fetchVisitorData(authed: Boolean, reportExpiry: Boolean = true): String {
+        val resp = postJson("visitor_id", JsonObject(mapOf("context" to WebRemix.context())), authed, reportExpiry)
         val raw = (resp["responseContext"]?.jsonObject?.get("visitorData") as? JsonPrimitive)?.contentOrNull
             ?: error("visitorData отсутствует в ответе")
         // приходит URL-кодированным (…%3D%3D); во всех запросах используем декодированный вид
         return URLDecoder.decode(raw, "UTF-8")
     }
 
-    private suspend fun fetchAccounts(): List<ParsedAccount> {
-        val resp = postJson("account/accounts_list", JsonObject(mapOf("context" to WebRemix.context(session?.visitorData))), authed = true)
-        return AccountsParser.parse(resp)
-    }
+    private suspend fun fetchAccounts(reportExpiry: Boolean = true): List<ParsedAccount> =
+        AccountsParser.parse(accountsList(session, reportExpiry))
 
-    private suspend fun postJson(endpoint: String, body: JsonObject, authed: Boolean, reportExpiry: Boolean = true): JsonObject = withContext(Dispatchers.IO) {
+    private suspend fun postJson(
+        endpoint: String,
+        body: JsonObject,
+        authed: Boolean,
+        reportExpiry: Boolean = true,
+        using: StoredSession? = session,
+    ): JsonObject = withContext(Dispatchers.IO) {
         val b = Request.Builder()
             .url("${WebRemix.API}$endpoint?prettyPrint=false")
             .header("User-Agent", WebRemix.USER_AGENT)
@@ -298,7 +447,7 @@ class AuthRepositoryImpl(
             .header("X-YouTube-Client-Name", WebRemix.CLIENT_ID.toString())
             .header("X-YouTube-Client-Version", WebRemix.VERSION)
         val gen = generation.get()
-        val s = session
+        val s = using
         if (authed && s != null) {
             SapisidAuth.authorization(parseCookies(s.cookies), WebRemix.ORIGIN, clock() / 1000)?.let { b.header("Authorization", it) }
             b.header("Cookie", s.cookies).header("X-Goog-AuthUser", s.authUser.toString())
@@ -309,8 +458,9 @@ class AuthRepositoryImpl(
             val text = r.body.string()
             if (!r.isSuccessful) {
                 Log.w(TAG, "$endpoint -> HTTP ${r.code}")
-                if (reportExpiry && authed && s != null && SessionSignals.isAuthFailure(r.code)) expire(gen)
-                throw HttpStatusException(r.code, endpoint)
+                val authFailure = SessionSignals.isAuthFailure(r.code, text)
+                if (reportExpiry && authed && s != null && authFailure) expire(gen, "HTTP ${r.code} на $endpoint")
+                throw HttpStatusException(r.code, authFailure, endpoint)
             }
             json.parseToJsonElement(text).jsonObject
         }
@@ -327,6 +477,9 @@ class AuthRepositoryImpl(
         private const val LOAD_RETRIES = 4
         private const val LOAD_RETRY_DELAY_MS = 2_000L
         private const val LOAD_WAIT_MS = 2_000L
+        private const val RESTORE_STATE_MS = 4_000L
+        private const val PROBE_REUSE_MS = 60_000L
+        private const val COOKIE_LOG_EVERY_MS = 3_600_000L
         fun defaultStore(context: Context, json: Json) =
             SessionStore(File(context.filesDir, "volna_session.bin"), KeystoreSecretBox(), json)
     }

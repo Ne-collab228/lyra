@@ -174,8 +174,9 @@ fun main(args: Array<String>) {
             }
             // пока в поле ввода идёт набор текста, пробел и Ctrl+стрелки/Ctrl+L остаются обычными клавишами текста
             InterceptPlatformTextInput(textInputCounter) {
-                LyraRoot(container, back, windowActive) { dark, background ->
+                LyraRoot(container, back, windowActive) { dark, background, bottomEdge ->
                     setTitleBarTheme(window, dark, background.toArgb())
+                    com.volna.music.desktop.ui.paintWindowBackground(window, bottomEdge.toArgb())
                 }
             }
         }

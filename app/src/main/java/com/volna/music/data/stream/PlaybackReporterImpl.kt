@@ -25,7 +25,7 @@ class PlaybackReporterImpl(
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : PlaybackReporter {
 
-    private class Session(val cpn: String, val playbackUrl: String?, val watchtimeUrl: String?, val startedAtMs: Long, var lastPosMs: Long = 0)
+    private class Session(val cpn: String, val playbackUrl: String?, val watchtimeUrl: String?, val startedAtMs: Long, val sessionKey: String?, var lastPosMs: Long = 0)
 
     internal val sessionCount: Int get() = sessions.size
 
@@ -37,7 +37,7 @@ class PlaybackReporterImpl(
         sessions.keys.removeAll { it != videoId }
         try {
             val p = player.fetch(ClientVariant(Clients.WEB_REMIX, true), videoId).parsed ?: return
-            val s = Session(newCpn(), p.videostatsPlaybackUrl, p.videostatsWatchtimeUrl, clock())
+            val s = Session(newCpn(), p.videostatsPlaybackUrl, p.videostatsWatchtimeUrl, clock(), auth.sessionKey)
             sessions.keys.removeAll { it != videoId }
             sessions[videoId] = s
             s.playbackUrl?.let { get(it, buildPlaybackQuery(s.cpn)) }
@@ -57,6 +57,8 @@ class PlaybackReporterImpl(
     private suspend fun watchtime(videoId: String, positionMs: Long, final: Boolean) {
         if (auth.state.value !is AuthState.LoggedIn) { sessions.clear(); return }
         val s = sessions[videoId] ?: return
+        // адреса отчётов выданы прежнему входу
+        if (s.sessionKey != auth.sessionKey) { sessions.remove(videoId); return }
         val base = s.watchtimeUrl ?: return
         try {
             val q = buildWatchtimeQuery(s.cpn, s.lastPosMs, positionMs, (clock() - s.startedAtMs) / 1000.0, final)

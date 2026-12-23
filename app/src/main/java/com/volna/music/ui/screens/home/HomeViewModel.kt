@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -49,6 +48,8 @@ class HomeViewModel @Inject constructor(
 
     private val data = MutableStateFlow(HomeUi())
     private var trendsRequested = false
+    /** Растёт при смене сессии: ответы, запрошенные прежней, отбрасываются. */
+    private var epoch = 0
 
     val ui: StateFlow<HomeUi> = combine(data, auth.state) { d, a ->
         d.copy(
@@ -63,9 +64,8 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { coordinator.syncTick.drop(1).collect { refresh() } }
         // Вход/выход меняет рекомендации: перезагружаем главную.
         viewModelScope.launch {
-            var first = true
-            auth.state.map { it is AuthState.LoggedIn }.distinctUntilChanged().collect {
-                if (first) { first = false; return@collect }
+            auth.sessionChanges.distinctUntilChanged().drop(1).collect {
+                epoch++
                 data.update { s -> s.copy(forYou = Load.Loading, trends = if (trendsRequested) Load.Loading else s.trends) }
                 loadForYouInternal()
                 if (trendsRequested) loadTrendsInternal()
@@ -97,7 +97,9 @@ class HomeViewModel @Inject constructor(
     private fun loadTrends() { trendsRequested = true; viewModelScope.launch { loadTrendsInternal() } }
 
     private suspend fun loadForYouInternal() {
+        val started = epoch
         val r = runCatching { music.home().items }
+        if (started != epoch) return
         data.update { s ->
             s.copy(
                 forYou = r.fold(
@@ -109,6 +111,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private suspend fun loadTrendsInternal() {
+        val started = epoch
         val r = runCatching {
             coroutineScope {
                 val moods = async { runCatching { music.moodsAndGenres() }.getOrDefault(emptyList()) }
@@ -119,6 +122,7 @@ class HomeViewModel @Inject constructor(
                 TrendsData(m, c + n)
             }
         }
+        if (started != epoch) return
         data.update { s ->
             s.copy(trends = r.fold({ Load.Ready(it) }, { e -> if (s.trends is Load.Ready && s.refreshing) s.trends else Load.Error(e.userMessage()) }))
         }

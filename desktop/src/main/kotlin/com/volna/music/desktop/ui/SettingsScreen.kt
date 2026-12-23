@@ -84,7 +84,13 @@ fun DesktopSettingsScreen() {
                     AuthState.Guest -> Row2(
                         if (ui.sessionExpired) "Сеанс истёк" else "Вы гость",
                         if (ui.sessionExpired) "Войдите заново, чтобы вернуть рекомендации и библиотеку" else "Войдите, чтобы слушать рекомендации, лайки и плейлисты",
-                    ) { Button(onClick = { nav.push(Route.Login) }) { Text("Войти") } }
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // мёртвый вход лежит в файле и проверяется при каждом запуске — даём от него избавиться
+                            if (ui.sessionExpired) OutlinedButton(onClick = { vm.logout() }) { Text("Забыть вход") }
+                            Button(onClick = { nav.push(Route.Login) }) { Text(if (ui.sessionExpired) "Войти снова" else "Войти") }
+                        }
+                    }
                 }
                 Divider()
                 Switch2("Отправлять историю прослушиваний в YouTube", "Прослушанное попадёт в историю вашего аккаунта", s.sendHistoryToYoutube) { v -> vm.update { it.copy(sendHistoryToYoutube = v) } }

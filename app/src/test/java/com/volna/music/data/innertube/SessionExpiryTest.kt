@@ -55,6 +55,38 @@ class SessionExpiryTest {
         assertEquals(0, auth.legacyReports)
     }
 
+    private val guestAnswer = """{"responseContext":{"serviceTrackingParams":[{"service":"GFEEDBACK","params":[{"key":"logged_in","value":"0"}]}]}}"""
+
+    @Test fun guestAnswerWithHttp200IsVerified() = runBlocking {
+        val auth = Auth()
+        client(auth, 200, guestAnswer).post("browse")
+        assertEquals(listOf<String?>("k1"), auth.verified)
+    }
+
+    /** Личный запрос не выдаёт «гостевой» ответ за пустую коллекцию, даже если выход не подтвердился. */
+    @Test fun personalRequestFailsOnGuestAnswerAndLogsIt() = runBlocking {
+        val auth = Auth()
+        val log = mutableListOf<String>()
+        val old = InnertubeLog.sink
+        InnertubeLog.sink = { _, m, _ -> log += m }
+        try {
+            val r = runCatching { client(auth, 200, guestAnswer).post("browse", personal = "коллекция X") }
+            assertTrue(r.exceptionOrNull() is InnertubeOperationException)
+            runCatching { client(auth, 500, "секретное тело").post("like/like", personal = "оценка") }
+        } finally {
+            InnertubeLog.sink = old
+        }
+        assertTrue(log.any { it == "не удалось: коллекция X, InnertubeOperationException" })
+        assertTrue(log.any { it == "не удалось: оценка, InnertubeHttpException HTTP 500" })
+        assertTrue(log.none { "секретное" in it })
+    }
+
+    @Test fun blockPage403IsNotExpiry() = runBlocking {
+        val auth = Auth()
+        runCatching { client(auth, 403, "<html><body>Sorry</body></html>").post("browse") }
+        assertTrue(auth.verified.isEmpty())
+    }
+
     @Test fun serverErrorsAreNotExpiry() = runBlocking {
         val auth = Auth()
         runCatching { client(auth, 500).post("browse") }

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -91,7 +92,11 @@ internal class CdpClient private constructor(private val socket: WebSocket, priv
     }
 }
 
-internal data class BrowserCookie(val name: String, val value: String, val domain: String, val path: String)
+internal data class BrowserCookie(
+    val name: String, val value: String, val domain: String, val path: String,
+    /** Срок действия, секунды Unix; null у сессионной cookie. */
+    val expires: Long? = null,
+)
 
 internal fun JsonObject.cookies(): List<BrowserCookie> =
     this["cookies"]?.jsonArray.orEmpty().mapNotNull {
@@ -101,5 +106,6 @@ internal fun JsonObject.cookies(): List<BrowserCookie> =
             o["value"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
             o["domain"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
             o["path"]?.jsonPrimitive?.contentOrNull ?: "/",
+            o["expires"]?.jsonPrimitive?.doubleOrNull?.takeIf { e -> e > 0 }?.toLong(),
         )
     }

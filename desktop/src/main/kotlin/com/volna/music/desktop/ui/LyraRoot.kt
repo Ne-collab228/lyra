@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -144,8 +145,8 @@ private class WindowViewModelStoreOwner : ViewModelStoreOwner {
 @Composable
 fun LyraRoot(
     container: AppContainer, back: BackDispatcher, windowActive: Boolean = true,
-    /** Цвета темы для того, что вне Compose (полоса заголовка окна): тёмная ли она и фон. */
-    onThemeColors: (dark: Boolean, background: Color) -> Unit = { _, _ -> },
+    /** Цвета темы для того, что вне Compose: тёмная ли она, фон (заголовок окна) и цвет у нижнего края окна. */
+    onThemeColors: (dark: Boolean, background: Color, bottomEdge: Color) -> Unit = { _, _, _ -> },
 ) {
     val owner = remember { WindowViewModelStoreOwner() }
     // Жизненный цикл окна: свёрнутое или спрятанное в трей окно = «в фоне» (CREATED), и бесконечные анимации
@@ -167,9 +168,14 @@ fun LyraRoot(
             val dark = MaterialTheme.volna.isDark
             val background = MaterialTheme.colorScheme.background
             // DisposableEffect выполняется сразу при применении композиции, то есть ещё до показа окна
-            DisposableEffect(dark, background) { onThemeColors(dark, background); onDispose {} }
+            // нижний край окна — панель плеера (см. PlayerBar): в тёмных темах это полупрозрачный чёрный поверх фона
+            // когда панели нет («Волна», вход, онбординг), каркас сообщает цвет экрана, который доходит до низа
+            var bareBottom by remember { mutableStateOf<Color?>(null) }
+            val bottomEdge = bareBottom
+                ?: if (dark) Color.Black.copy(alpha = 0.55f).compositeOver(background) else MaterialTheme.colorScheme.surfaceContainer
+            DisposableEffect(dark, background, bottomEdge) { onThemeColors(dark, background, bottomEdge); onDispose {} }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                if (loaded) Scaffold(vm, showOnboarding = !settings.onboardingDone)
+                if (loaded) Scaffold(vm, showOnboarding = !settings.onboardingDone, onBareBottom = { bareBottom = it })
             }
         }
     }
@@ -183,7 +189,7 @@ private data class ScreenKey(val tab: Tab, val depth: Int, val route: Route?) {
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
+private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBottom: (Color?) -> Unit) {
     val nav = rememberAppNavState()
     val coordinator = vm.coordinator
     val playerVm: PlayerViewModel = hiltViewModel()
@@ -244,6 +250,13 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean) {
     val chromeVisible = !nav.hidesChrome
     val onWave = nav.top == Route.Wave
     val sidebarVisible = chromeVisible || onWave // на «Волне» боковая панель остаётся, нижней панели плеера нет
+    val bareBottom = when {
+        showOnboarding -> MaterialTheme.colorScheme.background
+        chromeVisible -> null
+        onWave && !playerOpen -> Color.Black // «Волна» чёрная в любой теме
+        else -> MaterialTheme.colorScheme.background
+    }
+    androidx.compose.runtime.SideEffect { onBareBottom(bareBottom) }
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,

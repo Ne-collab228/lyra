@@ -154,10 +154,12 @@ class InnertubeMusicRepository @Inject constructor(
         PageParsers.parseAlbum(id, client.post("browse", body { put("browseId", id) }))
 
     override suspend fun playlist(id: String, continuation: String?): Playlist {
+        // «Мне нравится» без входа выглядит пустым плейлистом: для него «гостевой» ответ — ошибка
+        val personal = if (id.removePrefix("VL") == "LM") "плейлист «Мне нравится»" else null
         if (continuation != null) {
-            return PageParsers.parsePlaylistContinuation(id, client.post("browse", JsonObject(emptyMap()), continuation))
+            return PageParsers.parsePlaylistContinuation(id, client.post("browse", JsonObject(emptyMap()), continuation, personal = personal))
         }
-        return PageParsers.parsePlaylist(id, client.post("browse", body { put("browseId", browseIdForPlaylist(id)) }))
+        return PageParsers.parsePlaylist(id, client.post("browse", body { put("browseId", browseIdForPlaylist(id)) }, personal = personal))
     }
 
     override suspend fun browse(endpoint: BrowseEndpoint): List<Section> =
@@ -253,32 +255,33 @@ class InnertubeMusicRepository @Inject constructor(
         requireLogin()
         if (continuation != null) {
             val pass = synchronized(likedPasses) { likedPasses.remove(continuation) }
-            val page = PageParsers.parseTrackPage(client.post("browse", JsonObject(emptyMap()), continuation), LikeStatus.LIKE)
+            val page = PageParsers.parseTrackPage(client.post("browse", JsonObject(emptyMap()), continuation, personal = LIKED_LOG), LikeStatus.LIKE)
             // неизвестный токен (проход начат не здесь): лайки добавляем, снятые не определяем
             return if (pass != null) trackLikedPage(page, pass) else trackLikedPage(page, null)
         }
         val pass = likes?.beginLikedPass()
-        val page = PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "FEmusic_liked_videos") }), LikeStatus.LIKE)
+        val page = PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "FEmusic_liked_videos") }, personal = LIKED_LOG), LikeStatus.LIKE)
         if (page.items.isNotEmpty() || page.continuation != null) return trackLikedPage(page, pass)
         // Запасной путь: «VLLM» — тот же плейлист «Понравившиеся» в виде обычной страницы плейлиста.
-        return trackLikedPage(PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "VLLM") }), LikeStatus.LIKE), pass)
+        return trackLikedPage(PageParsers.parseTrackPage(client.post("browse", body { put("browseId", "VLLM") }, personal = LIKED_LOG), LikeStatus.LIKE), pass)
     }
 
     override suspend fun history(): List<Section> {
         requireLogin()
-        return PageParsers.pageSections(client.post("browse", body { put("browseId", "FEmusic_history") }))
+        return PageParsers.pageSections(client.post("browse", body { put("browseId", "FEmusic_history") }, personal = "история"))
     }
 
     /** Загружает все страницы списка библиотеки (с ограничением на число страниц). */
     private suspend fun libraryRoots(browseId: String): List<JsonElement> {
         requireLogin()
         val roots = ArrayList<JsonElement>()
-        var resp = client.post("browse", body { put("browseId", browseId) })
+        val what = "коллекция $browseId"
+        var resp = client.post("browse", body { put("browseId", browseId) }, personal = what)
         roots += resp
         var pages = 1
         var token = shelfToken(resp)
         while (token != null && pages < MAX_LIBRARY_PAGES) {
-            resp = client.post("browse", JsonObject(emptyMap()), token)
+            resp = client.post("browse", JsonObject(emptyMap()), token, personal = what)
             roots += resp
             pages++
             token = shelfToken(resp)
@@ -304,13 +307,13 @@ class InnertubeMusicRepository @Inject constructor(
             LikeStatus.DISLIKE -> "like/dislike"
             LikeStatus.NONE -> "like/removelike"
         }
-        client.post(endpoint, body { put("target", buildJsonObject { put("videoId", videoId) }) })
+        client.post(endpoint, body { put("target", buildJsonObject { put("videoId", videoId) }) }, personal = "оценка ($endpoint)")
     }
 
     override suspend fun likeStatusOf(videoId: String): LikeStatus? {
         if (auth.state.value !is AuthState.LoggedIn) return null
         val id = YoutubeLinks.videoIdOrSelf(videoId)
-        val resp = client.post("next", body { put("videoId", id); put("isAudioOnly", true) })
+        val resp = client.post("next", body { put("videoId", id); put("isAudioOnly", true) }, personal = "статус оценки")
         return parseWatchLikeStatus(resp, id)
     }
 
@@ -320,7 +323,7 @@ class InnertubeMusicRepository @Inject constructor(
         val channelId = artistId.removePrefix("MPLA")
         client.post(if (subscribe) "subscription/subscribe" else "subscription/unsubscribe", body {
             put("channelIds", buildJsonArray { add(JsonPrimitive(channelId)) })
-        })
+        }, personal = "подписка")
     }
 
     override suspend fun rateAlbumOrPlaylist(playlistId: String, status: LikeStatus) {
@@ -330,7 +333,7 @@ class InnertubeMusicRepository @Inject constructor(
             LikeStatus.DISLIKE -> "like/dislike"
             LikeStatus.NONE -> "like/removelike"
         }
-        client.post(endpoint, body { put("target", buildJsonObject { put("playlistId", ItemParser.playlistIdOf(playlistId)) }) })
+        client.post(endpoint, body { put("target", buildJsonObject { put("playlistId", ItemParser.playlistIdOf(playlistId)) }) }, personal = "сохранение в библиотеку")
     }
 
     override suspend fun createPlaylist(title: String): String {
@@ -339,7 +342,7 @@ class InnertubeMusicRepository @Inject constructor(
             put("title", title)
             put("description", "")
             put("privacyStatus", "PRIVATE")
-        })
+        }, personal = "новый плейлист")
         return resp["playlistId"].str ?: throw InnertubeOperationException("YouTube Music не вернул id созданного плейлиста")
     }
 
@@ -375,7 +378,7 @@ class InnertubeMusicRepository @Inject constructor(
         val resp = client.post("browse/edit_playlist", body {
             put("playlistId", ItemParser.playlistIdOf(playlistId))
             put("actions", actions)
-        })
+        }, personal = "правка плейлиста")
         val status = resp["status"].str
         if (status != null && status != "STATUS_SUCCEEDED") throw InnertubeOperationException("Правка плейлиста не удалась: $status")
     }
@@ -383,6 +386,7 @@ class InnertubeMusicRepository @Inject constructor(
     private companion object {
         const val CHIP_TTL_MS = 30 * 60 * 1000L
         const val MAX_LIBRARY_PAGES = 30
+        const val LIKED_LOG = "список «Мне нравится»"
 
         /** `PL…`/`OLAK…`/`RDCLAK…` → `VL…`; browseId других типов (MPSP…, UC…, FE…, VL…) не трогаем. */
         fun browseIdForPlaylist(id: String): String =

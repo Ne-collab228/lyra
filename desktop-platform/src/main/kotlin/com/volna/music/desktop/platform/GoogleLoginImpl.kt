@@ -314,6 +314,7 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
 
         if (!flushing) onStatus(LoginStatus.ReadingSession)
         stop(run, seen) // дождаться выхода браузера: cookie сбрасываются на диск при закрытии
+        log("вход: " + describeSessionBinding(profileDir))
         if (presence.inUse()) {
             return LoginResult.Failed("browser_still_running", "Окно входа закрыто, но браузер не завершил работу. Попробуйте ещё раз или вставьте cookie вручную.")
         }
@@ -332,7 +333,7 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
             )
             if (error == null) {
                 val header = try {
-                    readHeader(run.cdp!!)
+                    readHeader(run.cdp!!, describe = true)
                 } catch (e: IOException) {
                     log("чтение cookie: ${e.javaClass.simpleName}")
                     return failedToTalk
@@ -357,7 +358,7 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
                 if (header != null) {
                     onStatus(LoginStatus.ReadingSession)
                     delay(cfg.settleMs) // остальные cookie дописываются после перехода на music.youtube.com
-                    return LoginResult.Success(readHeader(cdp) ?: header)
+                    return LoginResult.Success(readHeader(cdp, describe = true) ?: header)
                 }
                 val urls = pageUrls(cdp)
                 if (urls.any { cfg.rejectedUrlFragment in it }) {
@@ -377,9 +378,11 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
     }
 
     /** Заголовок Cookie для [LoginConfig.cookieHost] или null, пока ключа подписи нет. */
-    private suspend fun readHeader(cdp: CdpClient): String? {
+    private suspend fun readHeader(cdp: CdpClient, describe: Boolean = false): String? {
         val cookies = runInterruptible(Dispatchers.IO) { cdp.call("Storage.getCookies").cookies() }
-        return buildCookieHeader(cookies, cfg.cookieHost)
+        val header = buildCookieHeader(cookies, cfg.cookieHost)
+        if (describe && header != null) log("вход: куки браузера: " + describeCookies(cookies, cfg.cookieHost))
+        return header
     }
 
     private suspend fun pageUrls(cdp: CdpClient): List<String> =
@@ -390,9 +393,14 @@ internal class BrowserGoogleLogin(dataDir: Path, private val log: (String) -> Un
         }
 
     private suspend fun stop(run: Run, known: Collection<ProcessHandle> = emptyList()) {
+        // процессы профиля запоминаем до Browser.close: после него главного окна уже нет и по профилю их не найти,
+        // а перезапустившийся браузер не потомок запущенного нами — остался бы процесс без присмотра
+        val seen = LinkedHashSet<ProcessHandle>(known)
+        seen += presence.processes()
+        run.process?.takeIf { it.isAlive }?.let { seen += it.toHandle(); seen += it.descendants().toList() }
         run.cdp?.let { c -> runCatching { c.call("Browser.close", timeoutMs = 1500) }; c.close() }
         run.cdp = null
-        shutdown(run.process, known)
+        shutdown(run.process, seen)
         run.process = null
     }
 
@@ -443,4 +451,38 @@ internal fun buildCookieHeader(cookies: List<BrowserCookie>, host: String): Stri
     for (c in applicable) byName.putIfAbsent(c.name, c.value)
     if (SIGNING.none { !byName[it].isNullOrEmpty() }) return null
     return byName.entries.joinToString("; ") { "${it.key}=${it.value}" }
+}
+
+/**
+ * Для журнала: имена, домены и сроки cookie YouTube и Google (и хоста входа), без значений.
+ * «передаётся» — cookie попадает в заголовок, который сохраняет Lyra.
+ */
+internal fun describeCookies(cookies: List<BrowserCookie>, host: String): String {
+    val date = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm'Z'").withZone(java.time.ZoneOffset.UTC)
+    return cookies.mapNotNull { c ->
+        val d = c.domain.trimStart('.').lowercase()
+        val applicable = c.path == "/" && (host == d || host.endsWith(".$d"))
+        if (!applicable && !d.endsWith("youtube.com") && !d.endsWith("google.com")) return@mapNotNull null
+        val name = c.name.filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }.take(39)
+        val term = c.expires?.let { "до " + date.format(java.time.Instant.ofEpochSecond(it)) } ?: "сессионная"
+        "$name ($d, $term${if (applicable) ", передаётся" else ""})"
+    }.joinToString("; ")
+}
+
+/**
+ * След привязки сессии к устройству (Device Bound Session Credentials) в одноразовом профиле входа: есть ли база
+ * привязок и упомянуты ли в ней google.com и youtube.com. Только да/нет и размер, содержимое не выводится.
+ */
+internal fun describeSessionBinding(profileDir: Path): String {
+    val file = listOf("Default/Network/Device Bound Sessions", "Default/Device Bound Sessions")
+        .map { profileDir.resolve(it) }.firstOrNull { Files.isRegularFile(it) }
+        ?: return "базы привязки сессии к устройству (DBSC) в профиле нет"
+    return try {
+        val text = String(Files.readAllBytes(file), Charsets.ISO_8859_1)
+        val sites = listOf("google.com", "youtube.com").filter { it in text }
+        "база привязки сессии к устройству (DBSC): ${Files.size(file)} байт, в ней " +
+            if (sites.isEmpty()) "нет google.com и youtube.com" else "есть " + sites.joinToString(" и ")
+    } catch (e: IOException) {
+        "базу привязки сессии к устройству (DBSC) прочитать не удалось: ${e.javaClass.simpleName}"
+    }
 }

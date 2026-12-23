@@ -77,6 +77,46 @@ class ViewModelsTest {
         assertFalse(vm.ui.value.isGuest)
     }
 
+    // ───────── Смена сессии ─────────
+
+    /** Вход поверх нераспознанной потерянной сессии: было LoggedIn, стало LoggedIn, а списки обязаны обновиться. */
+    @Test fun reloginIntoSameAccountReloadsScreens() = runTest {
+        var session = "old"
+        var homeCalls = 0
+        val repo = object : MusicRepository by music() {
+            override suspend fun home(continuation: String?): Page<Section> {
+                homeCalls++
+                return Page(listOf(Section(session, null, DemoData.trackItems(0, 2))))
+            }
+            override suspend fun libraryPlaylists() = if (session == "old") emptyList() else listOf(PlaylistSummary("p", "Мой", null, null))
+            override suspend fun likedSongs(continuation: String?): Page<Track> =
+                Page(if (session == "old") emptyList() else listOf(Track("v", "T")))
+        }
+        val account = Account("A")
+        val auth = FakeAuth(AuthState.LoggedIn(account))
+        val home = HomeViewModel(repo, auth, coord())
+        val collection = com.volna.music.ui.screens.collection.CollectionViewModel(repo, FakeDownloads(), FakePlayer(), coord(), FakeSettings(), auth)
+        val liked = com.volna.music.ui.screens.collection.LikedViewModel(repo, auth)
+        home.ui.onEach { }.launchIn(backgroundScope)
+        collection.ui.onEach { }.launchIn(backgroundScope)
+        advanceUntilIdle()
+        assertEquals(0, collection.ui.value.likedCount)
+
+        session = "new"
+        auth.login(account, "s2")
+        advanceUntilIdle()
+        assertEquals(1, collection.ui.value.likedCount)
+        assertEquals(1, (collection.ui.value.playlists as Load.Ready).data.size)
+        assertEquals("new", (home.ui.value.forYou as Load.Ready).data.single().title)
+        assertEquals(1, liked.state.value.tracks.size)
+        assertEquals(2, homeCalls)
+
+        auth.expire()
+        advanceUntilIdle()
+        assertTrue(collection.ui.value.guest)
+        assertTrue(collection.ui.value.sessionExpired)
+    }
+
     // ───────── Волна ─────────
 
     private class WaveEnv(scope: TestScope) {

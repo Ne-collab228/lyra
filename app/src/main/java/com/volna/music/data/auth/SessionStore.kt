@@ -22,6 +22,10 @@ data class StoredSession(
     /** Индекс аккаунта Google в браузерной сессии (X-Goog-AuthUser). */
     val authUser: Int = 0,
     val account: StoredAccount? = null,
+    /** Когда выполнен вход (для журнала: сколько он прожил). */
+    val loginAt: Long? = null,
+    /** Когда вход признан недействительным; такой сеанс не используется, но пользователь о нём узнаёт и после перезапуска. */
+    val expiredAt: Long? = null,
 )
 
 /** Зашифрованный файл сессии (cookie + visitorData + выбранный аккаунт). */

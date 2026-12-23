@@ -31,6 +31,13 @@ class LogRedactorTest {
         noLeak("visitor CgtBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWjAxMjM0NTY3", "CgtBQkNERUZH")
     }
 
+    @Test fun cookieDiagnosticsSurvive() {
+        val line = "вход: куки браузера: __Secure-1PSIDTS (youtube.com, до 2027-01-01 00:00Z, передаётся); SAPISID (youtube.com, сессионная)"
+        assertEquals(line, LogRedactor.redact(line))
+        val changed = "куки от сервера: __Secure-3PSIDCC (изменена, до 2027-01-01 00:00Z); вход недействителен, признак: logged_in=0"
+        assertEquals(changed, LogRedactor.redact(changed))
+    }
+
     @Test fun plainTextKept() {
         assertEquals("Запуск, версия 0.1.0, трек Faded", LogRedactor.redact("Запуск, версия 0.1.0, трек Faded"))
     }

@@ -211,7 +211,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
             Column(Modifier.weight(1f)) {
                 Text("Мне нравится", style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = androidx.compose.ui.graphics.Color.White)
                 Text(
-                    if (ui.guest) "Войдите, чтобы увидеть лайки" else ui.likedCount?.let { tracksCountText(it) } ?: "Загрузка…",
+                    if (ui.sessionExpired) "Вход больше не действует" else if (ui.guest) "Войдите, чтобы увидеть лайки" else ui.likedCount?.let { tracksCountText(it) } ?: "Загрузка…",
                     style = MaterialTheme.typography.bodyMedium, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
                 )
             }
@@ -250,7 +250,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tabItems(
     }
     if (ui.guest || tab in ui.needsLogin) {
         item(key = "login") {
-            EmptyState(
+            if (ui.sessionExpired) EmptyState(
+                Icons.Rounded.Lock, "Вход больше не действует",
+                "YouTube перестал принимать вход в этом приложении. Плейлисты и лайки остались в аккаунте — войдите снова",
+                actionLabel = "Войти снова", onAction = onLogin,
+            ) else EmptyState(
                 Icons.Rounded.Lock, "Нужен вход в аккаунт",
                 "Войдите через YouTube Music, чтобы здесь появились ваши плейлисты, альбомы, артисты и история",
                 actionLabel = "Войти", onAction = onLogin,

@@ -14,6 +14,7 @@ import com.volna.music.ui.navigation.UiCoordinator
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,5 +69,35 @@ class AppSessionSyncTest {
         session.syncOnForeground(now = 0)
         advanceUntilIdle()
         assertEquals(0, wave.imported)
+    }
+
+    @Test fun reloginReimportsIntoWave() = runTest {
+        val wave = FakeWave()
+        val settings = FakeSettings(AppSettings(onboardingDone = true))
+        val coordinator = UiCoordinator(DemoMusicRepository(), FakeDownloads(), settings, FakePlayer(), RecordingBus(), backgroundScope)
+        val auth = FakeAuth(AuthState.LoggedIn(Account("A")))
+        com.volna.music.ui.navigation.AccountWatcher(auth, wave, settings, coordinator, backgroundScope).start()
+        testScheduler.runCurrent()
+        assertEquals(0, wave.imported)
+        auth.login(Account("A"), "s2")
+        testScheduler.runCurrent()
+        assertEquals(1, wave.accountChanges)
+        assertEquals(1, wave.imported)
+    }
+
+    @Test fun expiryMessageWaitsForNotice() = runTest {
+        val settings = FakeSettings(AppSettings(onboardingDone = true))
+        val coordinator = UiCoordinator(DemoMusicRepository(), FakeDownloads(), settings, FakePlayer(), RecordingBus(), backgroundScope)
+        val auth = FakeAuth()
+        val messages = mutableListOf<String>()
+        backgroundScope.launch { coordinator.messages.collect { messages += it.text } }
+        com.volna.music.ui.navigation.AccountWatcher(auth, FakeWave(), settings, coordinator, backgroundScope).start()
+        testScheduler.runCurrent()
+        auth.expire(notify = false)
+        testScheduler.runCurrent()
+        assertTrue(messages.isEmpty())
+        auth.expire()
+        testScheduler.runCurrent()
+        assertEquals(1, messages.size)
     }
 }

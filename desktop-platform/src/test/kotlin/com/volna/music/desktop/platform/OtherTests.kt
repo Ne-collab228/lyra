@@ -36,6 +36,38 @@ class PastedCookiesTest {
     }
 }
 
+class CookieDiagnosticsTest {
+    @Test fun namesAndTermsWithoutValues() {
+        val text = describeCookies(
+            listOf(
+                BrowserCookie("SAPISID", "secretvalue", ".youtube.com", "/", expires = 1893456000),
+                BrowserCookie("YSC", "othersecret", ".youtube.com", "/"),
+                BrowserCookie("__Secure-1PSIDRTS", "thirdsecret", ".google.com", "/", expires = 1893456000),
+                BrowserCookie("FOREIGN", "x", ".example.org", "/"),
+            ),
+            "music.youtube.com",
+        )
+        assertEquals(
+            "SAPISID (youtube.com, до 2030-01-01 00:00Z, передаётся); YSC (youtube.com, сессионная, передаётся); " +
+                "__Secure-1PSIDRTS (google.com, до 2030-01-01 00:00Z)",
+            text,
+        )
+    }
+
+    @Test fun sessionBindingTraceIsOnlyYesOrNo() {
+        val dir = Files.createTempDirectory("lyra-dbsc")
+        try {
+            assertEquals("базы привязки сессии к устройству (DBSC) в профиле нет", describeSessionBinding(dir))
+            val db = dir.resolve("Default/Network/Device Bound Sessions")
+            Files.createDirectories(db.parent)
+            Files.write(db, "\u0000google.com secretkey".toByteArray())
+            val text = describeSessionBinding(dir)
+            assertTrue(text, text.endsWith("в ней есть google.com"))
+            assertFalse("secretkey" in text)
+        } finally { dir.toFile().deleteRecursively() }
+    }
+}
+
 class SecretStoreTest {
     private fun store(dir: Path) = createSecretStore(dir, {})
 

@@ -2,7 +2,6 @@ package com.volna.music.data.likes
 
 import com.volna.music.di.AppScope
 import com.volna.music.domain.AuthRepository
-import com.volna.music.domain.AuthState
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
@@ -30,8 +29,7 @@ class LikeStateStore internal constructor(
     @Inject constructor(auth: AuthRepository, @AppScope scope: CoroutineScope) : this(System::currentTimeMillis, RATED_GRACE_MS) {
         scope.launch {
             var prev: String? = null
-            auth.state.collect { st ->
-                val key = (st as? AuthState.LoggedIn)?.let { auth.sessionKey ?: "${it.account.email}|${it.account.pageId}|${it.account.name}" }
+            auth.sessionChanges.collect { key ->
                 if (prev != null && prev != key) clear()
                 prev = key
             }

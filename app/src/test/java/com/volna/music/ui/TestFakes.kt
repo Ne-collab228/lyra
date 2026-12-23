@@ -52,6 +52,8 @@ class FakeWave : WaveEngine {
     val updated = mutableListOf<WaveSettings>()
     var favorites: List<ArtistSummary> = emptyList()
     var imported = 0
+    var accountChanges = 0
+    override suspend fun onAccountChanged() { accountChanges++ }
     var reset = 0
     var shaken = 0
     override suspend fun start(seed: WaveSeed, settings: WaveSettings): List<Track> = listOf(Track("w1", "W"))
@@ -79,8 +81,17 @@ class FakeDownloads : DownloadRepository {
 class FakeAuth(initial: AuthState = AuthState.Guest) : AuthRepository {
     private val _s = MutableStateFlow(initial)
     override val state: StateFlow<AuthState> = _s.asStateFlow()
+    private val sessions = MutableStateFlow(if (initial is AuthState.LoggedIn) "s1" else null)
+    override val sessionChanges: StateFlow<String?> = sessions.asStateFlow()
+    private val expired = MutableStateFlow(false)
+    override val sessionExpired: StateFlow<Boolean> = expired.asStateFlow()
+    private val notice = MutableStateFlow(false)
+    override val sessionExpiredNotice: StateFlow<Boolean> = notice.asStateFlow()
+    /** Повторный вход в тот же аккаунт: [state] не меняется, меняется только сессия. */
+    fun login(account: Account, key: String) { expired.value = false; notice.value = false; _s.value = AuthState.LoggedIn(account); sessions.value = key }
+    fun expire(notify: Boolean = true) { expired.value = true; notice.value = notify; _s.value = AuthState.Guest; sessions.value = null }
     override suspend fun completeLogin(cookies: String) {}
-    override suspend fun logout() { _s.value = AuthState.Guest }
+    override suspend fun logout() { _s.value = AuthState.Guest; sessions.value = null }
     override suspend fun availableAccounts(): List<Account> = emptyList()
     override suspend fun selectAccount(account: Account) {}
     override suspend fun authHeaders(origin: String): Map<String, String> = emptyMap()

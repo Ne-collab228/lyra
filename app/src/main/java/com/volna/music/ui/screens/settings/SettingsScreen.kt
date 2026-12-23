@@ -131,7 +131,7 @@ fun SettingsContent(
 
     LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = top, bottom = bottom + 24.dp)) {
         item { ScreenTitle("Настройки") }
-        item { AccountCard(ui.auth, ui.sessionExpired, onLogin, onSwitchAccount, { dialog = Dlg.Logout }) }
+        item { AccountCard(ui.auth, ui.sessionExpired, onLogin, onSwitchAccount, { dialog = Dlg.Logout }, onForget = onLogout) }
 
         if (!notificationsEnabled) item {
             SettingsGroup("Уведомления") {
@@ -290,7 +290,7 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChan
 }
 
 @Composable
-private fun AccountCard(auth: AuthState, sessionExpired: Boolean, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit) {
+private fun AccountCard(auth: AuthState, sessionExpired: Boolean, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit, onForget: () -> Unit) {
     Column(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp))
             .glass(RoundedCornerShape(32.dp), density = 0.45f).padding(20.dp),
@@ -316,6 +316,10 @@ private fun AccountCard(auth: AuthState, sessionExpired: Boolean, onLogin: () ->
             }
         } else {
             Button(onClick = onLogin, Modifier.fillMaxWidth().height(52.dp)) { Text(if (sessionExpired) "Войти снова" else "Войти через YouTube") }
+            if (sessionExpired) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onForget, Modifier.fillMaxWidth()) { Text("Забыть вход") }
+            }
         }
     }
 }

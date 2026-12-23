@@ -224,6 +224,8 @@ class AppContainer(
     fun applyFirstRunDefaults() {
         // системная панель мультимедиа и медиа-клавиши
         if (mediaBridge == null) mediaBridge = MediaControlsBridge(mediaControls, player)
+        // потеря входа и повторный вход (на Android это делает AppSession)
+        registry.get<com.volna.music.ui.navigation.AccountWatcher>().start()
         val prefs = DesktopPrefs(context)
         audio.setNormalization(prefs.normalize)
         prefs.output?.let { runCatching { audio.selectOutput(it) } }

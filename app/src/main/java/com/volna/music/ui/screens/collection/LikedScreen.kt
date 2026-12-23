@@ -12,6 +12,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.NotLoggedInException
 import com.volna.music.domain.QueueSource
@@ -31,26 +32,40 @@ import com.volna.music.ui.navigation.Route
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-data class LikedUi(val tracks: List<Track> = emptyList(), val load: Load<Unit> = Load.Loading, val guest: Boolean = false)
+data class LikedUi(val tracks: List<Track> = emptyList(), val load: Load<Unit> = Load.Loading, val guest: Boolean = false, val expired: Boolean = false)
 
 @HiltViewModel
-class LikedViewModel @Inject constructor(private val music: MusicRepository) : ViewModel() {
+class LikedViewModel @Inject constructor(private val music: MusicRepository, private val auth: AuthRepository) : ViewModel() {
     private val _state = MutableStateFlow(LikedUi())
     val state: StateFlow<LikedUi> = _state
     private var continuation: String? = null
     private var loadingMore = false
+    /** Растёт при каждой перезагрузке: ответы прежней отбрасываются. */
+    private var epoch = 0
 
-    init { load() }
+    init {
+        load()
+        viewModelScope.launch { auth.sessionChanges.distinctUntilChanged().drop(1).collect { load() } }
+        // «вход не действует» может выясниться позже, без смены сессии (проверка при запуске), и исчезнуть после «Забыть вход»
+        viewModelScope.launch { auth.sessionExpired.drop(1).collect { if (_state.value.guest) _state.value = _state.value.copy(expired = it) } }
+    }
 
     fun load() {
+        val started = ++epoch
+        continuation = null
+        loadingMore = false
         _state.value = LikedUi()
         viewModelScope.launch {
-            runCatching { music.likedSongs() }.fold(
+            val result = runCatching { music.likedSongs() }
+            if (started != epoch) return@launch
+            result.fold(
                 { p -> continuation = p.continuation; _state.value = LikedUi(p.items, Load.Ready(Unit)) },
-                { e -> _state.value = LikedUi(load = Load.Error(e.userMessage()), guest = e is NotLoggedInException) },
+                { e -> _state.value = LikedUi(load = Load.Error(e.userMessage()), guest = e is NotLoggedInException, expired = auth.sessionExpired.value) },
             )
         }
     }
@@ -59,8 +74,11 @@ class LikedViewModel @Inject constructor(private val music: MusicRepository) : V
         val c = continuation ?: return
         if (loadingMore) return
         loadingMore = true
+        val started = epoch
         viewModelScope.launch {
-            runCatching { music.likedSongs(c) }.onSuccess { p ->
+            val result = runCatching { music.likedSongs(c) }
+            if (started != epoch) return@launch
+            result.onSuccess { p ->
                 continuation = p.continuation
                 _state.value = _state.value.copy(tracks = _state.value.tracks + p.items)
             }.onFailure { continuation = null }
@@ -84,9 +102,9 @@ fun LikedScreen(
     if (state.guest) {
         androidx.compose.foundation.layout.Box {
             EmptyState(
-                Icons.Rounded.ThumbUp, "Войдите, чтобы увидеть лайки",
+                Icons.Rounded.ThumbUp, if (state.expired) "Вход больше не действует" else "Войдите, чтобы увидеть лайки",
                 "«Мне нравится» хранится в вашем аккаунте YouTube Music",
-                actionLabel = "Войти", onAction = { nav.push(Route.Login) },
+                actionLabel = if (state.expired) "Войти снова" else "Войти", onAction = { nav.push(Route.Login) },
             )
             com.volna.music.ui.components.BackButton(nav.back, androidx.compose.ui.Modifier.statusBarsPadding().padding(8.dp))
         }

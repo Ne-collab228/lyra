@@ -174,7 +174,9 @@ class UiCoordinator @Inject constructor(
         val source = player.state.value.source
         if (status == LikeStatus.DISLIKE && player.state.value.current?.videoId == track.videoId) player.skipDisliked(track.videoId)
         likeRater.rate(track, status, previous, source) { rollbackTo, error ->
-            message(if (error is com.volna.music.domain.NotLoggedInException) "Войдите в аккаунт, чтобы ставить оценки" else "Не удалось сохранить оценку: ${error.userMessage()}")
+            if (error is com.volna.music.domain.NotLoggedInException) {
+                message("Войдите в аккаунт, чтобы ставить оценки", "Войти") { navigate(Route.Login) }
+            } else message("Не удалось сохранить оценку: ${error.userMessage()}")
         }
     }
 
