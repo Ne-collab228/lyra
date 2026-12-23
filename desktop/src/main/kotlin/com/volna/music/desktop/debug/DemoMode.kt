@@ -28,18 +28,19 @@ import kotlin.math.sin
 
 /**
  * Только для проверок и скриншотов: `-Dlyra.demo=1` подменяет сеть выдуманными данными (артисты, альбомы, плейлисты,
- * тексты, статистика), «вход» выдуманным локальным аккаунтом (`-Dlyra.demo=guest` — гость) и поток — синтезированным
+ * тексты, статистика), «вход» выдуманным локальным аккаунтом (`-Dlyra.demo=guest` — гость, `expired` — гость с истёкшим входом) и поток — синтезированным
  * звуком с локального адреса. Настоящие данные аккаунта не используются.
  */
 object DemoMode {
     val enabled: Boolean get() = System.getProperty("lyra.demo") != null
-    private val signedIn: Boolean get() = System.getProperty("lyra.demo") != "guest"
+    private val expired: Boolean get() = System.getProperty("lyra.demo") == "expired"
+    private val signedIn: Boolean get() = System.getProperty("lyra.demo") != "guest" && !expired
     private val offline: Boolean get() = System.getProperty("lyra.demo") == "offline"
 
     fun install(c: AppContainer) {
         if (!enabled) return
-        val repo = DemoMusic(offline)
-        val auth = DemoAuth(signedIn)
+        val auth = DemoAuth(signedIn, expired)
+        val repo = DemoMusic(offline) { auth.state.value is AuthState.Guest }
         val server = DemoAudioServer().also { it.start() }
         c.registry.bind<MusicRepository> { repo }
         if (offline) c.registry.bind<com.volna.music.domain.NetworkMonitor> { object : com.volna.music.domain.NetworkMonitor {
@@ -83,11 +84,13 @@ object DemoMode {
     }
 }
 
-private class DemoAuth(signedIn: Boolean) : AuthRepository {
+private class DemoAuth(signedIn: Boolean, expired: Boolean) : AuthRepository {
+    private val lost = MutableStateFlow(expired)
+    override val sessionExpired: StateFlow<Boolean> get() = lost
     private val account = Account("Алексей Тестов", "demo@example.invalid", "@aleksey_demo")
     private val st = MutableStateFlow<AuthState>(if (signedIn) AuthState.LoggedIn(account) else AuthState.Guest)
     override val state: StateFlow<AuthState> get() = st
-    override suspend fun completeLogin(cookies: String) { st.value = AuthState.LoggedIn(account) }
+    override suspend fun completeLogin(cookies: String) { lost.value = false; st.value = AuthState.LoggedIn(account) }
     override suspend fun logout() { st.value = AuthState.Guest }
     override suspend fun availableAccounts(): List<Account> = listOf(account)
     override suspend fun selectAccount(account: Account) {}

@@ -171,14 +171,22 @@ fun LyraRoot(
             // нижний край окна — панель плеера (см. PlayerBar): в тёмных темах это полупрозрачный чёрный поверх фона
             // когда панели нет («Волна», вход, онбординг), каркас сообщает цвет экрана, который доходит до низа
             var bareBottom by remember { mutableStateOf<Color?>(null) }
-            val bottomEdge = bareBottom
-                ?: if (dark) Color.Black.copy(alpha = 0.55f).compositeOver(background) else MaterialTheme.colorScheme.surfaceContainer
+            // Цвета темы читаются только безусловно. Обращение к MaterialTheme в ветке после «?:» меняло структуру
+            // композиции, когда ветка переставала выполняться: каркас пересоздавался, стек экранов терялся
+            // (в 0.1.3–0.1.4 «Войти» и «Волна» сразу возвращали на главную). Проверка: NavigationKeptTest.
+            val barColor = MaterialTheme.colorScheme.surfaceContainer
+            val bottomEdge = bareBottom ?: if (dark) Color.Black.copy(alpha = 0.55f).compositeOver(background) else barColor
             DisposableEffect(dark, background, bottomEdge) { onThemeColors(dark, background, bottomEdge); onDispose {} }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (loaded) Scaffold(vm, showOnboarding = !settings.onboardingDone, onBareBottom = { bareBottom = it })
             }
         }
     }
+}
+
+/** Только для проверок: сообщает стек навигации каркаса после каждой его перекомпоновки. */
+internal object NavProbe {
+    @Volatile var listener: ((AppNavState) -> Unit)? = null
 }
 
 val LocalDesktopContainer = androidx.compose.runtime.staticCompositionLocalOf<AppContainer> { error("нет AppContainer") }
@@ -250,13 +258,15 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     val chromeVisible = !nav.hidesChrome
     val onWave = nav.top == Route.Wave
     val sidebarVisible = chromeVisible || onWave // на «Волне» боковая панель остаётся, нижней панели плеера нет
+    val screenColor = MaterialTheme.colorScheme.background // читать до when, см. LyraRoot
     val bareBottom = when {
-        showOnboarding -> MaterialTheme.colorScheme.background
+        showOnboarding -> screenColor
         chromeVisible -> null
         onWave && !playerOpen -> Color.Black // «Волна» чёрная в любой теме
-        else -> MaterialTheme.colorScheme.background
+        else -> screenColor
     }
     androidx.compose.runtime.SideEffect { onBareBottom(bareBottom) }
+    androidx.compose.runtime.SideEffect { NavProbe.listener?.invoke(nav) }
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,

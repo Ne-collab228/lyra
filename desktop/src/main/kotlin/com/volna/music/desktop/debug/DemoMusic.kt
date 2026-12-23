@@ -5,7 +5,9 @@ import com.volna.music.domain.NotLoggedInException
 import com.volna.music.domain.model.*
 
 /** Выдуманный каталог для режима `-Dlyra.demo` (имена и названия вымышлены, обложки рисует приложение). */
-class DemoMusic(private val offline: Boolean = false) : MusicRepository {
+class DemoMusic(private val offline: Boolean = false, private val guest: () -> Boolean = { false }) : MusicRepository {
+    /** Личное гостю недоступно, как в настоящем сервисе. */
+    private fun account() { if (guest()) throw NotLoggedInException() }
     private fun net() { if (offline) throw java.io.IOException("Нет соединения с интернетом") }
     private val artistNames = listOf(
         "Северный ветер", "Glass Harbor", "Nova Kite", "Марина Ковалёва", "The Quiet Engines", "Лунные тропы", "Okta Rain", "Дмитрий Волк",
@@ -153,12 +155,12 @@ class DemoMusic(private val offline: Boolean = false) : MusicRepository {
     override suspend fun charts(): List<Section> = home().items.takeLast(2)
 
     private val liked get() = allTracks.filterIndexed { i, _ -> i % 4 == 0 }.map { it.copy(likeStatus = LikeStatus.LIKE) }
-    override suspend fun likedSongs(continuation: String?): Page<Track> = Page(liked)
+    override suspend fun likedSongs(continuation: String?): Page<Track> { account(); return Page(liked) }
     override suspend fun history(): List<Section> = listOf(Section("Недавно", null, trackItems(allTracks.shuffled(java.util.Random(8)).take(12))))
     override suspend fun libraryPlaylists(): List<PlaylistSummary> = playlists
     override suspend fun libraryAlbums(): List<AlbumSummary> = albums.take(8).map(::albumSummary)
     override suspend fun libraryArtists(): List<ArtistSummary> = artistSummaries()
-    override suspend fun rate(videoId: String, status: LikeStatus) {}
+    override suspend fun rate(videoId: String, status: LikeStatus) = account()
     override suspend fun likeStatusOf(videoId: String): LikeStatus? = if (liked.any { it.videoId == videoId }) LikeStatus.LIKE else LikeStatus.NONE
     override suspend fun createPlaylist(title: String): String = "DEMO_PL_NEW"
     override suspend fun addToPlaylist(playlistId: String, videoIds: List<String>) {}

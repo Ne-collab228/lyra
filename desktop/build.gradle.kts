@@ -110,6 +110,8 @@ compose.desktop {
 
 tasks.test {
     maxHeapSize = "1g"
+    // тесты, поднимающие приложение, никогда не видят настоящую папку данных
+    systemProperty("lyra.dataDir", layout.buildDirectory.dir("test-data").get().asFile.absolutePath)
 }
 
 // Для проверок без Gradle-демона: путь к classpath приложения (java -cp "$(…)" com.volna.music.desktop.MainKt).

@@ -30,7 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.volna.music.data.auth.AuthRepositoryImpl
+import com.volna.music.domain.AuthRepository
 import com.volna.music.desktop.log.AppLog
 import com.volna.music.desktop.platform.LoginResult
 import com.volna.music.desktop.platform.LoginStatus
@@ -55,7 +55,7 @@ private sealed interface Phase {
 @Composable
 fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
     val container = LocalDesktopContainer.current
-    val auth = container.auth
+    val auth = container.registry.get<AuthRepository>()
     val coordinator = container.registry.get<UiCoordinator>()
     val authState by auth.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -68,6 +68,8 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
     val keeper = container.sessionKeeper
 
     suspend fun finish(cookie: String, fromBrowser: Boolean = false) {
+        // с этого шага вход уже не отменяется
+        phase = Phase.Running(LoginStatus.ReadingSession)
         try {
             // профиль этого входа сохраняется; при входе другим способом прежний профиль больше не нужен
             keeper.acceptLogin(fromBrowser) { auth.completeLogin(cookie) }
@@ -114,7 +116,9 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (phase is Phase.Running) {
-                    OutlinedButton(onClick = { job?.cancel(); phase = Phase.Idle }) { Text("Отмена") }
+                    if ((phase as Phase.Running).status != LoginStatus.ReadingSession) {
+                        OutlinedButton(onClick = { job?.cancel(); phase = Phase.Idle }) { Text("Отмена") }
+                    }
                 } else {
                     Button(onClick = {
                         phase = Phase.Running(LoginStatus.OpeningBrowser)
