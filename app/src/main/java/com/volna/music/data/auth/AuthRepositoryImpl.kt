@@ -99,6 +99,8 @@ class AuthRepositoryImpl(
     override val sessionExpired: StateFlow<Boolean> = _expired.asStateFlow()
     private val _expiredNotice = MutableStateFlow(false)
     override val sessionExpiredNotice: StateFlow<Boolean> = _expiredNotice.asStateFlow()
+    private val _checking = MutableStateFlow(false)
+    override val sessionChecking: StateFlow<Boolean> = _checking.asStateFlow()
     private val prefs by lazy { context.getSharedPreferences("volna_auth_guest", Context.MODE_PRIVATE) }
     private val visitorMutex = Mutex()
     private val storeMutex = Mutex()
@@ -158,7 +160,10 @@ class AuthRepositoryImpl(
             true
         }
         Log.i(TAG, "сохранённый вход ранее признан недействительным, ${lifetime(s, s.expiredAt)}")
+        // пока спрашиваем профиль браузера (это долго), экраны не должны показывать обычного гостя
+        if (browser?.ownsCookies() == true) _checking.value = true
         scope.launch(Dispatchers.IO) {
+          try {
             val slow = launch {
                 delay(RESTORE_STATE_MS)
                 markExpired(notify = false)
@@ -197,6 +202,9 @@ class AuthRepositoryImpl(
                 Log.w(TAG, "вход снова действует: прежний отказ был временным")
                 runCatchingCancellable { store.save(restored) }
             }
+          } finally {
+              _checking.value = false
+          }
         }
     }
 
@@ -251,28 +259,48 @@ class AuthRepositoryImpl(
     /** Сессия и время последней проверки, не признавшей вход потерянным (под [probeMutex]). */
     private var probedKey: String? = null
     private var probedAt = 0L
+    /** Сессия, по которой сейчас спрашивают браузер (под [probeMutex]). */
+    private var suspectKey: String? = null
 
     override suspend fun verifyAndReportExpired(sentKey: String?) {
         if (sentKey == null || sentKey != sessionKey) return
+        // Под замком только проверки: обновление из браузера долгое и идёт без него.
+        val askBrowser = probeMutex.withLock {
+            if (sentKey != sessionKey || recentlyConfirmed(sentKey)) return
+            browser?.freshness()?.let { Log.w(TAG, "подозрение на потерю входа; $it") }
+            if (sentKey == suspectKey && browser?.ownsCookies() == true) true
+            else confirmLoss(sentKey, askBrowserFirst = browser?.ownsCookies() == true)
+        }
+        if (!askBrowser) return
+        // копия cookie могла отстать от браузера: обновить из профиля и проверить ещё раз, прежде чем объявлять потерю
+        browser?.revive()
         probeMutex.withLock {
             if (sentKey != sessionKey) return
-            // «гостевые» ответы приходят пачками: после «вход жив» или неудачной проверки минуту не переспрашиваем
-            if (sentKey == probedKey && clock() - probedAt in 0 until PROBE_REUSE_MS) return
-            val gen = generation.get()
-            var signal = probeSessionExpired()
-            if (signal != null && browser?.ownsCookies() == true) {
-                // копия cookie могла отстать от браузера: обновить из профиля и проверить ещё раз, прежде чем объявлять потерю
-                browser.revive()
-                if (sentKey != sessionKey) return
-                signal = probeSessionExpired()
-            }
-            if (signal == null) {
-                probedKey = sentKey
-                probedAt = clock()
-                return
-            }
-            expire(gen, "$signal (проверка accounts_list)")
+            // другой ожидавший уже подтвердил, что вход жив
+            if (suspectKey != sentKey && recentlyConfirmed(sentKey)) return
+            suspectKey = null
+            confirmLoss(sentKey, askBrowserFirst = false)
         }
+    }
+
+    /** «Гостевые» ответы приходят пачками: после «вход жив» или неудачной проверки минуту не переспрашиваем. */
+    private fun recentlyConfirmed(sentKey: String) = sentKey == probedKey && clock() - probedAt in 0 until PROBE_REUSE_MS
+
+    /** Только под [probeMutex]. true — вход под вопросом и сначала надо спросить браузер. */
+    private suspend fun confirmLoss(sentKey: String, askBrowserFirst: Boolean): Boolean {
+        val gen = generation.get()
+        val signal = probeSessionExpired()
+        if (signal == null) {
+            probedKey = sentKey
+            probedAt = clock()
+            return false
+        }
+        if (askBrowserFirst) {
+            suspectKey = sentKey
+            return true
+        }
+        expire(gen, "$signal (проверка accounts_list)")
+        return false
     }
 
     /**
@@ -455,6 +483,7 @@ class AuthRepositoryImpl(
                 store.save(s)
                 _expired.value = false
                 _expiredNotice.value = false
+                _checking.value = false
                 _state.value = AuthState.LoggedIn(s.account.toAccount())
                 publishSession()
                 Log.i(TAG, "вход выполнен")
@@ -470,6 +499,7 @@ class AuthRepositoryImpl(
                 _expired.value = false
                 _expiredNotice.value = false
                 store.clear()
+                _checking.value = false
                 _state.value = AuthState.Guest
                 publishSession()
                 Log.i(TAG, "выход из аккаунта")

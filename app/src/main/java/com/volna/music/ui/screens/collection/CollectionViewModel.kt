@@ -43,6 +43,8 @@ data class CollectionUi(
     val guest: Boolean = true,
     /** Гость потому, что YouTube перестал принимать вход. */
     val sessionExpired: Boolean = false,
+    /** Сохранённый вход ещё проверяется. */
+    val checking: Boolean = false,
     val likedCount: Int? = null,
     val playlists: Load<List<PlaylistSummary>> = Load.Loading,
     val albums: Load<List<AlbumSummary>> = Load.Loading,
@@ -73,7 +75,7 @@ class CollectionViewModel @Inject constructor(
 
     val ui: StateFlow<CollectionUi> = combine(data, auth.state, downloadRepo.downloads, settings.settings, auth.sessionExpired) { d, a, dl, s, expired ->
         d.copy(guest = a is AuthState.Guest, sessionExpired = expired, downloads = dl, limitMb = s.storageLimitMb)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionUi())
+    }.combine(auth.sessionChecking) { d, checking -> d.copy(checking = checking && d.guest) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionUi())
 
     init {
         viewModelScope.launch {

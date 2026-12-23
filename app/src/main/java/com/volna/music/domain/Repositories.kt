@@ -33,6 +33,9 @@ interface AuthRepository {
      */
     val sessionExpiredNotice: StateFlow<Boolean> get() = sessionExpired
 
+    /** true, пока при запуске сохранённый вход проверяется и восстанавливается: это ещё не «гость». */
+    val sessionChecking: StateFlow<Boolean> get() = NEVER_EXPIRED
+
     /** Дождаться восстановления сохранённой сессии (читается асинхронно при старте). */
     suspend fun awaitRestored() {}
 

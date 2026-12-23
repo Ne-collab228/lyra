@@ -57,6 +57,7 @@ fun Sidebar(
 ) {
     val auth = LocalServiceRegistry.current.get<AuthRepository>()
     val authState by auth.state.collectAsStateWithLifecycle()
+    val checking by auth.sessionChecking.collectAsStateWithLifecycle()
     Column(
         modifier.width(232.dp).fillMaxHeight().background(if (MaterialTheme.volna.isDark) Color.Black.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 16.dp),
     ) {
@@ -88,7 +89,7 @@ fun Sidebar(
                     }
                     AuthState.Guest -> {
                         Text("Войти в аккаунт", style = MaterialTheme.typography.titleSmall)
-                        Text("Вы гость", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (checking) "Проверяю вход…" else "Вы гость", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

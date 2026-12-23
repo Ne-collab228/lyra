@@ -79,7 +79,8 @@ fun setTitleBarTheme(window: java.awt.Window, dark: Boolean, backgroundArgb: Int
 fun cleanupLoginLeftovers(dataDir: Path, log: (String) -> Unit) {
     val slots = ProfileSlots(dataDir, log)
     if (java.nio.file.Files.exists(slots.root)) {
-        slots.active()?.let { slots.killProcesses(slots.dir(it.slot)) }
+        val active = slots.active()
+        (if (active != null) listOf(active.slot) else listOf("p1", "p2")).forEach { slots.killProcesses(slots.dir(it)) }
         slots.removeUnused()
     }
     val dir = dataDir.resolve("login-profile")

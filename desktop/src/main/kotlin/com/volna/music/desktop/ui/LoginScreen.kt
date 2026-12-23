@@ -69,11 +69,8 @@ fun LoginScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
 
     suspend fun finish(cookie: String, fromBrowser: Boolean = false) {
         try {
-            kotlinx.coroutines.withContext(Dispatchers.IO) {
-                auth.completeLogin(cookie)
-                // профиль этого входа сохраняется; при входе другим способом прежний профиль больше не нужен
-                if (fromBrowser) keeper.adopt() else keeper.forget()
-            }
+            // профиль этого входа сохраняется; при входе другим способом прежний профиль больше не нужен
+            keeper.acceptLogin(fromBrowser) { auth.completeLogin(cookie) }
             coordinator.message("Вы вошли в аккаунт")
             onDone()
         } catch (e: kotlinx.coroutines.CancellationException) {

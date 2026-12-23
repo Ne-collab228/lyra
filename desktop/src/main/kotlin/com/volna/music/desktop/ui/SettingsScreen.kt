@@ -64,6 +64,7 @@ fun DesktopSettingsScreen() {
     val vm: SettingsViewModel = hiltViewModel()
     val statsVm: StatsSettingsViewModel = hiltViewModel()
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val checking by container.auth.sessionChecking.collectAsStateWithLifecycle()
     val s = ui.settings
     val nav = LocalNavigator.current
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -79,13 +80,13 @@ fun DesktopSettingsScreen() {
             Group("Аккаунт") {
                 when (val a = ui.auth) {
                     is AuthState.LoggedIn -> {
-                        val kept = remember(a) { container.sessionKeeper.ownsCookies() }
+                        val kept = remember(a) { container.sessionKeeper.hasProfile() }
                         val note = "Lyra хранит отдельный профиль браузера, чтобы вход держался. «Выйти» его удаляет".takeIf { kept }
                         Row2("Вы вошли как ${a.account.name}", listOfNotNull(a.account.email, note).joinToString("\n").ifEmpty { null }) {
                             OutlinedButton(onClick = { dialog = "logout" }) { Text("Выйти") }
                         }
                     }
-                    AuthState.Guest -> Row2(
+                    AuthState.Guest -> if (checking) Row2("Проверяю вход…", "Это может занять до полутора минут") {} else Row2(
                         if (ui.sessionExpired) "Сеанс истёк" else "Вы гость",
                         if (ui.sessionExpired) "Войдите заново, чтобы вернуть рекомендации и библиотеку" else "Войдите, чтобы слушать рекомендации, лайки и плейлисты",
                     ) {

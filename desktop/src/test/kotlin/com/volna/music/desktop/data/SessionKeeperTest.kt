@@ -6,6 +6,9 @@ import com.volna.music.desktop.platform.KeptBrowser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -35,7 +38,9 @@ class SessionKeeperTest {
         override fun hasProfile() = profile
         override suspend fun refresh(): BrowserRefresh { launches++; return result() }
         override fun lastRefreshAt() = last
-        override fun markRefreshed(at: Long) { last = at }
+        @Volatile var expires: Long? = null
+        override fun cookieExpiresAt() = expires
+        override fun markRefreshed(at: Long, cookieExpiresAt: Long?) { last = at; expires = cookieExpiresAt }
         override suspend fun adopt(): Boolean { val had = pending; pending = false; if (had) { profile = true; last = null }; return had }
         override suspend fun discardPending() { if (pending) discarded++; pending = false }
         override suspend fun forget() { forgotten++; profile = false }
@@ -49,9 +54,10 @@ class SessionKeeperTest {
     private var answer = CookieRefresh.APPLIED
     private var kept = true
     private var saved = true
+    @Volatile private var lost = false
     @Volatile private var now = 1_000_000L
     private val keeper = SessionKeeper(browser, scope, { logs += it }, clock = { now }).also {
-        it.attach(SessionKeeper.Target({ c -> if (answer == CookieRefresh.APPLIED) applied += c; answer }, { kept }, { saved }))
+        it.attach(SessionKeeper.Target({ c -> if (answer == CookieRefresh.APPLIED) applied += c; answer }, { kept }, { saved }, { lost }))
     }
 
     @After fun tearDown() { scope.cancel() }
@@ -201,6 +207,77 @@ class SessionKeeperTest {
         assertEquals(1, browser.launches)
         assertTrue(applied.isEmpty())
         assertEquals("профиль при закрытии не удаляется", 0, browser.forgotten)
+    }
+
+    @Test(timeout = 60_000) fun shortCookieTermDoesNotChangeSchedule() = runBlocking {
+        browser.result = { BrowserRefresh.Cookies("SAPISID=$SECRET", now + 2 * MIN) }
+        keeper.tick()
+        repeat(19) { now += MIN; keeper.tick() }
+        assertEquals(1, browser.launches)
+        now += MIN; keeper.tick()
+        assertEquals(2, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun lostSessionIsRefreshedAtOnceWithPausesAndLimit() = runBlocking {
+        browser.last = now
+        keeper.tick()
+        assertEquals(0, browser.launches)
+        lost = true
+        answer = CookieRefresh.REJECTED
+        keeper.tick()
+        assertEquals(1, browser.launches)
+        keeper.tick()
+        assertEquals("пауза после неудачи действует", 1, browser.launches)
+        repeat(200) { now += MIN; keeper.tick() }
+        assertEquals(SessionKeeper.GIVE_UP_AFTER, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun networkComingBackShortensPause() = runBlocking {
+        browser.result = { BrowserRefresh.Failed("page_not_opened") }
+        repeat(10) { keeper.tick(); now += MIN } // попытки на 0, 1, 3 и 8 минуте; следующая только на 23
+        assertEquals(4, browser.launches)
+        keeper.networkRestored()
+        assertEquals(5, browser.launches)
+        keeper.networkRestored()
+        assertEquals("не чаще раза в минуту", 5, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun profileStopsOwningCookiesAfterThreeRefusals() = runBlocking {
+        assertTrue(keeper.ownsCookies())
+        browser.result = { BrowserRefresh.SignedOut }
+        repeat(100) { keeper.tick(); now += MIN }
+        assertFalse(keeper.ownsCookies())
+        assertTrue(keeper.hasProfile())
+        browser.pending = true
+        keeper.adopt()
+        assertTrue(keeper.ownsCookies())
+    }
+
+    @Test(timeout = 60_000) fun leavingLoginScreenDoesNotDropTheNewProfile() = runBlocking {
+        val completing = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        browser.profile = false
+        browser.pending = true
+        keeper.beginLogin()
+        val screen = launch(Dispatchers.Default) {
+            try { keeper.acceptLogin(fromBrowser = true) { completing.complete(Unit); finish.await() } }
+            finally { withContext(NonCancellable) { keeper.discardPending() } }
+        }
+        completing.await()
+        screen.cancel()
+        finish.complete(Unit)
+        screen.join()
+        assertTrue(browser.profile)
+        assertEquals(0, browser.discarded)
+    }
+
+    @Test(timeout = 60_000) fun freshnessForJournal() = runBlocking {
+        browser.result = { BrowserRefresh.Cookies("SAPISID=$SECRET", now + 10 * MIN) }
+        keeper.tick()
+        now += 12 * MIN
+        assertEquals("cookie из профиля обновлялись 12 мин назад; PSIDRTS истёк 120 с назад", keeper.freshness())
+        browser.profile = false
+        assertEquals(null, keeper.freshness())
     }
 
     @Test(timeout = 60_000) fun journalHasNoSecrets() = runBlocking {

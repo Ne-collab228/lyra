@@ -127,7 +127,7 @@ class AppContainer(
                 context, http, json, SessionStore(File(AppPaths.filesDir, "volna_session.bin"), SecretStoreBox(secrets), json),
                 browser = sessionKeeper,
             )
-            sessionKeeper.attach(SessionKeeper.Target(repo::applyBrowserCookies, repo::hasKeptSession, repo::hasSavedSession))
+            sessionKeeper.attach(SessionKeeper.Target(repo::applyBrowserCookies, repo::hasKeptSession, repo::hasSavedSession, { repo.sessionExpired.value }))
             repo
         }
         bind<AuthRepository> { get<AuthRepositoryImpl>() }
@@ -237,7 +237,7 @@ class AppContainer(
         // потеря входа и повторный вход (на Android это делает AppSession)
         registry.get<com.volna.music.ui.navigation.AccountWatcher>().start()
         auth // создать репозиторий: он подключается к удержанию входа
-        sessionKeeper.start()
+        sessionKeeper.start(registry.get<NetworkMonitor>().isOnline)
         val prefs = DesktopPrefs(context)
         audio.setNormalization(prefs.normalize)
         prefs.output?.let { runCatching { audio.selectOutput(it) } }

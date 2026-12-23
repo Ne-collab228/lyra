@@ -188,6 +188,35 @@ class BrowserCookiesTest {
         assertTrue(waitFor { stored()?.let { it.expiredAt == null && it.cookies == fresh } == true })
     }
 
+    @Test(timeout = 60_000) fun slowBrowserDoesNotBlockChecksOfAnotherAccount() = runBlocking {
+        val r = repo()
+        r.awaitRestored()
+        server = { cookie -> 200 to accounts(cookiesOk = "fresh-ts" in cookie) }
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        browser.onRevive = { entered.complete(Unit); release.await(); false }
+        val first = async(Dispatchers.Default) { r.verifyAndReportExpired(r.sessionKey) }
+        withTimeout(5_000) { entered.await() }
+        r.selectAccount(com.volna.music.domain.model.Account("B"))
+        server = { 200 to accounts(cookiesOk = true) }
+        withTimeout(5_000) { r.verifyAndReportExpired(r.sessionKey) }
+        release.complete(Unit)
+        first.await()
+        assertTrue(r.state.value is AuthState.LoggedIn)
+    }
+
+    @Test(timeout = 60_000) fun startShowsCheckingWhileBrowserIsAsked() = runBlocking {
+        server = { cookie -> 200 to accounts(cookiesOk = "fresh-ts" in cookie) }
+        val release = CountDownLatch(1)
+        browser.onRevive = { release.await(10, TimeUnit.SECONDS); false }
+        val r = repo(StoredSession(old, visitorData = "vd", account = account, expiredAt = 5))
+        r.awaitRestored()
+        assertTrue(waitFor { browser.revived == 1 })
+        assertTrue(r.sessionChecking.value)
+        release.countDown()
+        assertTrue(waitFor { !r.sessionChecking.value && r.sessionExpired.value })
+    }
+
     @Test(timeout = 60_000) fun expiredSessionFromFileIsRevivedAtStartWithoutNotice() = runBlocking {
         server = { cookie -> 200 to accounts(cookiesOk = "fresh-ts" in cookie) }
         lateinit var r: AuthRepositoryImpl

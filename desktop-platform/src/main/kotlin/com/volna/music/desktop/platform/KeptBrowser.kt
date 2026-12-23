@@ -31,7 +31,7 @@ import java.util.Properties
 /** Что вернуло скрытое обновление сохранённого профиля. */
 sealed interface BrowserRefresh {
     /** Свежий заголовок Cookie; страница подтвердила вход. */
-    class Cookies(val cookieHeader: String) : BrowserRefresh
+    class Cookies(val cookieHeader: String, /** Срок самой короткой cookie *PSIDRTS, мс (для журнала). */ val shortLivedExpiresAt: Long? = null) : BrowserRefresh
     /** Браузер в этом профиле больше не вошёл. */
     data object SignedOut : BrowserRefresh
     /** Узнать не удалось (сеть, браузер не запустился и т. п.). [reason] — короткий код для журнала, без данных. */
@@ -48,7 +48,9 @@ interface KeptBrowser {
     suspend fun refresh(): BrowserRefresh
     /** Когда cookie из профиля в последний раз приняты (мс); null — неизвестно. */
     fun lastRefreshAt(): Long?
-    fun markRefreshed(at: Long)
+    /** Срок самой короткой cookie *PSIDRTS на тот момент (мс); null — неизвестен. Только для журнала. */
+    fun cookieExpiresAt(): Long?
+    fun markRefreshed(at: Long, cookieExpiresAt: Long?)
     /** Профиль только что выполненного входа становится основным, прежний удаляется. false — такого профиля нет. */
     suspend fun adopt(): Boolean
     /** Вход не принят приложением: удалить его профиль. Основной не трогается. */
@@ -74,7 +76,7 @@ internal val HIDDEN_ARGS = listOf(
     "--blink-settings=imagesEnabled=false", "--disable-gpu",
 )
 
-internal data class KeptState(val slot: String, val browser: Path, val refreshedAt: Long?)
+internal data class KeptState(val slot: String, val browser: Path, val refreshedAt: Long?, val expiresAt: Long? = null)
 
 /**
  * Папка `browser` внутри данных Lyra: два места под профиль (`p1`, `p2`) и файл `state.properties`, называющий основной.
@@ -92,12 +94,15 @@ internal class ProfileSlots(dataDir: Path, private val log: (String) -> Unit) {
 
     @Synchronized fun active(): KeptState? {
         val p = Properties()
-        try { Files.newBufferedReader(file).use { p.load(it) } } catch (_: IOException) { return null }
+        try { Files.newBufferedReader(file).use { p.load(it) } } catch (_: IOException) { return null } catch (_: IllegalArgumentException) { return null }
         val slot = p.getProperty("slot")?.takeIf { it in slots } ?: return null
         val browser = p.getProperty("browser")?.let { runCatching { Path.of(it) }.getOrNull() } ?: return null
         if (!Files.isDirectory(dir(slot))) return null
-        return KeptState(slot, browser, p.getProperty("refreshedAt")?.toLongOrNull())
+        return KeptState(slot, browser, p.getProperty("refreshedAt")?.toLongOrNull(), p.getProperty("expiresAt")?.toLongOrNull())
     }
+
+    /** Файл состояния есть, но прочитать его не удалось: какой профиль основной, неизвестно. */
+    fun unreadable(): Boolean = Files.exists(file) && active() == null
 
     @Synchronized fun write(state: KeptState) {
         Files.createDirectories(root)
@@ -105,6 +110,7 @@ internal class ProfileSlots(dataDir: Path, private val log: (String) -> Unit) {
         p.setProperty("slot", state.slot)
         p.setProperty("browser", state.browser.toString())
         state.refreshedAt?.let { p.setProperty("refreshedAt", it.toString()) }
+        state.expiresAt?.let { p.setProperty("expiresAt", it.toString()) }
         val tmp = Files.createTempFile(root, "state", ".tmp")
         try {
             Files.newBufferedWriter(tmp).use { p.store(it, null) }
@@ -118,12 +124,15 @@ internal class ProfileSlots(dataDir: Path, private val log: (String) -> Unit) {
     fun freeSlot(): Path {
         Files.createDirectories(root)
         restrictToCurrentUser(root, log)
+        // основной неизвестен: свободное место, а если заняты оба — то, что дольше не менялось
+        if (unreadable()) return slots.map { dir(it) }.minBy { if (Files.exists(it)) it.toFile().lastModified() else 0L }
         val used = active()?.slot
         return dir(slots.first { it != used })
     }
 
     /** Убрать всё, кроме основного профиля: процессы этих профилей завершаются, папки удаляются. */
     fun removeUnused() {
+        if (unreadable()) return log("состояние профилей не читается, профили не трогаю")
         val keep = active()?.slot
         slots.filter { it != keep }.forEach { deleteProfile(dir(it)) }
     }
@@ -187,12 +196,22 @@ internal fun pruneProfile(dir: Path, limitBytes: Long): Boolean {
     return true
 }
 
+/** Ближайший срок cookie *PSIDRTS, применимых к [host], мс; null — таких нет или они сессионные. */
+internal fun shortLivedExpiry(cookies: List<BrowserCookie>, host: String): Long? = cookies.filter { c ->
+    val d = c.domain.trimStart('.').lowercase()
+    c.name.endsWith("PSIDRTS") && (host == d || host.endsWith(".$d"))
+}.mapNotNull { it.expires }.minOrNull()?.times(1_000)
+
 private val JOURNAL_NAMES = Regex("(__Secure-[13])?(PSID|PSIDTS|PSIDRTS|PSIDCC|PAPISID)|SID|SAPISID|SIDCC|LOGIN_INFO")
 
 internal class KeptEdge(private val slots: ProfileSlots, private val log: (String) -> Unit, private val cfg: LoginConfig) : KeptBrowser {
     /** Все действия с профилями по одному. */
     private val gate = Mutex()
-    private class Running(val dir: Path) { @Volatile var process: Process? = null; @Volatile var cdp: CdpClient? = null }
+    private class Running(val dir: Path) {
+        @Volatile var process: Process? = null
+        @Volatile var cdp: CdpClient? = null
+        @Volatile var job: KillOnCloseJob? = null
+    }
     @Volatile private var running: Running? = null
     @Volatile private var stopped = false
 
@@ -200,9 +219,11 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
 
     override fun lastRefreshAt(): Long? = slots.active()?.refreshedAt
 
-    override fun markRefreshed(at: Long) {
+    override fun cookieExpiresAt(): Long? = slots.active()?.expiresAt
+
+    override fun markRefreshed(at: Long, cookieExpiresAt: Long?) {
         val s = slots.active() ?: return
-        runCatching { slots.write(s.copy(refreshedAt = at)) }.onFailure { log("отметка об обновлении не записана: ${it.javaClass.simpleName}") }
+        runCatching { slots.write(s.copy(refreshedAt = at, expiresAt = cookieExpiresAt)) }.onFailure { log("отметка об обновлении не записана: ${it.javaClass.simpleName}") }
     }
 
     override suspend fun adopt(): Boolean = withContext(Dispatchers.IO) {
@@ -226,7 +247,7 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
 
     override suspend fun forget() = withContext(Dispatchers.IO) {
         // профиль всё равно удаляется: идущий запуск не закрываем вежливо, а обрываем, чтобы не ждать
-        running?.let { r -> slots.killProcesses(r.dir); r.process?.destroyForcibly() }
+        running?.let { r -> r.job?.close(); slots.killProcesses(r.dir); r.process?.destroyForcibly() }
         gate.withLock {
             val had = Files.exists(slots.root)
             slots.removeAll()
@@ -250,6 +271,7 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
         all += presence.processes()
         r.process?.takeIf { it.isAlive }?.let { all += it.toHandle(); all += it.descendants().toList() }
         all.forEach { runCatching { it.destroyForcibly() } }
+        r.job?.close()
     }
 
     override suspend fun refresh(): BrowserRefresh = withContext(Dispatchers.IO) {
@@ -306,11 +328,13 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
         collect()
         run.cdp?.let { c -> runCatching { c.call("Browser.close", timeoutMs = 2_000) }; c.close() }
         run.cdp = null
-        if (waitFree(presence, all, 10_000)) return
-        log("скрытый браузер не закрылся сам, завершаю процессы этого профиля")
-        collect()
-        all.forEach { runCatching { it.destroyForcibly() } }
-        waitFree(presence, all, 5_000)
+        if (!waitFree(presence, all, 10_000)) {
+            log("скрытый браузер не закрылся сам, завершаю процессы этого профиля")
+            collect()
+            all.forEach { runCatching { it.destroyForcibly() } }
+            waitFree(presence, all, 5_000)
+        }
+        run.job?.close()
     }
 
     private suspend fun open(browser: Path, run: Running): BrowserRefresh {
@@ -326,7 +350,10 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
         builder.environment().putAll(cfg.environment)
         if (cfg.preventCompatRelaunch) builder.environment().keys.removeIf { it.equals("__COMPAT_LAYER", ignoreCase = true) }
         if (stopped) return BrowserRefresh.Failed("closing")
-        run.process = try { builder.start() } catch (_: IOException) { return BrowserRefresh.Failed("launch_failed") }
+        val started = try { builder.start() } catch (_: IOException) { return BrowserRefresh.Failed("launch_failed") }
+        run.process = started
+        // скрытый браузер не переживает Lyra, даже если её завершили принудительно
+        run.job = KillOnCloseJob.attach(started, log)
 
         val portDeadline = System.nanoTime() + cfg.portWaitMs * 1_000_000
         var ws: String? = null
@@ -369,26 +396,38 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
             return false
         }
 
+        /** Значения привязанных cookie: только для сравнения «обновились ли», никуда не пишутся. */
+        suspend fun bound() = call("Storage.getCookies").cookies()
+            .filter { it.name.endsWith("PSIDTS") || it.name.endsWith("PSIDRTS") }
+            .associate { "${it.name}@${it.domain}" to it.value }
+
+        suspend fun loggedInNow() =
+            evaluate("window.ytcfg && ytcfg.get && typeof ytcfg.get('LOGGED_IN') === 'boolean' ? ytcfg.get('LOGGED_IN') : null")
+                ?.takeIf { it !is JsonNull }?.booleanOrNull
+
+        val before = bound()
         val nav = call("Page.navigate", args("url" to cfg.homeUrl), session, cfg.pageWaitMs)
         if (nav["errorText"] != null) return BrowserRefresh.Failed("page_not_opened")
         if (!awaitDocument()) return BrowserRefresh.Failed("page_timeout")
         delay(cfg.pageSettleMs)
-        // перезагрузка мимо кэша и service worker: признак входа берётся из свежего ответа сервера
-        evaluate("window.__lyraOld = true")
-        call("Page.reload", args("ignoreCache" to true), session, cfg.pageWaitMs)
-        if (!awaitDocument()) return BrowserRefresh.Failed("page_timeout")
-        delay(cfg.pageSettleMs)
+        // вторая загрузка нужна, только если cookie не обновились или вход не подтверждён: тогда мимо кэша и
+        // service worker, чтобы признак входа был из свежего ответа сервера
+        if (loggedInNow() != true || bound().none { (name, value) -> before[name] != value }) {
+            evaluate("window.__lyraOld = true")
+            call("Page.reload", args("ignoreCache" to true), session, cfg.pageWaitMs)
+            if (!awaitDocument()) return BrowserRefresh.Failed("page_timeout")
+            delay(cfg.pageSettleMs)
+        }
 
         val host = evaluate("location.hostname")?.contentOrNull
-        val loggedIn = evaluate("window.ytcfg && ytcfg.get && typeof ytcfg.get('LOGGED_IN') === 'boolean' ? ytcfg.get('LOGGED_IN') : null")
-            ?.takeIf { it !is JsonNull }?.booleanOrNull
+        val loggedIn = loggedInNow()
         val cookies = call("Storage.getCookies").cookies()
         val header = buildCookieHeader(cookies, cfg.cookieHost)
         log("куки профиля: " + describeCookies(cookies.filter { JOURNAL_NAMES.matches(it.name) }, cfg.cookieHost).ifEmpty { "нет" })
         log(describeSessionBinding(run.dir))
         return when {
             host == "accounts.google.com" || (host == cfg.cookieHost && loggedIn == false) || header == null -> BrowserRefresh.SignedOut
-            host == cfg.cookieHost && loggedIn == true -> BrowserRefresh.Cookies(header)
+            host == cfg.cookieHost && loggedIn == true -> BrowserRefresh.Cookies(header, shortLivedExpiry(cookies, cfg.cookieHost))
             else -> BrowserRefresh.Failed("unknown_page")
         }
     }

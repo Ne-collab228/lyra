@@ -4,7 +4,7 @@
 ;
 ; Тихая установка:     Lyra-Setup-X.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="C:\Папка" [/TASKS=desktopicon]
 ; Для всех пользователей: /ALLUSERS (нужны права администратора)
-; Тихое удаление:      unins000.exe /VERYSILENT /SUPPRESSMSGBOXES [/REMOVEUSERDATA=1]  (без ключа данные пользователя остаются)
+; Тихое удаление:      unins000.exe /VERYSILENT /SUPPRESSMSGBOXES [/REMOVEUSERDATA=1]  (без ключа данные пользователя остаются, кроме профиля браузера Lyra)
 ; Нужна 64-битная Windows 10 версии 2004 (сборка 19041) или новее, в том числе Windows 11; на более старых — понятный отказ.
 
 #ifndef AppVersion
@@ -77,8 +77,8 @@ russian.WindowsTooOld=Для Lyra нужна 64-битная Windows 10 верс
 english.WindowsTooOld=Lyra requires 64-bit Windows 10 version 2004 (build 19041) or later, or Windows 11. Please update Windows. Setup will now exit.
 russian.DirIsUserData=Эта папка предназначена для данных Lyra (%LOCALAPPDATA%\Lyra). Выберите другую папку для программы.
 english.DirIsUserData=This folder is used for Lyra user data (%LOCALAPPDATA%\Lyra). Please choose another folder for the program.
-russian.RemoveUserData=Удалить также данные пользователя: настройки, кэш, журналы и сохранённый вход в аккаунт (%LOCALAPPDATA%\Lyra)?%n%nЕсли нажать «Нет», они сохранятся для следующей установки.
-english.RemoveUserData=Also remove user data: settings, cache, logs and the saved account sign-in (%LOCALAPPDATA%\Lyra)?%n%nIf you choose No, they are kept for the next installation.
+russian.RemoveUserData=Удалить также данные пользователя: настройки, кэш, журналы и сохранённый вход в аккаунт (%LOCALAPPDATA%\Lyra)?%n%nЕсли нажать «Нет», они сохранятся для следующей установки. Отдельный профиль браузера Lyra удаляется в любом случае.
+english.RemoveUserData=Also remove user data: settings, cache, logs and the saved account sign-in (%LOCALAPPDATA%\Lyra)?%n%nIf you choose No, they are kept for the next installation. The separate Lyra browser profile is removed in any case.
 
 russian.DirNotAnsi=В пути «%1» есть символы, которых нет в кодовой странице этой Windows (%2). Лаунчер Java не запускается из такой папки. Выберите другую папку, например C:\Lyra.
 english.DirNotAnsi=The path "%1" contains characters that the code page of this Windows (%2) cannot represent. The Java launcher cannot start from such a folder. Please choose another folder, for example C:\Lyra.
@@ -351,6 +351,13 @@ var
   Remove: Boolean;
 begin
   if CurUninstallStep <> usPostUninstall then Exit;
+  { Профили браузера с входом в Google удаляются всегда, до вопроса и при тихом удалении: без программы они никому
+    не нужны, а доступ к аккаунту в них полный. При обновлении этот код не выполняется: установка поверх деинсталлятор
+    не запускает. }
+  if DirExists(UserDataDir + '\browser') then
+    DelTree(UserDataDir + '\browser', True, True, True);
+  if DirExists(UserDataDir + '\login-profile') then
+    DelTree(UserDataDir + '\login-profile', True, True, True);
   if UninstallSilent then
     Remove := ExpandConstant('{param:REMOVEUSERDATA|0}') = '1'
   else

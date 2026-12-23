@@ -52,6 +52,41 @@ class ProfileSlotsTest {
         assertFalse(Files.exists(slots.root))
     }
 
+    @Test(timeout = 240_000) fun unreadableStateDeletesNoProfile() {
+        fill(slots.dir("p1")); fill(slots.dir("p2"))
+        Files.writeString(slots.root.resolve("state.properties"), "мусор")
+        assertTrue(slots.unreadable())
+        cleanupLoginLeftovers(dir) {}
+        assertTrue(Files.exists(slots.dir("p1").resolve("x")) && Files.exists(slots.dir("p2").resolve("x")))
+        slots.removeAll()
+        assertFalse(Files.exists(slots.root))
+    }
+
+    @Test(timeout = 240_000) fun shortestCookieTermIsTaken() {
+        val c = listOf(
+            BrowserCookie("__Secure-1PSIDRTS", "v", ".youtube.com", "/", 200),
+            BrowserCookie("__Secure-3PSIDRTS", "v", ".youtube.com", "/", 100),
+            BrowserCookie("__Secure-1PSIDRTS", "v", ".google.com", "/", 50),
+            BrowserCookie("__Secure-1PSIDTS", "v", ".youtube.com", "/", 10),
+        )
+        assertEquals(100_000L, shortLivedExpiry(c, "music.youtube.com"))
+        assertNull(shortLivedExpiry(c.takeLast(1), "music.youtube.com"))
+    }
+
+    @Test(timeout = 240_000) fun closingJobKillsTheProcess() {
+        assumeTrue(isWindows())
+        val p = ProcessBuilder("ping", "-n", "60", "127.0.0.1").redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+        try {
+            val job = KillOnCloseJob.attach(p) { println(it) }
+            assertNotNull(job)
+            assertTrue(p.isAlive)
+            job!!.close()
+            assertTrue(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            p.destroyForcibly()
+        }
+    }
+
     @Test(timeout = 240_000) fun onlyCachesArePruned() {
         val p = dir.resolve("profile")
         fill(p.resolve("Default/Cache")); fill(p.resolve("Default/Network"))
@@ -72,6 +107,7 @@ class KeptEdgeHeadlessTest {
     private lateinit var dataDir: Path
     private val logs = CopyOnWriteArrayList<String>()
     private val rotation = AtomicInteger()
+    private val homeHits = AtomicInteger()
     private val signedOut = AtomicBoolean()
     private val hang = AtomicBoolean()
 
@@ -86,6 +122,7 @@ class KeptEdgeHeadlessTest {
             ex.sendResponseHeaders(200, 0); ex.responseBody.use { it.write("ok".toByteArray()) }
         }
         server.createContext("/home") { ex ->
+            homeHits.incrementAndGet()
             if (hang.get()) Thread.sleep(30_000)
             val signed = !signedOut.get() && "SAPISID=sapisid-secret" in ex.requestHeaders.getFirst("Cookie").orEmpty()
             if (signed) ex.responseHeaders.add("Set-Cookie", "PSIDTS=rot-${rotation.incrementAndGet()}; Path=/; Max-Age=3600")
@@ -132,12 +169,14 @@ class KeptEdgeHeadlessTest {
 
         repeat(2) {
             val before = rotation.get()
+            val hits = homeHits.get()
             val r = withTimeout(90_000) { kept.refresh() }
             assertTrue("$r", r is BrowserRefresh.Cookies)
             val header = (r as BrowserRefresh.Cookies).cookieHeader
             assertTrue("cookie из сохранённого профиля", "SAPISID=sapisid-secret" in header)
             assertTrue("значение обновлено браузером", rotation.get() > before && "PSIDTS=rot-${rotation.get()}" in header)
             assertEquals("скрытый браузер закрыт", 0L, leftProcesses())
+            assertEquals("cookie обновились с первой загрузки: второй не нужно", 1, homeHits.get() - hits)
         }
         assertTrue("профиль остаётся", Files.isDirectory(profile))
 
@@ -153,7 +192,9 @@ class KeptEdgeHeadlessTest {
         println("размер профиля: ${profile.toFile().walkBottomUp().filter { it.isFile }.sumOf { it.length() } / 1024} КБ")
 
         signedOut.set(true)
+        val loads = homeHits.get()
         assertEquals(BrowserRefresh.SignedOut, withTimeout(90_000) { kept.refresh() })
+        assertEquals("без обновления cookie — вторая загрузка мимо кэша", 2, homeHits.get() - loads)
 
         // выход: всё удаляется
         kept.forget()
