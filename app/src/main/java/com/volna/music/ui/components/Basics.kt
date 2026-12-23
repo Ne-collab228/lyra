@@ -106,13 +106,15 @@ fun Throwable.userMessage(): String = when (this) {
 
 fun Modifier.shimmer(): Modifier = composed {
     val motion = com.volna.music.ui.theme.LocalMotionEnabled.current
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val running by transition.animateFloat(
-        initialValue = -1f, targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmerX",
-    )
-    val progress = if (motion) running else 0.5f
+    // desktop, «меньше нагрузки»: ровный блок без бегущего блика, кадры не запрашиваются
+    val progress = if (motion && !DesktopMotion.still) {
+        val running by rememberInfiniteTransition(label = "shimmer").animateFloat(
+            initialValue = -1f, targetValue = 2f,
+            animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+            label = "shimmerX",
+        )
+        running
+    } else 0.5f
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     val highlight = MaterialTheme.colorScheme.surfaceContainerHighest
     drawBehind {

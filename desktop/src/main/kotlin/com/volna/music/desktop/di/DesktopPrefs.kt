@@ -33,10 +33,15 @@ class DesktopPrefs(context: Context) {
         get() = store.data.closeToTray
         set(v) = store.update { it.copy(closeToTray = v) }
 
+    /** «Меньше нагрузки на компьютер»: auto, on или off (см. LowPowerMode). */
+    var lowPower: String
+        get() = store.data.lowPower
+        set(v) = store.update { it.copy(lowPower = v) }
+
     fun flush() = store.flush()
 
     @Serializable
-    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100, val closeToTray: Boolean = false)
+    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100, val closeToTray: Boolean = false, val lowPower: String = "auto")
 
     internal class Store private constructor(private val file: File, private val log: (String) -> Unit, private val delayMs: Long) {
         @Volatile var data: Data = SafeFiles.readParsed(file, log) { Json { ignoreUnknownKeys = true }.decodeFromString(Data.serializer(), it) } ?: Data()

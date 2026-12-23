@@ -85,6 +85,19 @@ fun rememberAppStarted(): Boolean {
  */
 object DesktopMotion {
     var fps by mutableStateOf(30)
+
+    /** «Меньше нагрузки»: фоновые картинки стоят неподвижным кадром, бегущие строки и мерцание загрузки выключены. */
+    var still by mutableStateOf(false)
+}
+
+/**
+ * Пауза до следующей отметки общего такта декоративных анимаций. Отметки общие для всех часов, поэтому независимые
+ * анимации просят один и тот же кадр, а не каждая свой. 2 мс — допуск на таймер, проснувшийся чуть раньше отметки.
+ */
+fun decorativeDelayMs(nowNanos: Long, fps: Int): Long {
+    val period = 1_000_000_000L / fps.coerceIn(1, 60)
+    val next = (Math.floorDiv(nowNanos + 2_000_000L, period) + 1) * period
+    return (next - nowNanos + 999_999) / 1_000_000
 }
 
 /**
@@ -105,7 +118,7 @@ fun rememberThrottledClock(run: Boolean): State<Float> {
                     last = now
                 }
             }
-            kotlinx.coroutines.delay((1000L / DesktopMotion.fps.coerceIn(1, 60) - 8L).coerceAtLeast(1L))
+            kotlinx.coroutines.delay(decorativeDelayMs(System.nanoTime(), DesktopMotion.fps))
         }
     }
     return t
@@ -122,8 +135,8 @@ fun rememberLivePhase(playing: Boolean): State<Float> {
     // В фоне часы не создаются вовсе: ни кадров, ни перерисовки (фаза просто стоит).
     val desktop = com.volna.music.ui.LocalDesktopUi.current
     val clock: State<Float> = if (desktop) {
-        // desktop: без музыки фаза стоит (ноль кадров), с музыкой идёт не быстрее 30 к/с
-        rememberThrottledClock(started && playing)
+        // desktop: без музыки фаза стоит (ноль кадров), с музыкой идёт не быстрее 30 к/с; «меньше нагрузки» — стоит всегда
+        rememberThrottledClock(started && playing && !DesktopMotion.still)
     } else if (started) {
         rememberInfiniteTransition(label = "liveClock").animateFloat(
             0f, 3600f, infiniteRepeatable(tween(3_600_000, easing = LinearEasing), RepeatMode.Restart), label = "liveClockT",

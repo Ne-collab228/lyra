@@ -1,6 +1,7 @@
 package com.volna.music.desktop
 
 import com.volna.music.desktop.log.AppLog
+import com.volna.music.desktop.platform.primaryAdapterName
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -21,6 +22,7 @@ object RenderMode {
     const val PROBE_KEY = "--render-probe"
     /** Переменная окружения пробы: из неё новая проба не запускается никогда. */
     private const val PROBE_ENV = "LYRA_RENDER_PROBE"
+    internal const val PROBE_VSYNC_ENV = "LYRA_RENDER_PROBE_VSYNC"
     private const val PROBE_TIMEOUT_S = 40L
 
     private val pending: Path get() = AppPaths.dataDir.resolve("render.pending")
@@ -67,6 +69,87 @@ object RenderMode {
         probeProcess?.let { kill(it) }
     }
 
+    /**
+     * Нужен ли обход зависания драйвера AMD: вертикальная синхронизация выключена, частоту кадров держит
+     * [com.volna.music.desktop.ui.FramePacer]. Решается в [configureRendering]; на остальных картах — false.
+     */
+    var frameLimiter = false
+        private set
+
+    /**
+     * Вызывать до создания окна (Skiko читает настройку один раз). Только AMD и Direct3D: выключает вертикальную
+     * синхронизацию Skiko. С ней на AMD Radeon с Direct3D 12 поток видеодрайвера amdxc64 занимал целое ядро, пока
+     * интерфейс стоял на месте или рисовал редко. На других картах и при программном рисовании ничего не меняется.
+     * Явно заданное свойство -Dskiko.vsync.enabled (любое значение) отключает весь обход, вместе с ограничителем кадров.
+     */
+    fun configureRendering() {
+        frameLimiter = wantsFrameLimiter(
+            windows = System.getProperty("os.name").orEmpty().startsWith("Windows"),
+            vsyncProperty = System.getProperty("skiko.vsync.enabled"),
+            renderApi = System.getProperty("skiko.renderApi") ?: System.getenv("SKIKO_RENDER_API"),
+        ) { amdRendering(gpu, primaryAdapterName(), cachedAdapter(adapterFile, gpu)) }
+        if (frameLimiter) System.setProperty("skiko.vsync.enabled", "false")
+    }
+
+    internal fun wantsFrameLimiter(windows: Boolean, vsyncProperty: String?, renderApi: String?, amd: () -> Boolean): Boolean =
+        windows && vsyncProperty == null && (renderApi.isNullOrBlank() || renderApi.startsWith("DIRECT", ignoreCase = true)) && amd()
+
+    internal fun isAmdAdapter(name: String): Boolean = Regex("""\b(AMD|ATI|Radeon)\b""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+
+    /**
+     * На AMD ли будет рисовать Skiko. [lastUsed] — карта, на которой он рисовал в прошлый раз (точнее всего); без неё
+     * решают имена из [sig], а если настоящих карт несколько и AMD лишь часть из них — карта основного экрана [primary].
+     * Удалённый рабочий стол рисует не видеокартой AMD.
+     */
+    internal fun amdRendering(sig: String, primary: String?, lastUsed: String?): Boolean {
+        val names = sig.split('+')
+        if ("RDP" in names) return false
+        if (lastUsed != null) return isAmdAdapter(lastUsed)
+        val real = names.filter { gpuLooksReal(it) }
+        return when (real.count { isAmdAdapter(it) }) {
+            0 -> false
+            real.size -> true
+            else -> primary != null && isAmdAdapter(primary)
+        }
+    }
+
+    private val adapterFile: Path get() = AppPaths.dataDir.resolve("render.adapter")
+
+    internal fun cachedAdapter(file: Path, sig: String): String? = runCatching {
+        val lines = Files.readString(file).trim().split("\n")
+        if (lines.first().trim() == sig) lines.getOrNull(1)?.trim()?.ifEmpty { null } else null
+    }.getOrNull()
+
+    /** Имя карты из описания Skiko (строка «Video card: …»). */
+    internal fun adapterName(rendererInfo: String): String? =
+        Regex("""Video card:\s*(.+)""").find(rendererInfo)?.groupValues?.get(1)?.trim()?.ifEmpty { null }
+
+    /** Запоминает карту, на которой Skiko рисует на самом деле: со следующего запуска обход решается по ней. */
+    fun rememberAdapter(rendererInfo: String?) {
+        val name = rendererInfo?.let(::adapterName) ?: return
+        if (cachedAdapter(adapterFile, gpu) == name) return
+        runCatching { Files.writeString(adapterFile, gpu + "\n" + name) }
+        AppLog.i("Lyra", "Рисует видеокарта «$name», обход для AMD сейчас ${if (frameLimiter) "включён" else "выключен"}")
+    }
+
+    /**
+     * Наименьшее число кадров прогрева без обхода для AMD (0 — прогрев не нужен), когда он заканчивается — см. [warmupDone].
+     * Так было в 0.1.5: после запуска на Direct3D несколько секунд подряд выводятся кадры.
+     */
+    fun warmupFrames(renderApi: String): Int =
+        System.getProperty("lyra.warmupFrames")?.toIntOrNull() ?: if (renderApi == "DIRECT3D") WARMUP_FRAMES else 0
+
+    private const val WARMUP_FRAMES = 600
+    private const val WARMUP_MIN_MS = 10_000L
+    private const val WARMUP_MAX_MS = 15_000L
+
+    /**
+     * Пора ли закончить прогрев: выведено не меньше [minFrames] кадров и окно было на виду не меньше 10 с (на 144 Гц одних
+     * кадров мало), но не дольше 15 с (на слабом ПК кадры идут медленно). [shownMs] — только время видимого окна.
+     */
+    fun warmupDone(frames: Int, shownMs: Long, minFrames: Int): Boolean =
+        minFrames <= 0 || shownMs >= WARMUP_MAX_MS || (frames >= minFrames && shownMs >= WARMUP_MIN_MS)
+
     fun choose() {
         val forced = System.getProperty("lyra.effects")
         val windows = System.getProperty("os.name").orEmpty().startsWith("Windows") || forced == "probe" // probe: проверка пути Windows на другой ОС
@@ -97,7 +180,6 @@ object RenderMode {
      * Здесь только читается сохранённый результат; если его нет, проба откладывается до [startPendingProbe].
      */
     private fun probeOk(): Boolean {
-        val gpu = gpuSignature()
         val key = "$VERSION|$gpu"
         val file = AppPaths.dataDir.resolve("render.probe")
         cachedProbe(file, key)?.let { return it }
@@ -169,6 +251,8 @@ object RenderMode {
         val builder = ProcessBuilder(command + listOf(ProcessHandle.current().pid().toString(), markerName))
             .directory(AppPaths.dataDir.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
         builder.environment()[PROBE_ENV] = "1"
+        // проба проверяет ту же настройку синхронизации, с которой рисует само приложение
+        System.getProperty("skiko.vsync.enabled")?.let { builder.environment()[PROBE_VSYNC_ENV] = it }
         val p = builder.start()
         probeProcess = p
         val finished = p.waitFor(PROBE_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS)
@@ -183,6 +267,8 @@ object RenderMode {
         runCatching { p.descendants().forEach { it.destroyForcibly() } }
         p.destroyForcibly()
     }
+
+    private val gpu: String by lazy { gpuSignature() }
 
     private fun gpuSignature(): String {
         if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) return "other"
@@ -218,25 +304,6 @@ object RenderMode {
             android.os.Build.VERSION.SDK_INT = 30
         }
     }
-
-    /**
-     * Наименьшее число кадров прогрева после показа окна (0 — прогрев не нужен), когда он заканчивается — см. [warmupDone]. Замеры на AMD Radeon (Ryzen) с Direct3D 12: после запуска поток драйвера
-     * amdxc64 занимает целое ядро, пока окно не вывело достаточно кадров, после этого он засыпает насовсем. OpenGL не годится
-     * (на той же карте пропадают градиенты и полупрозрачные заливки).
-     */
-    fun warmupFrames(renderApi: String): Int =
-        System.getProperty("lyra.warmupFrames")?.toIntOrNull() ?: if (renderApi == "DIRECT3D") WARMUP_FRAMES else 0
-
-    private const val WARMUP_FRAMES = 600
-    private const val WARMUP_MIN_MS = 10_000L
-    private const val WARMUP_MAX_MS = 15_000L
-
-    /**
-     * Пора ли закончить прогрев: выведено не меньше [minFrames] кадров и окно было на виду не меньше 10 с (на 144 Гц одних
-     * кадров мало), но не дольше 15 с (на слабом ПК кадры идут медленно). [shownMs] — только время видимого окна.
-     */
-    fun warmupDone(frames: Int, shownMs: Long, minFrames: Int): Boolean =
-        minFrames <= 0 || shownMs >= WARMUP_MAX_MS || (frames >= minFrames && shownMs >= WARMUP_MIN_MS)
 
     /** Приложение проработало достаточно, графика стабильна. */
     fun markStable() { runCatching { Files.deleteIfExists(pending) } }

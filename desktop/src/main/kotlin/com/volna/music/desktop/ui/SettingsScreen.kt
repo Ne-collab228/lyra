@@ -141,6 +141,17 @@ fun DesktopSettingsScreen() {
                     }
                 }
             }
+            Group("Производительность") {
+                val mode = LowPower.mode
+                val note = when {
+                    mode != LowPowerMode.AUTO -> mode.title
+                    LowPower.enabled -> "Автоматически: сейчас включено, компьютер слабый"
+                    else -> "Автоматически: сейчас выключено"
+                }
+                Row2("Меньше нагрузки на компьютер", "$note. Фон стоит неподвижно, анимации идут реже") {
+                    OutlinedButton(onClick = { dialog = "lowPower" }) { Text("Изменить") }
+                }
+            }
             Group("Данные") {
                 Row2("«Моя волна»", "Сбросить всё, что Lyra узнала о ваших вкусах") { OutlinedButton(onClick = { dialog = "resetWave" }) { Text("Сбросить") } }
                 Divider()
@@ -176,6 +187,9 @@ fun DesktopSettingsScreen() {
     }
 
     when (dialog) {
+        "lowPower" -> Choice("Меньше нагрузки на компьютер", LowPowerMode.entries.map { it to it.title }, LowPower.mode, {
+            LowPower.mode = it; prefs.lowPower = it.key; dialog = null
+        }) { dialog = null }
         "logout" -> Confirm("Выйти из аккаунта?", "Lyra забудет сохранённый вход на этом компьютере и удалит свой профиль браузера.", "Выйти", { vm.logout(); dialog = null }) { dialog = null }
         "resetWave" -> Confirm("Сбросить «Мою волну»?", "Профиль вкусов будет очищен, волна начнёт знакомство заново.", "Сбросить", { vm.resetWave(); dialog = null }) { dialog = null }
         "resetStats" -> Confirm("Сбросить статистику?", "История прослушиваний будет удалена с этого компьютера.", "Сбросить", { statsVm.reset(); dialog = null }) { dialog = null }

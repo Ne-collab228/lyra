@@ -56,6 +56,15 @@ internal class JavaSoundSinkFactory(private val log: (String) -> Unit) : SinkFac
     }
 }
 
+/** Запись в журнал идёт на диск: из потока микшера она сама задержала бы звук, поэтому пишет отдельный поток. */
+internal object OffMixerLog {
+    private val worker by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "lyra-audio-log").apply { isDaemon = true } }
+    }
+
+    fun post(log: (String) -> Unit, message: String) = worker.execute { log(message) }
+}
+
 internal class JavaSoundSink(private val deviceId: String?, private val log: (String) -> Unit) : AudioSink {
     private val format = JavaSoundSinkFactory.pcmFormat()
     private var line: SourceDataLine? = null
@@ -69,6 +78,8 @@ internal class JavaSoundSink(private val deviceId: String?, private val log: (St
     private var lastPos = 0L
     @Volatile private var deviceChanged = false
     private var deviceFallback = false
+    private var gaps = 0
+    private var lastGapLogNs = 0L
     @Volatile private var closed = false
     private var watcher: Thread? = null
     private var knownDevices: Set<String> = emptySet()
@@ -165,6 +176,8 @@ internal class JavaSoundSink(private val deviceId: String?, private val log: (St
             try {
                 val l = line ?: throw AudioSinkException("нет линии вывода")
                 if (!started) start()
+                // пустая очередь перед очередным блоком посреди игры — устройству было нечего играть (щелчок или пауза)
+                else if (off == 0 && written - base > LINE_FRAMES && l.available() >= l.bufferSize) reportGap()
                 val room = (l.available() / 4) * 4
                 if (room > 0) {
                     val n = l.write(bytes, off, minOf(room, total - off))
@@ -194,6 +207,16 @@ internal class JavaSoundSink(private val deviceId: String?, private val log: (St
             }
         }
         written += frames
+    }
+
+    /** В журнал не чаще раза в 10 с, со счётчиком с начала работы. */
+    private fun reportGap() {
+        gaps++
+        val now = System.nanoTime()
+        if (lastGapLogNs == 0L || now - lastGapLogNs > 10_000_000_000L) {
+            lastGapLogNs = now
+            OffMixerLog.post(log, "audio: провал вывода, всего с запуска устройства: $gaps")
+        }
     }
 
     /** Открывает линию заново; при неудаче бросает [AudioSinkException] (без ожиданий внутри). */
