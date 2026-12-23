@@ -239,8 +239,8 @@ fun PlayingBars(active: Boolean, modifier: Modifier = Modifier, color: Color = M
     val phase: State<Float> = if (frozen != null || !motion || !running) {
         remember(frozen, motion, running) { mutableFloatStateOf(frozen ?: 0f) }
     } else if (com.volna.music.ui.LocalDesktopUi.current) {
-        // desktop: маленькая декоративная анимация не чаще 30 к/с, окно без фокуса — реже
-        val c = rememberThrottledClock(true)
+        // desktop: маленькая декоративная анимация не чаще 30 к/с, окно без фокуса — реже, свёрнутое и в трее — стоит
+        val c = rememberThrottledClock(rememberAppStarted())
         remember { derivedStateOf { (c.value / 1.5f * (2 * PI).toFloat()) % (2 * PI).toFloat() } }
     } else {
         rememberInfiniteTransition(label = "bars").animateFloat(

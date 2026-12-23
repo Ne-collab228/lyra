@@ -67,6 +67,16 @@ object RenderMode {
         probeProcess?.let { kill(it) }
     }
 
+    /**
+     * Вызывать до создания окна. Выключает вертикальную синхронизацию Skiko: с ней на AMD Radeon с Direct3D 12 поток
+     * видеодрайвера amdxc64 занимал целое ядро, пока интерфейс стоял на месте или рисовал редко (музыка, пауза,
+     * свёрнутое окно). Без синхронизации поток спит; разрывов картинки в окне нет (кадры собирает Windows), а частоту
+     * кадров ограничивает [com.volna.music.desktop.ui.FramePacer]. Вернуть как было: -Dskiko.vsync.enabled=true.
+     */
+    fun configureRendering() {
+        if (System.getProperty("skiko.vsync.enabled") == null) System.setProperty("skiko.vsync.enabled", "false")
+    }
+
     fun choose() {
         val forced = System.getProperty("lyra.effects")
         val windows = System.getProperty("os.name").orEmpty().startsWith("Windows") || forced == "probe" // probe: проверка пути Windows на другой ОС
@@ -218,25 +228,6 @@ object RenderMode {
             android.os.Build.VERSION.SDK_INT = 30
         }
     }
-
-    /**
-     * Наименьшее число кадров прогрева после показа окна (0 — прогрев не нужен), когда он заканчивается — см. [warmupDone]. Замеры на AMD Radeon (Ryzen) с Direct3D 12: после запуска поток драйвера
-     * amdxc64 занимает целое ядро, пока окно не вывело достаточно кадров, после этого он засыпает насовсем. OpenGL не годится
-     * (на той же карте пропадают градиенты и полупрозрачные заливки).
-     */
-    fun warmupFrames(renderApi: String): Int =
-        System.getProperty("lyra.warmupFrames")?.toIntOrNull() ?: if (renderApi == "DIRECT3D") WARMUP_FRAMES else 0
-
-    private const val WARMUP_FRAMES = 600
-    private const val WARMUP_MIN_MS = 10_000L
-    private const val WARMUP_MAX_MS = 15_000L
-
-    /**
-     * Пора ли закончить прогрев: выведено не меньше [minFrames] кадров и окно было на виду не меньше 10 с (на 144 Гц одних
-     * кадров мало), но не дольше 15 с (на слабом ПК кадры идут медленно). [shownMs] — только время видимого окна.
-     */
-    fun warmupDone(frames: Int, shownMs: Long, minFrames: Int): Boolean =
-        minFrames <= 0 || shownMs >= WARMUP_MAX_MS || (frames >= minFrames && shownMs >= WARMUP_MIN_MS)
 
     /** Приложение проработало достаточно, графика стабильна. */
     fun markStable() { runCatching { Files.deleteIfExists(pending) } }

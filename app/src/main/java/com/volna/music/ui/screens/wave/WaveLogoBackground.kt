@@ -9,6 +9,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -44,12 +45,13 @@ fun rememberWavePhase(playing: Boolean): State<Float> {
     val frozen = LocalWaveFrozenTime.current
     val motion = LocalMotionEnabled.current
     val started = rememberAppStarted()
+    val desktop = com.volna.music.ui.LocalDesktopUi.current
     val phase = remember { mutableFloatStateOf(frozen ?: 0.8f) }
     if (frozen != null) {
         phase.floatValue = frozen
         return phase
     }
-    LaunchedEffect(playing, motion, started) {
+    LaunchedEffect(playing, motion, started, desktop) {
         if (!playing || !motion || !started) return@LaunchedEffect
         var last = 0L
         while (true) {
@@ -57,6 +59,8 @@ fun rememberWavePhase(playing: Boolean): State<Float> {
                 if (last != 0L) phase.floatValue = (phase.floatValue + (now - last) / 1e9f * 0.7f) % TWO_PI
                 last = now
             }
+            // desktop: фон не просит каждый кадр экрана, ему хватает частоты декоративных анимаций (см. DesktopMotion)
+            if (desktop) kotlinx.coroutines.delay((1000L / com.volna.music.ui.components.DesktopMotion.fps.coerceIn(1, 60) - 8L).coerceAtLeast(1L))
         }
     }
     return phase
@@ -143,7 +147,10 @@ fun WaveLogoBackground(
             val nowNs = System.nanoTime()
             val dtMs = if (lastNs[0] == 0L) 0f else (nowNs - lastNs[0]) / 1e6f
             lastNs[0] = nowNs
-            val s = smoother.update(if (e > 0.01f) (forced ?: levels()) else Bands.Silent, dtMs)
+            // desktop: уровни читаются без подписки, перерисовку задаёт только фаза (иначе кадров было бы вдвое больше)
+            val s = smoother.update(
+                if (e > 0.01f) forced ?: (if (fit) Snapshot.withoutReadObservation { levels() } else levels()) else Bands.Silent, dtMs,
+            )
             val bass = s.bass * e
             val treble = s.treble * e
             val mid = s.mid * e

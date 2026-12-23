@@ -703,19 +703,26 @@ internal class DefaultAudioEngine(
     }
 }
 
-internal class NullSinkFactory : SinkFactory {
+internal class NullSinkFactory(private val log: (String) -> Unit = {}) : SinkFactory {
     override fun outputs() = listOf(OutputDevice("null", "Без звука", true))
-    override fun create(deviceId: String?): AudioSink = NullSink()
+    override fun create(deviceId: String?): AudioSink = NullSink(log)
 }
 
 /** Беззвучный приёмник в реальном времени: запасной вариант, если устройство вывода не открылось. */
-internal class NullSink : AudioSink {
+internal class NullSink(private val log: (String) -> Unit = {}) : AudioSink {
+    private var gaps = 0
     private var written = 0L
     private var t0 = 0L
     override val latencyFrames = 0
     override fun start() { t0 = System.nanoTime() - written * 1_000_000_000L / 48_000 }
     override fun stop() {}
     override fun write(samples: FloatArray, frames: Int) {
+        // настоящее устройство держит запас LINE_FRAMES: блок, опоздавший сильнее, был бы слышен как провал звука
+        val late = System.nanoTime() - (t0 + written * 1_000_000_000L / 48_000)
+        if (t0 != 0L && late > JavaSoundSink.LINE_FRAMES * 1_000_000_000L / 48_000) {
+            log("audio: провал вывода ${++gaps}: блок опоздал на ${late / 1_000_000} мс")
+            t0 += late
+        }
         written += frames
         val due = t0 + written * 1_000_000_000L / 48_000
         val wait = due - System.nanoTime()

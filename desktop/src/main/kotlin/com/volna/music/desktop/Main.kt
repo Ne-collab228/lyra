@@ -79,12 +79,15 @@ fun main(args: Array<String>) {
     // остатки прошлого входа (папка профиля Edge и т.п.) убираются при старте
     com.volna.music.desktop.platform.cleanupLoginLeftovers(AppPaths.dataDir, AppLog.logger)
     com.volna.music.ui.Features.downloads = false
+    RenderMode.configureRendering()
     RenderMode.choose()
     AppLog.i("Lyra", "Создаю контейнер")
     val container = AppContainer()
     com.volna.music.desktop.debug.DemoMode.install(container)
     AppLog.i("Lyra", "Контейнер создан")
     container.applyFirstRunDefaults()
+    com.volna.music.desktop.ui.LowPower.mode = com.volna.music.desktop.ui.LowPowerMode.of(com.volna.music.desktop.di.DesktopPrefs(container.context).lowPower)
+    AppLog.i("Lyra", "Меньше нагрузки: ${com.volna.music.desktop.ui.LowPower.mode.title}, сейчас ${if (com.volna.music.desktop.ui.LowPower.enabled) "включено" else "выключено"}")
     val icon = BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icons/lyra-logo.png")!!.use { loadImageBitmap(it) })
     val back = BackDispatcher()
 
@@ -140,30 +143,31 @@ fun main(args: Array<String>) {
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
             // окно видно, но не в фокусе: декоративные анимации идут реже
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-            LaunchedEffect(focused) { com.volna.music.ui.components.DesktopMotion.fps = System.getProperty("lyra.motionFps")?.toIntOrNull() ?: if (focused) 30 else 8 }
-            remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
-            LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
-            // прогрев Direct3D: без него поток видеодрайвера AMD занимает ядро целиком, пока интерфейс стоит на месте (см. RenderMode)
-            // Свёрнутое окно остаётся isShowing и кадры «идут» вхолостую, поэтому в свёрнутом и спрятанном виде прогрев стоит
+            val lowPower = com.volna.music.desktop.ui.LowPower.enabled
+            LaunchedEffect(focused, lowPower) {
+                com.volna.music.ui.components.DesktopMotion.fps = System.getProperty("lyra.motionFps")?.toIntOrNull() ?: com.volna.music.desktop.ui.LowPower.motionFps(focused, lowPower)
+            }
+            // вертикальная синхронизация выключена (см. RenderMode.configureRendering), частоту кадров держит ограничитель
             LaunchedEffect(Unit) {
-                val minFrames = RenderMode.warmupFrames(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN"))
-                var frames = 0
+                val pacer = com.volna.music.desktop.ui.FramePacer.install(window) { com.volna.music.desktop.ui.LowPower.enabled } ?: return@LaunchedEffect
+                // прогрев Direct3D: подряд выводятся кадры, пока их не наберётся достаточно (см. FramePacer.WARMUP_FRAMES).
+                // Свёрнутое и спрятанное окно кадров не выводит: прогрев ждёт, пока его снова покажут.
+                // Предел по времени на виду — на случай, когда кадры не рисуются вовсе (окно целиком закрыто другим)
                 var shownNanos = 0L
                 var previous = 0L
-                while (!RenderMode.warmupDone(frames, shownNanos / 1_000_000, minFrames)) {
+                while (!pacer.warm && shownNanos < 15_000_000_000L) {
                     if (!visible || state.isMinimized) {
                         previous = 0L
                         kotlinx.coroutines.delay(200)
-                        continue
-                    }
-                    androidx.compose.runtime.withFrameNanos { now ->
-                        // долгий разрыв между кадрами (сон компьютера, зависание) за работу не считается
+                    } else androidx.compose.runtime.withFrameNanos { now ->
                         if (previous != 0L) shownNanos += (now - previous).coerceAtMost(250_000_000L)
                         previous = now
-                        frames++
                     }
                 }
+                AppLog.i("Lyra", "Прогрев графики закончен: ${pacer.frames} кадров")
             }
+            remember { RenderMode.onWindowReady(runCatching { window.renderApi.name }.getOrDefault("UNKNOWN")); 0 }
+            LaunchedEffect(Unit) { kotlinx.coroutines.delay(8000); RenderMode.markStable() }
             // проба графики, если её ещё не было: в фоне, чтобы не задерживать показ окна
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(3000); RenderMode.startPendingProbe() }
             LaunchedEffect(Unit) {

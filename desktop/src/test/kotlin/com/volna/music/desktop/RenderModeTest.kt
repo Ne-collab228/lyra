@@ -63,18 +63,18 @@ class RenderModeTest {
         assertFalse(RenderMode.gpuLooksReal("unknown"))
     }
 
-    @Test fun warmupIsOnlyForDirect3D() {
-        assertTrue(RenderMode.warmupFrames("DIRECT3D") > 0)
-        assertEquals(0, RenderMode.warmupFrames("OPENGL"))
-        assertEquals(0, RenderMode.warmupFrames("SOFTWARE_FAST"))
-    }
-
-    @Test fun warmupLastsBothEnoughFramesAndEnoughTime() {
-        assertTrue(RenderMode.warmupDone(frames = 0, shownMs = 0, minFrames = 0))
-        assertFalse(RenderMode.warmupDone(frames = 1440, shownMs = 9_999, minFrames = 600)) // 144 Гц: кадров хватает, времени нет
-        assertTrue(RenderMode.warmupDone(frames = 600, shownMs = 10_000, minFrames = 600))
-        assertFalse(RenderMode.warmupDone(frames = 240, shownMs = 12_000, minFrames = 600)) // медленный ПК
-        assertTrue(RenderMode.warmupDone(frames = 300, shownMs = 15_000, minFrames = 600))
+    @Test fun vsyncIsOffUnlessAskedOtherwise() {
+        val before = System.getProperty("skiko.vsync.enabled")
+        try {
+            System.clearProperty("skiko.vsync.enabled")
+            RenderMode.configureRendering()
+            assertEquals("false", System.getProperty("skiko.vsync.enabled"))
+            System.setProperty("skiko.vsync.enabled", "true")
+            RenderMode.configureRendering()
+            assertEquals("true", System.getProperty("skiko.vsync.enabled"))
+        } finally {
+            if (before == null) System.clearProperty("skiko.vsync.enabled") else System.setProperty("skiko.vsync.enabled", before)
+        }
     }
 
     private fun withDir(test: (java.nio.file.Path) -> Unit) {
