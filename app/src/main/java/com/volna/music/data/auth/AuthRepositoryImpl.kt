@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -272,14 +273,24 @@ class AuthRepositoryImpl(
     override suspend fun awaitFreshCookies() {
         val b = browser ?: return
         awaitLoad()
-        if (session == null || !b.ownsCookies()) return
-        b.awaitFresh()
-        val applied = browserAppliedAt
-        // дождаться не удалось (зависший браузер, нет сети): запрос уйдёт со старыми cookie
-        if (b.cookiesExpired() && (applied == null || clock() - applied !in 0 until BROWSER_SETTLE_MS)) missedFresh = true
+        if (session == null) return
+        val limit = currentCoroutineContext()[CookieWaitLimit]
+        // сведения о профиле читаются с диска, а вызывают и из потока интерфейса
+        withContext(Dispatchers.IO) {
+            if (!b.ownsCookies()) return@withContext
+            val fresh = if (limit == null) b.awaitFresh()
+            else withTimeoutOrNull(limit.leftMs.coerceAtLeast(1)) { b.awaitFresh() } == true
+            // дождаться не удалось (зависший браузер, нет сети): запрос уйдёт со старыми cookie
+            if (!fresh) missedFresh = true
+        }
     }
 
     override suspend fun verifyAndReportExpired(sentKey: String?) {
+        // с профилем браузера проверка читает его сведения с диска: не в потоке интерфейса
+        if (browser == null) verify(sentKey) else withContext(Dispatchers.IO) { verify(sentKey) }
+    }
+
+    private suspend fun verify(sentKey: String?) {
         if (sentKey == null || sentKey != sessionKey) return
         // Под замком только проверки: обновление из браузера долгое и идёт без него.
         val askBrowser = probeMutex.withLock {
@@ -522,6 +533,8 @@ class AuthRepositoryImpl(
                 _expiredNotice.value = false
                 _checking.value = false
                 _state.value = AuthState.LoggedIn(s.account.toAccount())
+                // пока шёл вход, запросы с новыми cookie ещё числились за прежним аккаунтом: их ответы не должны остаться
+                onAccountDropped()
                 publishSession()
                 Log.i(TAG, "вход выполнен")
             }
@@ -565,9 +578,9 @@ class AuthRepositoryImpl(
                 val s = session ?: return@withLock
                 val ns = s.copy(account = account.toStored())
                 if (!casSession(s, ns, bump = true)) return@withLock
-                onAccountDropped()
                 store.save(ns)
                 _state.value = AuthState.LoggedIn(account)
+                onAccountDropped()
                 publishSession()
             }
         }

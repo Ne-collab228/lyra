@@ -15,12 +15,14 @@ import com.volna.music.domain.model.PlaylistSummary
 import com.volna.music.domain.model.Section
 import com.volna.music.domain.model.Track
 import com.volna.music.ui.components.Load
+import com.volna.music.ui.navigation.UiCoordinator
 import com.volna.music.ui.screens.collection.CollectionViewModel
 import com.volna.music.ui.screens.collection.LikedViewModel
 import com.volna.music.ui.screens.home.HomeViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -60,7 +62,8 @@ class LibraryCacheTest {
     }
 
     /** Сеть: отвечает [mark]-данными; пока [gate] не открыт, молчит. */
-    private class Net(var mark: String = "old", val sections: () -> List<Section> = { listOf(section("A $mark"), section("B $mark")) }) : MusicRepository by DemoMusic() {
+    private class Net(var mark: String = "old", sections: (() -> List<Section>)? = null) : MusicRepository by DemoMusic() {
+        @Volatile var sections: () -> List<Section> = sections ?: { listOf(section("A ${this.mark}"), section("B ${this.mark}")) }
         var gate: CompletableDeferred<Unit>? = null
         var fail = false
         private suspend fun answer() {
@@ -74,8 +77,8 @@ class LibraryCacheTest {
     }
 
     private companion object {
-        fun section(title: String) = Section(
-            title, "под", listOf(BrowseItem.TrackItem(Track(title, title, durationMs = 1_000)), BrowseItem.PlaylistItem(PlaylistSummary("p", "P"))),
+        fun section(title: String, subtitle: String = "под") = Section(
+            title, subtitle, listOf(BrowseItem.TrackItem(Track(title, title, durationMs = 1_000)), BrowseItem.PlaylistItem(PlaylistSummary("p", "P"))),
             BrowseEndpoint("FE$title", "params"),
         )
     }
@@ -123,6 +126,22 @@ class LibraryCacheTest {
                 collection.ui.first { (it.playlists as? Load.Ready)?.data?.single()?.id == "p-new" }
                 liked.state.first { it.tracks.singleOrNull()?.videoId == "v-new" }
             }
+
+            // любое тихое обновление: порядок полок прежний и без индикатора
+            net.sections = { listOf(section("D"), section("C"), section("B new"), section("A old", "другой подзаголовок")) }
+            val indicator = mutableListOf<Boolean>()
+            val watching = launch(Dispatchers.Default) { home.ui.collect { indicator += it.refreshing } }
+            container.registry.get<UiCoordinator>().requestRefresh()
+            withTimeout(10_000) {
+                val quiet = home.ui.first { (it.forYou as? Load.Ready)?.data?.size == 4 }.forYou as Load.Ready
+                assertEquals(listOf("A old", "C", "D", "B new"), quiet.data.map { it.title })
+                assertEquals("другой подзаголовок", quiet.data.first().subtitle)
+            }
+            watching.cancel()
+            assertFalse(true in indicator)
+            // по просьбе пользователя — порядок сервера
+            home.refresh()
+            withTimeout(10_000) { home.ui.first { (it.forYou as? Load.Ready)?.data?.first()?.title == "D" } }
             Unit
         } finally {
             container.close()

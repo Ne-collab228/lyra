@@ -4,6 +4,7 @@ import com.volna.music.domain.AuthState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -62,9 +63,9 @@ class BrowserCookiesTest {
         var onRevive: suspend () -> Boolean = { false }
         override fun ownsCookies() = profile
         var expired = false
-        var onAwait: suspend () -> Unit = {}
+        var onAwait: suspend () -> Boolean = { true }
         override fun cookiesExpired() = expired
-        override suspend fun awaitFresh() = onAwait()
+        override suspend fun awaitFresh(): Boolean = onAwait()
         override suspend fun revive(): Boolean { revived++; return onRevive() }
         override suspend fun forget() { forgotten++; profile = false }
     }
@@ -255,7 +256,7 @@ class BrowserCookiesTest {
     @Test(timeout = 60_000) fun requestHeadersWaitForFreshCookies() = runBlocking {
         val r = repo()
         r.awaitRestored()
-        browser.onAwait = { r.applyBrowserCookies(fresh) }
+        browser.onAwait = { r.applyBrowserCookies(fresh) == CookieRefresh.APPLIED }
         assertEquals(fresh, r.authHeaders()["Cookie"])
     }
 
@@ -291,7 +292,12 @@ class BrowserCookiesTest {
         r.applyBrowserCookies(fresh)
         assertEquals("никто не ждал впустую — перечитывать нечего", 0, told)
         now += 120_000
+        // PSIDRTS истёк, но ждать по расписанию было незачем: плановое обновление экраны не перезагружает
         browser.expired = true
+        r.authHeaders()
+        r.applyBrowserCookies(fresh)
+        assertEquals(0, told)
+        browser.onAwait = { false }
         r.authHeaders()
         r.applyBrowserCookies(fresh)
         assertEquals(1, told)
@@ -306,14 +312,36 @@ class BrowserCookiesTest {
         r.selectAccount(com.volna.music.domain.model.Account("B"))
         assertEquals(1, dropped)
         r.completeLogin("SAPISID=key9")
-        assertEquals(2, dropped)
+        assertEquals("до новых cookie и ещё раз, когда аккаунт сменился", 3, dropped)
         Dispatchers.setMain(Dispatchers.Unconfined)
         try {
             r.logout()
         } finally {
             Dispatchers.resetMain()
         }
-        assertEquals(3, dropped)
+        assertEquals(4, dropped)
+    }
+
+    @Test(timeout = 60_000) fun streamRequestsDoNotWaitLongForCookies() = runBlocking {
+        val r = repo()
+        r.awaitRestored()
+        browser.onAwait = { kotlinx.coroutines.delay(60_000); true }
+        val started = System.nanoTime()
+        withContext(CookieWaitLimit(300)) {
+            repeat(5) { assertEquals(old, r.authHeaders()["Cookie"]) }
+        }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertTrue("потолок общий на все запросы: $ms мс", ms in 250..2_000)
+        // потолок вышел, а ждать нечего — это не «не дождались»
+        var told = 0
+        val listening = launch(Dispatchers.Unconfined) { r.cookiesRecovered.collect { told++ } }
+        r.applyBrowserCookies(fresh)
+        assertEquals("о просроченных, не дождавшись, сообщается один раз", 1, told)
+        browser.onAwait = { true }
+        withContext(CookieWaitLimit(0)) { r.authHeaders() }
+        r.applyBrowserCookies(fresh)
+        assertEquals(1, told)
+        listening.cancel()
     }
 
     @Test(timeout = 60_000) fun journalHasNoValuesOrIdentity() = runBlocking {

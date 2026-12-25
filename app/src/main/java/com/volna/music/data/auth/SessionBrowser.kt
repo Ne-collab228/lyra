@@ -25,12 +25,23 @@ interface SessionBrowser {
 
     /**
      * Перед запросом аккаунта: если cookie заведомо просрочены (Lyra была закрыта, ПК спал), дождаться их обновления,
-     * но не дольше потолка. Иначе возвращается сразу.
+     * но не дольше потолка. Иначе возвращается сразу. false — ждать было нужно, а свежих cookie так и нет.
      */
-    suspend fun awaitFresh() {}
+    suspend fun awaitFresh(): Boolean = true
 
     /** Выход из аккаунта: закрыть браузер и удалить профиль. */
     suspend fun forget()
+}
+
+/**
+ * Сколько все запросы этой корутины вместе готовы ждать свежих cookie ([com.volna.music.domain.AuthRepository.awaitFreshCookies]).
+ * Для потока музыки: у подбора адреса свой общий таймаут, и гостевые клиенты должны в него успеть.
+ */
+class CookieWaitLimit(ms: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    private val until = System.nanoTime() + ms * 1_000_000
+    val leftMs: Long get() = ((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0)
+
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<CookieWaitLimit>
 }
 
 /** Что стало с cookie, прочитанными из профиля браузера. */

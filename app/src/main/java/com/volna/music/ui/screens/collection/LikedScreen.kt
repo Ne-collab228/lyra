@@ -41,26 +41,37 @@ import javax.inject.Inject
 data class LikedUi(val tracks: List<Track> = emptyList(), val load: Load<Unit> = Load.Loading, val guest: Boolean = false, val expired: Boolean = false)
 
 @HiltViewModel
-class LikedViewModel @Inject constructor(private val music: MusicRepository, private val auth: AuthRepository) : ViewModel() {
+class LikedViewModel @Inject constructor(
+    private val music: MusicRepository,
+    private val auth: AuthRepository,
+    coordinator: com.volna.music.ui.navigation.UiCoordinator,
+) : ViewModel() {
     private val _state = MutableStateFlow(LikedUi())
     val state: StateFlow<LikedUi> = _state
     private var continuation: String? = null
     private var loadingMore = false
     /** Растёт при каждой перезагрузке: ответы прежней отбрасываются. */
     private var epoch = 0
+    /** Последняя загрузка не удалась: на экране прошлый список или ошибка. */
+    private var failed = false
 
     init {
         load()
+        // cookie обновились или вернулась связь: то, что не загрузилось, перечитывается
+        viewModelScope.launch { coordinator.syncTick.drop(1).collect { if (failed) load(keepShown = true) } }
         viewModelScope.launch { auth.sessionChanges.distinctUntilChanged().drop(1).collect { load() } }
         // «вход не действует» может выясниться позже, без смены сессии (проверка при запуске), и исчезнуть после «Забыть вход»
         viewModelScope.launch { auth.sessionExpired.drop(1).collect { if (_state.value.guest) _state.value = _state.value.copy(expired = it) } }
     }
 
-    fun load() {
+    fun load() = load(keepShown = false)
+
+    private fun load(keepShown: Boolean) {
         val started = ++epoch
         continuation = null
         loadingMore = false
-        _state.value = LikedUi()
+        failed = false
+        if (!keepShown) _state.value = LikedUi()
         viewModelScope.launch {
             // сначала список с прошлого раза; продолжение — только из свежего ответа
             (music as? LastKnownLibrary)?.lastLiked()?.takeIf { it.isNotEmpty() }?.let {
@@ -71,6 +82,7 @@ class LikedViewModel @Inject constructor(private val music: MusicRepository, pri
             result.fold(
                 { p -> continuation = p.continuation; _state.value = LikedUi(p.items, Load.Ready(Unit)) },
                 { e ->
+                    failed = true
                     if (_state.value.load is Load.Ready && e !is NotLoggedInException) return@fold
                     _state.value = LikedUi(load = Load.Error(e.userMessage()), guest = e is NotLoggedInException, expired = auth.sessionExpired.value)
                 },

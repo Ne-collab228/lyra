@@ -44,8 +44,11 @@ sealed interface BrowserRefresh {
  */
 interface KeptBrowser {
     fun hasProfile(): Boolean
-    /** Скрыто открыть профиль, загрузить YouTube Music, прочитать cookie, закрыть браузер. */
-    suspend fun refresh(): BrowserRefresh
+    /**
+     * Скрыто открыть профиль, загрузить YouTube Music, прочитать cookie, закрыть браузер. Как только короткие cookie
+     * заменены, они отдаются в [onFresh], а браузер дорабатывает свою паузу; итог — прочитанное перед закрытием.
+     */
+    suspend fun refresh(onFresh: (BrowserRefresh.Cookies) -> Unit = {}): BrowserRefresh
     /** Когда cookie из профиля в последний раз приняты (мс); null — неизвестно. */
     fun lastRefreshAt(): Long?
     /** Срок самой короткой cookie *PSIDRTS на тот момент (мс); null — неизвестен. Только для журнала. */
@@ -287,7 +290,7 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
         r.job?.close()
     }
 
-    override suspend fun refresh(): BrowserRefresh = withContext(Dispatchers.IO) {
+    override suspend fun refresh(onFresh: (BrowserRefresh.Cookies) -> Unit): BrowserRefresh = withContext(Dispatchers.IO) {
         gate.withLock {
             val state = slots.active() ?: return@withLock BrowserRefresh.Failed("no_profile")
             if (!Files.isRegularFile(state.browser)) return@withLock BrowserRefresh.Failed("no_browser")
@@ -305,7 +308,7 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
             val started = System.nanoTime()
             run.mark = started
             try {
-                kotlinx.coroutines.withTimeoutOrNull(cfg.refreshTimeoutMs) { open(state.browser, run) }
+                kotlinx.coroutines.withTimeoutOrNull(cfg.refreshTimeoutMs) { open(state.browser, run, onFresh) }
                     ?: BrowserRefresh.Failed("timeout")
             } catch (e: CancellationException) {
                 throw e
@@ -359,7 +362,7 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
         mark = now
     }
 
-    private suspend fun open(browser: Path, run: Running): BrowserRefresh {
+    private suspend fun open(browser: Path, run: Running, onFresh: (BrowserRefresh.Cookies) -> Unit): BrowserRefresh {
         fun phase(name: String) = run.phase(name)
         val portFile = run.dir.resolve("DevToolsActivePort")
         Files.deleteIfExists(portFile)
@@ -420,27 +423,46 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
 
         val before = bound()
 
+        var replacedAt = 0L
+
+        /** Короткие cookie уже заменены и страница подтверждает вход: отдать их сразу, один раз. */
+        suspend fun offerFresh() {
+            if (replacedAt != 0L) return
+            runCatchingIo {
+                val cookies = call("Storage.getCookies").cookies()
+                if (!shortLivedRotated(before, cookies, cfg.cookieHost)) return@runCatchingIo null
+                if (evaluate("location.hostname")?.contentOrNull != cfg.cookieHost || loggedInNow() != true) return@runCatchingIo null
+                val header = buildCookieHeader(cookies, cfg.cookieHost) ?: return@runCatchingIo null
+                replacedAt = System.nanoTime()
+                phase("cookie заменены")
+                onFresh(BrowserRefresh.Cookies(header, shortLivedExpiry(cookies, cfg.cookieHost)))
+            }
+        }
+
         /**
          * Ждёт, пока новый документ загрузится целиком (прежний помечен и ещё не считается), и даёт браузеру время
-         * обновить привязку: [LoginConfig.pageSettleMs], а если короткие cookie уже заменены и вход подтверждён —
-         * только [LoginConfig.freshSettleMs]. false — страница не загрузилась.
+         * обновить привязку: [LoginConfig.pageSettleMs] после загрузки и не меньше [LoginConfig.freshSettleMs] после
+         * замены коротких cookie. false — страница не загрузилась.
          */
         suspend fun awaitPage(): Boolean {
             val until = System.nanoTime() + cfg.pageWaitMs * 1_000_000
-            while (evaluate("!window.__lyraOld && location.href !== 'about:blank' && document.readyState === 'complete'")?.booleanOrNull != true) {
+            while (true) {
+                val state = evaluate("window.__lyraOld || location.href === 'about:blank' ? '' : document.readyState")?.contentOrNull.orEmpty()
+                if (state.isNotEmpty()) offerFresh()
+                if (state == "complete") break
                 if (System.nanoTime() > until) return false
                 delay(200)
             }
             phase("страница")
             val settled = System.nanoTime() + cfg.pageSettleMs * 1_000_000
-            while (System.nanoTime() < settled) {
-                if (loggedInNow() == true && shortLivedRotated(before, call("Storage.getCookies").cookies(), cfg.cookieHost)) {
-                    delay(cfg.freshSettleMs)
-                    break
-                }
-                delay(250)
+            while (true) {
+                offerFresh()
+                val end = if (replacedAt == 0L) settled else maxOf(settled, replacedAt + cfg.freshSettleMs * 1_000_000)
+                val left = (end - System.nanoTime()) / 1_000_000
+                if (left <= 0) break
+                delay(minOf(left, 250))
             }
-            phase("ожидание обновления")
+            phase("пауза")
             return true
         }
 

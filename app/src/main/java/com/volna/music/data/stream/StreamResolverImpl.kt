@@ -1,5 +1,6 @@
 package com.volna.music.data.stream
 
+import com.volna.music.data.auth.CookieWaitLimit
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
 import com.volna.music.domain.StreamAttempt
@@ -87,7 +88,10 @@ class StreamResolverImpl(
         lock.withLock {
             cache[key]?.let { if (it.expiresAtMs > clock()) return it else cache.remove(key) }
             val info = try {
-                kotlinx.coroutines.withTimeout(resolveTimeoutMs) { resolveWithAlternatives(videoId, quality, forDownload) }
+                // свежих cookie (Windows) ждём недолго: остальное время нужно клиентам без входа
+                kotlinx.coroutines.withContext(CookieWaitLimit(COOKIE_WAIT_MS)) {
+                    kotlinx.coroutines.withTimeout(resolveTimeoutMs) { resolveWithAlternatives(videoId, quality, forDownload) }
+                }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 // Это таймаут резолва, а не отмена вызывающего: отдаём обычную ошибку, а не CancellationException.
                 throw StreamUnavailableException(listOf(StreamAttempt("resolve", false, "Таймаут резолва ${resolveTimeoutMs / 1000} с")))
@@ -293,6 +297,7 @@ class StreamResolverImpl(
         private const val SAFETY_MS = 5 * 60_000L
         private const val DEFAULT_TTL_MS = 3 * 3600_000L
         const val RESOLVE_TIMEOUT_MS = 20_000L
+        const val COOKIE_WAIT_MS = 2_500L
         const val ALT_TTL_MS = 7L * 24 * 3600_000L
         private const val BAD_TTL_MS = 10 * 60_000L
     }
