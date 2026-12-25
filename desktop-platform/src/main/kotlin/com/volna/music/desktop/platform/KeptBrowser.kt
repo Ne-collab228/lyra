@@ -196,11 +196,21 @@ internal fun pruneProfile(dir: Path, limitBytes: Long): Boolean {
     return true
 }
 
+private fun BrowserCookie.sentTo(host: String): Boolean =
+    domain.trimStart('.').lowercase().let { host == it || host.endsWith(".$it") }
+
 /** Ближайший срок cookie *PSIDRTS, применимых к [host], мс; null — таких нет или они сессионные. */
-internal fun shortLivedExpiry(cookies: List<BrowserCookie>, host: String): Long? = cookies.filter { c ->
-    val d = c.domain.trimStart('.').lowercase()
-    c.name.endsWith("PSIDRTS") && (host == d || host.endsWith(".$d"))
-}.mapNotNull { it.expires }.minOrNull()?.times(1_000)
+internal fun shortLivedExpiry(cookies: List<BrowserCookie>, host: String): Long? =
+    cookies.filter { it.name.endsWith("PSIDRTS") && it.sentTo(host) }.mapNotNull { it.expires }.minOrNull()?.times(1_000)
+
+/**
+ * Все короткие cookie *PSIDRTS для [host] заменены по сравнению с [before] («имя@домен» → значение): обновление
+ * привязки завершилось. Если таких cookie нет, ответ «нет» — тогда страницу ждём полный срок.
+ */
+internal fun shortLivedRotated(before: Map<String, String>, now: List<BrowserCookie>, host: String): Boolean {
+    val short = now.filter { it.name.endsWith("PSIDRTS") && it.sentTo(host) }
+    return short.isNotEmpty() && short.all { before["${it.name}@${it.domain}"] != it.value }
+}
 
 private val JOURNAL_NAMES = Regex("(__Secure-[13])?(PSID|PSIDTS|PSIDRTS|PSIDCC|PAPISID)|SID|SAPISID|SIDCC|LOGIN_INFO")
 
@@ -208,6 +218,9 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
     /** Все действия с профилями по одному. */
     private val gate = Mutex()
     private class Running(val dir: Path) {
+        /** Этапы запуска для журнала: «что» → сколько заняло. */
+        val phases = StringBuilder()
+        var mark = System.nanoTime()
         @Volatile var process: Process? = null
         @Volatile var cdp: CdpClient? = null
         @Volatile var job: KillOnCloseJob? = null
@@ -290,18 +303,20 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
             val hook = Thread { stopNow(2_000) }
             runCatching { Runtime.getRuntime().addShutdownHook(hook) }
             val started = System.nanoTime()
+            run.mark = started
             try {
-                val result = kotlinx.coroutines.withTimeoutOrNull(cfg.refreshTimeoutMs) { open(state.browser, run) }
+                kotlinx.coroutines.withTimeoutOrNull(cfg.refreshTimeoutMs) { open(state.browser, run) }
                     ?: BrowserRefresh.Failed("timeout")
-                log("скрытый запуск браузера занял ${(System.nanoTime() - started) / 1_000_000} мс")
-                result
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 BrowserRefresh.Failed(e.javaClass.simpleName)
             } finally {
                 withContext(NonCancellable) {
+                    run.mark = System.nanoTime()
                     close(run, presence)
+                    run.phase("закрытие")
+                    log("скрытый запуск браузера занял ${(System.nanoTime() - started) / 1_000_000} мс (${run.phases})")
                     running = null
                     runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
                     if (!presence.inUse() && pruneProfile(run.dir, cfg.profileLimitBytes)) log("профиль браузера разросся, кэш очищен")
@@ -337,7 +352,15 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
         run.job?.close()
     }
 
+    private fun Running.phase(name: String) {
+        val now = System.nanoTime()
+        if (phases.isNotEmpty()) phases.append(", ")
+        phases.append(name).append(' ').append((now - mark) / 1_000_000)
+        mark = now
+    }
+
     private suspend fun open(browser: Path, run: Running): BrowserRefresh {
+        fun phase(name: String) = run.phase(name)
         val portFile = run.dir.resolve("DevToolsActivePort")
         Files.deleteIfExists(portFile)
         val cmd = mutableListOf(browser.toString(), "--user-data-dir=${run.dir}")
@@ -366,6 +389,7 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
         }
         val cdp = runInterruptible(Dispatchers.IO) { CdpClient.connect(ws) }
         run.cdp = cdp
+        phase("запуск")
 
         suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap()), session: String? = null, timeoutMs: Long = 10_000) =
             runInterruptible(Dispatchers.IO) { cdp.call(method, params, timeoutMs, session) }
@@ -385,17 +409,6 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
                 ?.jsonObject?.get("value") as? JsonPrimitive
         }
 
-        /** Ждёт, пока новый документ загрузится целиком (прежний помечен и ещё не считается). */
-        suspend fun awaitDocument(): Boolean {
-            val until = System.nanoTime() + cfg.pageWaitMs * 1_000_000
-            while (System.nanoTime() < until) {
-                val ready = evaluate("!window.__lyraOld && location.href !== 'about:blank' && document.readyState === 'complete'")?.booleanOrNull
-                if (ready == true) return true
-                delay(300)
-            }
-            return false
-        }
-
         /** Значения привязанных cookie: только для сравнения «обновились ли», никуда не пишутся. */
         suspend fun bound() = call("Storage.getCookies").cookies()
             .filter { it.name.endsWith("PSIDTS") || it.name.endsWith("PSIDRTS") }
@@ -406,17 +419,40 @@ internal class KeptEdge(private val slots: ProfileSlots, private val log: (Strin
                 ?.takeIf { it !is JsonNull }?.booleanOrNull
 
         val before = bound()
+
+        /**
+         * Ждёт, пока новый документ загрузится целиком (прежний помечен и ещё не считается), и даёт браузеру время
+         * обновить привязку: [LoginConfig.pageSettleMs], а если короткие cookie уже заменены и вход подтверждён —
+         * только [LoginConfig.freshSettleMs]. false — страница не загрузилась.
+         */
+        suspend fun awaitPage(): Boolean {
+            val until = System.nanoTime() + cfg.pageWaitMs * 1_000_000
+            while (evaluate("!window.__lyraOld && location.href !== 'about:blank' && document.readyState === 'complete'")?.booleanOrNull != true) {
+                if (System.nanoTime() > until) return false
+                delay(200)
+            }
+            phase("страница")
+            val settled = System.nanoTime() + cfg.pageSettleMs * 1_000_000
+            while (System.nanoTime() < settled) {
+                if (loggedInNow() == true && shortLivedRotated(before, call("Storage.getCookies").cookies(), cfg.cookieHost)) {
+                    delay(cfg.freshSettleMs)
+                    break
+                }
+                delay(250)
+            }
+            phase("ожидание обновления")
+            return true
+        }
+
         val nav = call("Page.navigate", args("url" to cfg.homeUrl), session, cfg.pageWaitMs)
         if (nav["errorText"] != null) return BrowserRefresh.Failed("page_not_opened")
-        if (!awaitDocument()) return BrowserRefresh.Failed("page_timeout")
-        delay(cfg.pageSettleMs)
+        if (!awaitPage()) return BrowserRefresh.Failed("page_timeout")
         // вторая загрузка нужна, только если cookie не обновились или вход не подтверждён: тогда мимо кэша и
         // service worker, чтобы признак входа был из свежего ответа сервера
         if (loggedInNow() != true || bound().none { (name, value) -> before[name] != value }) {
             evaluate("window.__lyraOld = true")
             call("Page.reload", args("ignoreCache" to true), session, cfg.pageWaitMs)
-            if (!awaitDocument()) return BrowserRefresh.Failed("page_timeout")
-            delay(cfg.pageSettleMs)
+            if (!awaitPage()) return BrowserRefresh.Failed("page_timeout")
         }
 
         val host = evaluate("location.hostname")?.contentOrNull

@@ -13,6 +13,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.volna.music.domain.AuthRepository
+import com.volna.music.domain.LastKnownLibrary
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.NotLoggedInException
 import com.volna.music.domain.QueueSource
@@ -61,11 +62,18 @@ class LikedViewModel @Inject constructor(private val music: MusicRepository, pri
         loadingMore = false
         _state.value = LikedUi()
         viewModelScope.launch {
+            // сначала список с прошлого раза; продолжение — только из свежего ответа
+            (music as? LastKnownLibrary)?.lastLiked()?.takeIf { it.isNotEmpty() }?.let {
+                if (started == epoch) _state.value = LikedUi(it, Load.Ready(Unit))
+            }
             val result = runCatching { music.likedSongs() }
             if (started != epoch) return@launch
             result.fold(
                 { p -> continuation = p.continuation; _state.value = LikedUi(p.items, Load.Ready(Unit)) },
-                { e -> _state.value = LikedUi(load = Load.Error(e.userMessage()), guest = e is NotLoggedInException, expired = auth.sessionExpired.value) },
+                { e ->
+                    if (_state.value.load is Load.Ready && e !is NotLoggedInException) return@fold
+                    _state.value = LikedUi(load = Load.Error(e.userMessage()), guest = e is NotLoggedInException, expired = auth.sessionExpired.value)
+                },
             )
         }
     }

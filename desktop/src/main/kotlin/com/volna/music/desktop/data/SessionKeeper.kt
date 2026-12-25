@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Удержание входа: когда открывать скрытый профиль браузера и что делать с результатом.
@@ -36,6 +37,8 @@ class SessionKeeper(
     private val log: (String) -> Unit,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val intervalMs: Long = REFRESH_INTERVAL_MS,
+    /** Потолок ожидания одного запуска браузера теми, кому нужны cookie: дальше запросы идут без них. */
+    private val waitLimitMs: Long = WAIT_LIMIT_MS,
 ) : SessionBrowser {
 
     /** Куда отдавать cookie: репозиторий входа. */
@@ -52,6 +55,7 @@ class SessionKeeper(
     private val target = CompletableDeferred<Target>()
     private val lock = Any()
     private var current: Deferred<Boolean>? = null
+    private var currentStartedNanos = 0L
     /** Идёт вход, выход или закрытие: новые запуски запрещены. */
     private var holds = 0
     private var closed = false
@@ -96,8 +100,7 @@ class SessionKeeper(
         val t = target.await()
         if (!browser.hasProfile() || !t.hasKeptSession()) return
         if (t.sessionExpired()) { refresh("вход потерян"); return }
-        val last = browser.lastRefreshAt()
-        if (last == null || now - last >= intervalMs || now < last) refresh("по расписанию")
+        if (due(now, intervalMs)) refresh("по расписанию")
     }
 
     /** Сеть вернулась: пауза после неудачи сокращается до обычной минуты. Отказы «не вошёл» не забываются. */
@@ -130,9 +133,29 @@ class SessionKeeper(
     /** После трёх отказов профиль не считается хозяином cookie: снова принимаются значения из ответов. */
     override fun ownsCookies(): Boolean = browser.hasProfile() && synchronized(lock) { signedOut < GIVE_UP_AFTER }
 
-    override suspend fun revive(): Boolean = refresh("вход под вопросом")
+    override suspend fun revive(): Boolean = refresh("вход под вопросом", waitLimitMs)
 
-    private suspend fun refresh(why: String): Boolean {
+    override fun cookiesExpired(): Boolean {
+        if (!browser.hasProfile() || synchronized(lock) { signedOut > 0 || failures >= GIVE_UP_AFTER }) return false
+        val now = clock()
+        return browser.cookieExpiresAt()?.let { now >= it } ?: due(now, intervalMs + OVERDUE_GRACE_MS)
+    }
+
+    /**
+     * Ждём только когда расписание явно пропущено (Lyra была закрыта, ПК спал): пока она открыта, cookie обновляются
+     * вовремя, а просроченный на несколько минут PSIDRTS сервер принимает (см. [REFRESH_INTERVAL_MS]).
+     */
+    override suspend fun awaitFresh() {
+        if (due(clock(), intervalMs + OVERDUE_GRACE_MS) && cookiesExpired()) refresh("cookie просрочены", waitLimitMs)
+    }
+
+    private fun due(now: Long, after: Long): Boolean {
+        val last = browser.lastRefreshAt() ?: return true
+        return now - last >= after || now < last
+    }
+
+    /** [limitMs] — сколько от начала запуска ждать его итога; сам запуск при этом не прерывается. */
+    private suspend fun refresh(why: String, limitMs: Long? = null): Boolean {
         val run = synchronized(lock) {
             if (closed || holds > 0 || !browser.hasProfile()) return false
             current?.takeIf { !it.isCompleted } ?: run {
@@ -142,11 +165,14 @@ class SessionKeeper(
                 // слишком рано: true, если последняя попытка была успешной и cookie свежие
                 if (now < nextAllowedAt) return failures == 0
                 lastAttemptAt = now
+                currentStartedNanos = System.nanoTime()
                 scope.async(start = CoroutineStart.LAZY) { once(why) }.also { current = it }
             }
         }
+        val left = limitMs?.let { it - (System.nanoTime() - synchronized(lock) { currentStartedNanos }) / 1_000_000 }
         return try {
-            run.await()
+            run.start()
+            if (left == null) run.await() else withTimeoutOrNull(left) { run.await() } ?: false
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // отменён запуск (выход, вход), а не ожидающий
             false
@@ -252,6 +278,10 @@ class SessionKeeper(
          */
         const val REFRESH_INTERVAL_MS = 20 * 60_000L
         const val TICK_MS = 30_000L
+        /** Запас, после которого обновление по расписанию считается пропущенным (обычно оно опаздывает не больше чем на тик и сам запуск). */
+        const val OVERDUE_GRACE_MS = 2 * 60_000L
+        /** Обычный скрытый запуск занимает 5–10 с; дольше этого — зависание, данные не ждут. */
+        const val WAIT_LIMIT_MS = 20_000L
         /** Не чаще одного запуска в минуту, в том числе по подозрению. */
         const val MIN_GAP_MS = 60_000L
         const val GIVE_UP_AFTER = 3

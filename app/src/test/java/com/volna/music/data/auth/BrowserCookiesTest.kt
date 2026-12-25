@@ -3,6 +3,7 @@ package com.volna.music.data.auth
 import com.volna.music.domain.AuthState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -60,11 +61,16 @@ class BrowserCookiesTest {
         var forgotten = 0
         var onRevive: suspend () -> Boolean = { false }
         override fun ownsCookies() = profile
+        var expired = false
+        var onAwait: suspend () -> Unit = {}
+        override fun cookiesExpired() = expired
+        override suspend fun awaitFresh() = onAwait()
         override suspend fun revive(): Boolean { revived++; return onRevive() }
         override suspend fun forget() { forgotten++; profile = false }
     }
 
     private val browser = FakeBrowser()
+    private var dropped = 0
     private fun file() = File(tmp.root, "s.bin")
     private fun stored() = SessionStore(file(), softwareAesBox(key), json).load()
     private val account = StoredAccount("Имя", email = "me@example.com")
@@ -79,7 +85,7 @@ class BrowserCookiesTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("m")
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }).build()
-        return AuthRepositoryImpl(RuntimeEnvironment.getApplication(), http, json, store, clock = { now }, browser = browser)
+        return AuthRepositoryImpl(RuntimeEnvironment.getApplication(), http, json, store, clock = { now }, browser = browser, onAccountDropped = { dropped++ })
     }
 
     private fun waitFor(cond: () -> Boolean): Boolean {
@@ -244,6 +250,70 @@ class BrowserCookiesTest {
         browser.profile = false
         r.updateCookies(listOf("__Secure-1PSIDTS=rot; Path=/"))
         assertTrue("__Secure-1PSIDTS=rot" in stored()!!.cookies)
+    }
+
+    @Test(timeout = 60_000) fun requestHeadersWaitForFreshCookies() = runBlocking {
+        val r = repo()
+        r.awaitRestored()
+        browser.onAwait = { r.applyBrowserCookies(fresh) }
+        assertEquals(fresh, r.authHeaders()["Cookie"])
+    }
+
+    /** Lyra открыли после перерыва, а браузер не отвечает: это не потеря входа. */
+    @Test(timeout = 60_000) fun guestAnswerWithExpiredCookiesDoesNotLoseSession() = runBlocking {
+        ShadowLog.clear()
+        val r = repo()
+        r.awaitRestored()
+        var asked = 0
+        server = { cookie -> asked++; 200 to accounts(cookiesOk = "fresh-ts" in cookie) }
+        browser.expired = true
+        r.verifyAndReportExpired(r.sessionKey)
+        assertTrue(r.state.value is AuthState.LoggedIn)
+        assertFalse(r.sessionExpired.value)
+        assertFalse(r.sessionExpiredNotice.value)
+        assertEquals(1, browser.revived)
+        assertEquals("до ответа браузера сервер незачем спрашивать", 1, asked)
+        assertTrue(ShadowLog.getLogs().none { "подозрение на потерю входа;" in it.msg })
+        // браузер ответил «вход не действует»: теперь это настоящая потеря
+        browser.expired = false
+        now += 61_000
+        r.verifyAndReportExpired(r.sessionKey)
+        assertEquals(AuthState.Guest, r.state.value)
+        assertTrue(r.sessionExpired.value)
+        assertEquals("потеря входа кэш не стирает", 0, dropped)
+    }
+
+    @Test(timeout = 60_000) fun screensAreToldWhenCookiesArriveLate() = runBlocking {
+        val r = repo()
+        r.awaitRestored()
+        var told = 0
+        val listening = launch(Dispatchers.Unconfined) { r.cookiesRecovered.collect { told++ } }
+        r.applyBrowserCookies(fresh)
+        assertEquals("никто не ждал впустую — перечитывать нечего", 0, told)
+        now += 120_000
+        browser.expired = true
+        r.authHeaders()
+        r.applyBrowserCookies(fresh)
+        assertEquals(1, told)
+        listening.cancel()
+    }
+
+    @Test(timeout = 60_000) fun accountDataIsDroppedOnAccountChangeAndLogout() = runBlocking {
+        val r = repo()
+        r.awaitRestored()
+        r.applyBrowserCookies(fresh)
+        assertEquals(0, dropped)
+        r.selectAccount(com.volna.music.domain.model.Account("B"))
+        assertEquals(1, dropped)
+        r.completeLogin("SAPISID=key9")
+        assertEquals(2, dropped)
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        try {
+            r.logout()
+        } finally {
+            Dispatchers.resetMain()
+        }
+        assertEquals(3, dropped)
     }
 
     @Test(timeout = 60_000) fun journalHasNoValuesOrIdentity() = runBlocking {

@@ -72,9 +72,16 @@ class InnertubeMusicRepository @Inject constructor(
 
     // ───────── Главная / поиск ─────────
 
+    /**
+     * Вошедшему «гостевую» главную не отдавать, а сообщать об ошибке: иначе она заменит свою, показанную из кэша.
+     * Включает Windows-версия.
+     */
+    var rejectGuestHome = false
+
     override suspend fun home(continuation: String?): Page<Section> {
-        val resp = if (continuation == null) client.post("browse", body { put("browseId", "FEmusic_home") })
-        else client.post("browse", JsonObject(emptyMap()), continuation)
+        val personal = if (rejectGuestHome && auth.state.value is AuthState.LoggedIn) "главная" else null
+        val resp = if (continuation == null) client.post("browse", body { put("browseId", "FEmusic_home") }, personal = personal)
+        else client.post("browse", JsonObject(emptyMap()), continuation, personal = personal)
         return PageParsers.parseHome(resp)
     }
 

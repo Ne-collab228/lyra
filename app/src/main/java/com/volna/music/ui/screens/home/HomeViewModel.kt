@@ -5,12 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
+import com.volna.music.domain.LastKnownLibrary
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.model.MoodCategory
 import com.volna.music.domain.model.Section
 import com.volna.music.ui.components.Load
 import com.volna.music.ui.components.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +52,9 @@ class HomeViewModel @Inject constructor(
     private var trendsRequested = false
     /** Растёт при смене сессии: ответы, запрошенные прежней, отбрасываются. */
     private var epoch = 0
+    private val lastKnown = music as? LastKnownLibrary
+    /** На экране прошлые подборки с диска, свежие ещё не пришли. */
+    private var showingLastKnown = false
 
     val ui: StateFlow<HomeUi> = combine(data, auth.state) { d, a ->
         d.copy(
@@ -59,18 +64,33 @@ class HomeViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUi())
 
     init {
-        loadForYou()
         // фоновая синхронизация с аккаунтом при входе в приложение — тихо обновляем подборки
         viewModelScope.launch { coordinator.syncTick.drop(1).collect { refresh() } }
-        // Вход/выход меняет рекомендации: перезагружаем главную.
         viewModelScope.launch {
-            auth.sessionChanges.distinctUntilChanged().drop(1).collect {
-                epoch++
-                data.update { s -> s.copy(forYou = Load.Loading, trends = if (trendsRequested) Load.Loading else s.trends) }
-                loadForYouInternal()
-                if (trendsRequested) loadTrendsInternal()
+            // восстановление входа при запуске — не смена сессии: без этого главная грузилась бы дважды
+            auth.awaitRestored()
+            // Вход/выход меняет рекомендации: перезагружаем главную.
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                auth.sessionChanges.distinctUntilChanged().drop(1).collect {
+                    epoch++
+                    showingLastKnown = false
+                    data.update { s -> s.copy(forYou = Load.Loading, trends = if (trendsRequested) Load.Loading else s.trends) }
+                    showLastKnown()
+                    loadForYouInternal()
+                    if (trendsRequested) loadTrendsInternal()
+                }
             }
+            showLastKnown()
+            loadForYouInternal()
         }
+    }
+
+    private suspend fun showLastKnown() {
+        val started = epoch
+        val sections = lastKnown?.lastHome()?.takeIf { it.isNotEmpty() } ?: return
+        if (started != epoch || data.value.forYou is Load.Ready) return
+        showingLastKnown = true
+        data.update { it.copy(forYou = Load.Ready(sections)) }
     }
 
     fun selectTab(tab: HomeTab) {
@@ -100,14 +120,31 @@ class HomeViewModel @Inject constructor(
         val started = epoch
         val r = runCatching { music.home().items }
         if (started != epoch) return
+        val overLastKnown = showingLastKnown
+        if (r.getOrNull()?.isNotEmpty() == true) showingLastKnown = false
         data.update { s ->
+            // уже показанное не заменяется ни ошибкой, ни пустым ответом
+            val shown = s.forYou as? Load.Ready
             s.copy(
                 forYou = r.fold(
-                    { if (it.isEmpty()) Load.Error("Пока нет подборок") else Load.Ready(it) },
-                    { e -> if (s.forYou is Load.Ready && s.refreshing) s.forYou else Load.Error(e.userMessage()) },
+                    {
+                        if (it.isEmpty()) shown ?: Load.Error("Пока нет подборок")
+                        else Load.Ready(if (overLastKnown && shown != null) keepOrder(shown.data, it) else it)
+                    },
+                    { e -> shown ?: Load.Error(e.userMessage()) },
                 ),
             )
         }
+    }
+
+    /** Свежие полки на местах прежних (по названию), новые — в конце: экран не перетасовывается под руками. */
+    private fun keepOrder(old: List<Section>, fresh: List<Section>): List<Section> {
+        val left = fresh.toMutableList()
+        val kept = old.mapNotNull { o ->
+            val i = left.indexOfFirst { it.title == o.title && it.subtitle == o.subtitle }
+            if (i < 0) null else left.removeAt(i)
+        }
+        return kept + left
     }
 
     private suspend fun loadTrendsInternal() {

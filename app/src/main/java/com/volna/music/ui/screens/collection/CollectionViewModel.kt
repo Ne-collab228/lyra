@@ -7,6 +7,7 @@ import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
 import com.volna.music.domain.DownloadItem
 import com.volna.music.domain.DownloadRepository
+import com.volna.music.domain.LastKnownLibrary
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.NotLoggedInException
 import com.volna.music.domain.PlayerController
@@ -25,6 +26,7 @@ import com.volna.music.ui.components.userMessage
 import com.volna.music.ui.navigation.CollectionTab
 import com.volna.music.ui.navigation.UiCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +74,7 @@ class CollectionViewModel @Inject constructor(
 
     /** Растёт при смене сессии: ответы, запрошенные прежней, отбрасываются. */
     private var epoch = 0
+    private val lastKnown = music as? LastKnownLibrary
 
     val ui: StateFlow<CollectionUi> = combine(data, auth.state, downloadRepo.downloads, settings.settings, auth.sessionExpired) { d, a, dl, s, expired ->
         d.copy(guest = a is AuthState.Guest, sessionExpired = expired, downloads = dl, limitMb = s.storageLimitMb)
@@ -84,18 +87,39 @@ class CollectionViewModel @Inject constructor(
                 coordinator.consumeCollectionRequest()
             }
         }
-        viewModelScope.launch {
-            // не auth.state: повторный вход в тот же аккаунт его не меняет
-            auth.sessionChanges.distinctUntilChanged().drop(1).collect {
-                epoch++
-                data.update { CollectionUi(tab = it.tab) }
-                refresh()
-            }
-        }
         viewModelScope.launch { downloadRepo.downloads.collect { refreshUsed() } }
         // фоновая синхронизация с аккаунтом при входе в приложение — тихо обновляем списки
         viewModelScope.launch { coordinator.syncTick.drop(1).collect { refresh() } }
-        refresh()
+        viewModelScope.launch {
+            // восстановление входа при запуске — не смена сессии
+            auth.awaitRestored()
+            // не auth.state: повторный вход в тот же аккаунт его не меняет
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                auth.sessionChanges.distinctUntilChanged().drop(1).collect {
+                    epoch++
+                    data.update { CollectionUi(tab = it.tab) }
+                    showLastKnown()
+                    refresh()
+                }
+            }
+            showLastKnown()
+            refresh()
+        }
+    }
+
+    /** Плейлисты и число лайков с прошлого раза, пока идёт запрос. */
+    private suspend fun showLastKnown() {
+        val cache = lastKnown ?: return
+        val started = epoch
+        val playlists = cache.lastPlaylists()
+        val liked = cache.lastLiked()
+        if (started != epoch) return
+        data.update { s ->
+            s.copy(
+                playlists = if (playlists != null && s.playlists !is Load.Ready) Load.Ready(playlists) else s.playlists,
+                likedCount = s.likedCount ?: liked?.size,
+            )
+        }
     }
 
     private fun refreshUsed() {
@@ -123,25 +147,27 @@ class CollectionViewModel @Inject constructor(
         if (tab == CollectionTab.Downloads || !loaded.add(tab)) return
         viewModelScope.launch {
             when (tab) {
-                CollectionTab.Playlists -> load({ music.libraryPlaylists() }, tab) { s, v -> s.copy(playlists = v) }
-                CollectionTab.Albums -> load({ music.libraryAlbums() }, tab) { s, v -> s.copy(albums = v) }
-                CollectionTab.Artists -> load({ music.libraryArtists() }, tab) { s, v -> s.copy(artists = v) }
-                CollectionTab.History -> load({ music.history() }, tab) { s, v -> s.copy(history = v) }
+                CollectionTab.Playlists -> load({ music.libraryPlaylists() }, tab, { it.playlists }) { s, v -> s.copy(playlists = v) }
+                CollectionTab.Albums -> load({ music.libraryAlbums() }, tab, { it.albums }) { s, v -> s.copy(albums = v) }
+                CollectionTab.Artists -> load({ music.libraryArtists() }, tab, { it.artists }) { s, v -> s.copy(artists = v) }
+                CollectionTab.History -> load({ music.history() }, tab, { it.history }) { s, v -> s.copy(history = v) }
                 CollectionTab.Downloads -> Unit
             }
         }
     }
 
-    private suspend fun <T> load(block: suspend () -> T, tab: CollectionTab, set: (CollectionUi, Load<T>) -> CollectionUi) {
+    private suspend fun <T> load(block: suspend () -> T, tab: CollectionTab, get: (CollectionUi) -> Load<T>, set: (CollectionUi, Load<T>) -> CollectionUi) {
         val started = epoch
-        data.update { set(it, Load.Loading).copy(needsLogin = it.needsLogin - tab) }
+        // уже показанный список остаётся на месте, пока не придёт новый
+        data.update { (if (get(it) is Load.Ready) it else set(it, Load.Loading)).copy(needsLogin = it.needsLogin - tab) }
         val result = runCatching { block() }
         if (started != epoch) return
         result.fold(
             { v -> data.update { set(it, Load.Ready(v)) } },
             { e ->
                 data.update {
-                    set(it, Load.Error(e.userMessage())).copy(needsLogin = if (e is NotLoggedInException) it.needsLogin + tab else it.needsLogin)
+                    if (get(it) is Load.Ready && e !is NotLoggedInException) it
+                    else set(it, Load.Error(e.userMessage())).copy(needsLogin = if (e is NotLoggedInException) it.needsLogin + tab else it.needsLogin)
                 }
             },
         )

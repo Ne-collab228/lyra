@@ -41,7 +41,9 @@ import com.volna.music.desktop.AppPaths
 import com.volna.music.desktop.audio.AudioEngine
 import com.volna.music.desktop.audio.createAudioEngine
 import com.volna.music.desktop.data.DesktopNetworkMonitor
+import com.volna.music.desktop.data.CachingMusicRepository
 import com.volna.music.desktop.data.FileWaveStore
+import com.volna.music.desktop.data.LibraryCache
 import com.volna.music.desktop.data.NoDownloads
 import com.volna.music.desktop.data.SafeFiles
 import com.volna.music.desktop.log.AppLog
@@ -80,6 +82,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -126,6 +129,7 @@ class AppContainer(
             val repo = AuthRepositoryImpl(
                 context, http, json, SessionStore(File(AppPaths.filesDir, "volna_session.bin"), SecretStoreBox(secrets), json),
                 browser = sessionKeeper,
+                onAccountDropped = { get<LibraryCache>().clear() },
             )
             sessionKeeper.attach(SessionKeeper.Target(repo::applyBrowserCookies, repo::hasKeptSession, repo::hasSavedSession, { repo.sessionExpired.value }))
             repo
@@ -133,7 +137,9 @@ class AppContainer(
         bind<AuthRepository> { get<AuthRepositoryImpl>() }
 
         bind<InnertubeConfig> { InnertubeConfig() }
-        bind<MusicRepository> { get<InnertubeMusicRepository>() }
+        // главная, плейлисты и лайки запоминаются на диске и при запуске показываются сразу
+        bind<LibraryCache> { LibraryCache(File(AppPaths.filesDir, "cache"), log) }
+        bind<MusicRepository> { CachingMusicRepository(get<InnertubeMusicRepository>().also { it.rejectGuestHome = true }, get(), get()) }
 
         // воспроизведение: цепочка клиентов InnerTube → NewPipe
         bind<PoTokenProvider> { NoPoTokenProvider }
@@ -238,6 +244,14 @@ class AppContainer(
         registry.get<com.volna.music.ui.navigation.AccountWatcher>().start()
         auth // создать репозиторий: он подключается к удержанию входа
         sessionKeeper.start(registry.get<NetworkMonitor>().isOnline)
+        appScope.launch {
+            // сохранённого входа нет вовсе — прежнему кэшу не место на диске
+            if (!auth.hasSavedSession()) registry.get<LibraryCache>().clear()
+        }
+        appScope.launch {
+            // связь вернулась: запросы, не прошедшие без неё, повторяются (на экранах пока прошлые списки)
+            registry.get<NetworkMonitor>().isOnline.drop(1).collect { if (it) registry.get<com.volna.music.ui.navigation.UiCoordinator>().requestRefresh() }
+        }
         val prefs = DesktopPrefs(context)
         audio.setNormalization(prefs.normalize)
         prefs.output?.let { runCatching { audio.selectOutput(it) } }
