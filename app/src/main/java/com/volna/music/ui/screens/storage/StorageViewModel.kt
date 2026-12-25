@@ -11,6 +11,11 @@ import com.volna.music.data.storage.StorageManager
 import com.volna.music.data.storage.StorageVolume
 import com.volna.music.domain.DownloadRepository
 import com.volna.music.domain.DownloadStatus
+import com.volna.music.domain.PlayerController
+import com.volna.music.domain.QueueSource
+import com.volna.music.domain.model.ArtistRef
+import com.volna.music.domain.model.Track
+import com.volna.music.ui.navigation.NowPlaying
 import com.volna.music.domain.SettingsRepository
 import com.volna.music.domain.WaveEngine
 import com.volna.music.ui.components.formatBytes
@@ -21,6 +26,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -179,11 +188,28 @@ data class DownloadsUi(
 class StorageDownloadsViewModel @Inject constructor(
     private val manager: StorageManager,
     private val coordinator: UiCoordinator,
+    private val downloadRepo: DownloadRepository,
+    private val player: PlayerController,
 ) : ViewModel() {
     private val state = MutableStateFlow(DownloadsUi())
     val ui: StateFlow<DownloadsUi> = state.asStateFlow()
 
+    /** Для подсветки текущего трека. */
+    val now: StateFlow<NowPlaying> = player.state
+        .map { NowPlaying(it.current?.videoId, it.isPlaying) }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NowPlaying())
+
     init { refresh() }
+
+    /** Играет нажатый трек; очередь — весь список в показанном порядке. */
+    fun play(videoId: String) {
+        val known = downloadRepo.downloads.value.associate { it.track.videoId to it.track }
+        val list = state.value.sorted.map { f ->
+            known[f.videoId] ?: Track(f.videoId, f.title, artists = listOf(ArtistRef(null, f.artist)), thumbnailUrl = f.coverUrl)
+        }
+        val i = list.indexOfFirst { it.videoId == videoId }
+        if (i >= 0) player.playQueue(list, i, QueueSource.Downloads)
+    }
 
     fun refresh() {
         viewModelScope.launch {

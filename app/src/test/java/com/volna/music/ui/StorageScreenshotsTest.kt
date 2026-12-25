@@ -119,6 +119,10 @@ class StorageScreenshotsTest {
         StorageDownloadsContent(DownloadsUi(files, true, DownloadSort.DATE), {}, {}, {}, {}, {}, {})
     }
 
+    @Test fun downloadsListPlaying() = shot("storage_downloads_playing") {
+        StorageDownloadsContent(DownloadsUi(files, true, DownloadSort.DATE), {}, {}, {}, {}, {}, {}, nowVideoId = "a2", nowPlaying = false)
+    }
+
     private fun entry(name: String, theme: ThemeMode) = shot(name, theme) {
         Column(Modifier.padding(16.dp).padding(top = 48.dp)) {
             val shape = RoundedCornerShape(28.dp)
