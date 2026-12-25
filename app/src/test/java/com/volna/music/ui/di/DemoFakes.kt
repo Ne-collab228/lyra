@@ -1,6 +1,7 @@
 // Демо-реализации для unit- и скриншот-тестов UI (бывшие временные привязки).
 package com.volna.music.ui.di
 
+import kotlinx.coroutines.flow.flow
 import com.volna.music.di.AppScope
 import com.volna.music.domain.*
 import com.volna.music.domain.model.*
@@ -164,7 +165,7 @@ class DemoMusicRepository @Inject constructor() : MusicRepository {
         lag(); return listOf(Section("Похожее", null, DemoData.trackItems(5, 6)))
     }
 
-    override suspend fun lyrics(track: Track): Lyrics? {
+    override fun lyrics(track: Track): Flow<Lyrics?> = flow {
         lag()
         val lines = listOf(
             "Выходим к воде, когда гаснет свет", "Город уходит тише и тише", "Волна подхватит, куда бы ни шёл",
@@ -172,10 +173,10 @@ class DemoMusicRepository @Inject constructor() : MusicRepository {
             "Дыши глубже, мы почти у дома", "Слышишь, как море зовёт по имени", "Всё, что было, — лишь пена и свет",
             "Всё, что будет, — новая волна",
         )
-        return Lyrics(
+        emit(Lyrics(
             lines.joinToString("\n"), "Демо",
             lines.mapIndexed { i, t -> LyricLine(i * 12_000L, t) },
-        )
+        ))
     }
 
     override suspend fun track(videoId: String): Track {

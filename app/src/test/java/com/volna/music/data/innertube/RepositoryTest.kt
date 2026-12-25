@@ -11,6 +11,7 @@ import com.volna.music.domain.model.SearchFilter
 import com.volna.music.domain.model.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -231,7 +232,7 @@ class RepositoryTest {
             200 to if (rec.path == "next") fx("next_radio.json") else fx("lyrics.json")
         }
         val r = repo()
-        val l = r.lyrics(Track("FGBhQbmPwH8", "One More Time"))!!
+        val l = r.lyrics(Track("FGBhQbmPwH8", "One More Time")).last()!!
         assertTrue(l.text.startsWith("One more time"))
         assertEquals(listOf("next", "browse"), requests.map { it.path })
         assertEquals("MPLYt_FY0XZwCKdnl", requests[1].body["browseId"]!!.jsonPrimitive.content)
@@ -244,7 +245,7 @@ class RepositoryTest {
 
     @Test fun lyrics_null_when_no_lyrics_tab() = runBlocking {
         handler = { 200 to fx("next_track.json") }
-        assertEquals(null, repo().lyrics(Track("FGBhQbmPwH8", "One More Time")))
+        assertEquals(null, repo().lyrics(Track("FGBhQbmPwH8", "One More Time")).last())
     }
 
     // ───────── страницы ─────────

@@ -79,7 +79,11 @@ interface MusicRepository {
     suspend fun radio(videoId: String? = null, playlistId: String? = null, continuation: String? = null): Page<Track>
     /** Вкладка «Похожее» у трека. */
     suspend fun related(videoId: String): List<Section>
-    suspend fun lyrics(track: Track): Lyrics?
+    /**
+     * Текст песни: может прийти дважды — сначала обычный, потом с таймингами. null — текста нет.
+     * Исключение после первого значения означает, что тайминги сейчас узнать не удалось (стоит повторить позже).
+     */
+    fun lyrics(track: Track): Flow<Lyrics?>
     /** Метаданные одного трека/видео (по ссылке или id). */
     suspend fun track(videoId: String): Track
 

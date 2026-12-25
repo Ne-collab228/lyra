@@ -281,7 +281,7 @@ class FakeMusicRepository(
 
     override suspend fun search(query: String, filter: SearchFilter, continuation: String?) = SearchResults(emptyList())
     override suspend fun searchSuggestions(query: String): List<String> = emptyList()
-    override suspend fun lyrics(track: Track): Lyrics? = null
+    override fun lyrics(track: Track): kotlinx.coroutines.flow.Flow<Lyrics?> = kotlinx.coroutines.flow.flowOf(null)
     override suspend fun track(videoId: String): Track = catalog.byId.getValue(videoId).track
     override suspend fun rate(videoId: String, status: LikeStatus) {}
     override suspend fun likeStatusOf(videoId: String): LikeStatus? = if (!loggedIn) null else when (videoId) {

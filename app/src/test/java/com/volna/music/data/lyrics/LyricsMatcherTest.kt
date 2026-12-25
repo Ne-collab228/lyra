@@ -81,4 +81,44 @@ class LyricsMatcherTest {
         assertNull(pick(track(), cand(lrc = "[00:10.00] a\n[05:00.00] b")))
         assertNull(pick(track(), cand(lrc = "[00:00.00] a\n[00:00.00] b")))
     }
+
+    private fun lrcAt(first: Double, text: String = "one") =
+        "[00:%05.2f] $text\n[00:%05.2f] $text\n[00:40.00] $text".format(java.util.Locale.ROOT, first, first + 3)
+
+    private val drumless = "[00:00.28] a\n[00:00.60] b\n[00:00.90] c\n[00:01.10] d\n[00:20.00] e"
+
+    @Test fun outlier_first_line_is_dropped_by_consensus() {
+        val t = track().copy(album = com.volna.music.domain.model.AlbumRef("id", "Alb"))
+        val lines = pick(
+            t, cand(album = "Alb", lrc = lrcAt(1.0)), cand(lrc = lrcAt(14.3), duration = 201.0),
+            cand(lrc = lrcAt(14.35), duration = 202.0), cand(lrc = lrcAt(14.8), duration = 202.0),
+        )
+        assertEquals(14_300L, lines!!.first().startMs)
+    }
+
+    @Test fun burst_of_lines_at_the_start_is_broken_even_without_consensus() {
+        assertNull(pick(track(), cand(lrc = drumless)))
+        assertEquals(14_300L, pick(track(), cand(lrc = drumless), cand(lrc = lrcAt(14.3), duration = 202.0))!!.first().startMs)
+    }
+
+    @Test fun two_disagreeing_candidates_are_not_both_rejected() =
+        assertEquals(5_000L, pick(track(), cand(lrc = lrcAt(5.0)), cand(lrc = lrcAt(15.0), duration = 201.0))!!.first().startMs)
+
+    @Test fun cyrillic_title_prefers_cyrillic_lyrics_over_album_match() {
+        val t = track("Звезда", "Кино").copy(album = com.volna.music.domain.model.AlbumRef("id", "Alb"))
+        val lines = pick(
+            t, cand("Звезда", "Кино", album = "Alb", lrc = lrcAt(10.0, "Beliy sneg")),
+            cand("Звезда", "Кино", duration = 201.0, lrc = lrcAt(10.0, "Белый снег")),
+        )
+        assertEquals("Белый снег", lines!!.first().text)
+    }
+
+    @Test fun new_noise_tails() {
+        for (title in listOf("Song (Премьера трека)", "Song (Mood Video)", "Song (prod. by X)", "Song [Prod. Y]", "Song prod. by X", "Song feat X")) {
+            assertEquals(title, "Song", LyricsMatcher.cleanTitle(title).first)
+        }
+        assertNotNull(pick(track("Song feat B", "A"), cand(artist = "B")))
+        assertNotNull(pick(track("Song", "Artist - Топик"), cand()))
+        assertNotNull(pick(track("Song", "Artist - Тема"), cand()))
+    }
 }
