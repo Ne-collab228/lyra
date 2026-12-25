@@ -156,6 +156,11 @@ function Run-Scenario([string]$name) {
     }
     function Lyra-Processes { Get-Process -Name 'Lyra' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [StringComparison]::OrdinalIgnoreCase) } }
     function Lyra-Window { @(Lyra-Processes | Where-Object { $_.Refresh(); -not $_.HasExited -and $_.MainWindowHandle -ne [IntPtr]::Zero }).Count -gt 0 }
+    # Первым появляется окно-заставка с логотипом: по наличию окна нельзя судить о запуске. Интерфейс нарисован, когда в журнале
+    # появилась новая строка «Запуск по этапам» (Get-Content читает файл, который программа ещё пишет).
+    $appLog = Join-Path $dataDir 'logs\lyra.log'
+    function Ready-Count { if (Test-Path -LiteralPath $appLog) { @(Get-Content -LiteralPath $appLog -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'Запуск по этапам' }).Count } else { 0 } }
+    function Wait-Ready([int]$before) { Wait-Until { (Ready-Count) -gt $before -and (Lyra-Window) } 90 }
 
     # Запуск с перехватом stdout/stderr; если процесс ушёл молча, собираем всё, что может объяснить причину.
     function Start-Lyra([string[]]$lyraArgs, [string]$tag) {
@@ -226,8 +231,9 @@ function Run-Scenario([string]$name) {
         Step "[$name] 3. Запуск: процесс и окно должны продержаться $AliveSeconds с"
         Set-Content -LiteralPath $marker -Value 'данные пользователя' -Encoding UTF8
         $since = Get-Date
+        $before = Ready-Count
         $launched = Start-Lyra @() 'run'
-        $hasWindow = Wait-Until { Lyra-Window } 90
+        $hasWindow = Wait-Ready $before
         if (-not $hasWindow) {
             # у приложения есть защита от падения в графике (RenderMode): после падения при следующем запуске эффекты выключены.
             # Первое падение видно как предупреждение; обязательно, чтобы второй запуск заработал.
@@ -238,10 +244,11 @@ function Run-Scenario([string]$name) {
             Copy-Item -LiteralPath (Join-Path $dataDir 'logs\lyra.log') -Destination (Join-Path $out 'app-first-run.log') -Force -ErrorAction SilentlyContinue
             Lyra-Processes | Stop-Process -Force -ErrorAction SilentlyContinue
             $since = Get-Date
+            $before = Ready-Count
             $launched = Start-Lyra @() 'run2'
-            $hasWindow = Wait-Until { Lyra-Window } 90
+            $hasWindow = Wait-Ready $before
         }
-        Check $hasWindow 'у программы появилось главное окно (за 90 с)'
+        Check $hasWindow 'у программы появилось главное окно с интерфейсом (за 90 с)'
         if ($hasWindow) {
             # пропустить приветствие настоящим щелчком мыши по «Пропустить» (смещение от левого верхнего угла окна 728x63 при размере по умолчанию)
             Start-Sleep -Seconds 6
@@ -254,8 +261,7 @@ function Run-Scenario([string]$name) {
         Take-Screenshot (Join-Path $out 'desktop.png')
 
         if ($hasWindow) {
-            $appLog = Join-Path $dataDir 'logs\lyra.log'
-            Check ([bool](Select-String -LiteralPath $appLog -Encoding UTF8 -Pattern 'архив классов: да' -Quiet)) 'программа запустилась с архивом классов'
+            Check ([bool](Get-Content -LiteralPath $appLog -Encoding UTF8 | Where-Object { $_ -match 'архив классов: да' })) 'программа запустилась с архивом классов'
         }
 
         Step "[$name] 4. Журнал программы"
@@ -281,6 +287,9 @@ function Run-Scenario([string]$name) {
         }
 
         Step "[$name] 6. Удаление"
+        # как будто пользователь включил «Запускать вместе с Windows»: удаление программы должно убрать запись
+        $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        Set-ItemProperty -Path $runKey -Name 'Lyra' -Value ('"' + (Join-Path $installDir 'Lyra.exe') + '" --tray')
         $ulog = Join-Path $out 'uninstall.log'
         [void](Invoke-Setup (Join-Path $installDir 'unins000.exe') @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$ulog`"") $ulog 120)
         # деинсталлятор Inno перезапускает себя из временной папки, поэтому ждём результат, а не процесс
@@ -288,6 +297,7 @@ function Run-Scenario([string]$name) {
         Check (-not (Test-Path -LiteralPath $startLnk)) 'ярлык в меню «Пуск» удалён'
         Check (-not (Test-Path -LiteralPath $deskLnk)) 'ярлык на рабочем столе удалён'
         Check ($null -eq (Get-ItemProperty -Path $uninstKey -ErrorAction SilentlyContinue)) 'запись об удалении убрана'
+        Check (Wait-Until { $null -eq (Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).Lyra } 30) 'запись автозапуска убрана'
         Check (Test-Path -LiteralPath $marker) 'данные пользователя после удаления остались (по умолчанию)'
     }
     catch {

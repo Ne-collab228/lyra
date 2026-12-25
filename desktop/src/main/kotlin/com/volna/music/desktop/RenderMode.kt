@@ -64,9 +64,12 @@ object RenderMode {
 
     /** Нормальный выход: сбоя графики не было, даже если приложение проработало меньше 8 секунд. */
     fun onExit() {
-        runCatching { Files.deleteIfExists(pending) }
+        // сначала отметка о выходе: крестик на заставке жмут, пока главный поток ещё идёт к guardStart
+        synchronized(pendingLock) {
+            exiting = true
+            runCatching { Files.deleteIfExists(pending) }
+        }
         // недоделанная проба не переживает Lyra (иначе мешала бы обновлению) и не считается неудачной
-        exiting = true
         probeProcess?.let { kill(it) }
     }
 
@@ -177,7 +180,10 @@ object RenderMode {
 
     /** Перед первым кадром окна: если JVM упадёт в графике, по этой отметке следующий запуск пройдёт без эффектов. */
     fun guardStart() {
-        if (android.os.Build.VERSION.SDK_INT > 30) runCatching { Files.writeString(pending, "1") }
+        synchronized(pendingLock) {
+            // выход уже начался: отметка пережила бы его, и следующий запуск прошёл бы без эффектов
+            if (!exiting && android.os.Build.VERSION.SDK_INT > 30) runCatching { Files.writeString(pending, "1") }
+        }
     }
 
     /**
@@ -198,6 +204,7 @@ object RenderMode {
     @Volatile private var pendingKey: String? = null
     @Volatile private var probeProcess: Process? = null
     @Volatile private var exiting = false
+    private val pendingLock = Any()
 
     /** Запускает отложенную пробу в фоновом потоке. Вызывать после показа окна; повторный вызов ничего не делает. */
     fun startPendingProbe() {

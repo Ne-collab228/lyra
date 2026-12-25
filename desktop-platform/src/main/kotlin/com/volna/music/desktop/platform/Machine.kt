@@ -35,6 +35,16 @@ private interface DisplayApi : StdCallLibrary {
 
 private const val PRIMARY_DEVICE = 0x4
 
+private interface ForegroundApi : StdCallLibrary {
+    fun AllowSetForegroundWindow(processId: Int): Boolean
+}
+
+/** Разрешает процессу [processId] вывести своё окно на передний план (действует до следующего ввода пользователя). */
+internal fun allowForeground(processId: Int) {
+    if (!isWindows()) return
+    runCatching { Native.load("user32", ForegroundApi::class.java).AllowSetForegroundWindow(processId) }
+}
+
 /** Видеокарта основного экрана; null, если узнать не удалось. */
 fun primaryAdapterName(): String? = runCatching {
     val api = Native.load("user32", DisplayApi::class.java)

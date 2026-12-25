@@ -50,7 +50,7 @@ internal class FileSocketSingleInstance(dataDir: Path, activateRunning: Boolean 
         server = s
         // порт пишется во временный файл и переименовывается: второй экземпляр не прочитает половину
         val tmp = portFile.resolveSibling("instance.port.tmp")
-        Files.writeString(tmp, "${s.localPort}\n$token\n")
+        Files.writeString(tmp, "${s.localPort}\n$token\n${ProcessHandle.current().pid()}\n")
         Files.move(tmp, portFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         Thread({
             while (!s.isClosed) {
@@ -109,6 +109,9 @@ internal class FileSocketSingleInstance(dataDir: Path, activateRunning: Boolean 
                 val port = lines?.getOrNull(0)?.trim()?.toIntOrNull()
                 val tok = lines?.getOrNull(1)?.trim()
                 if (port != null && tok != null) {
+                    // эту копию запустил пользователь, ей Windows разрешает выводить окна вперёд, работающей в фоне — нет:
+                    // разрешение передаётся ей до просьбы показаться
+                    if (command == "ACTIVATE") lines.getOrNull(2)?.trim()?.toIntOrNull()?.let(::allowForeground)
                     try {
                         Socket(InetAddress.getLoopbackAddress(), port).use { c ->
                             c.getOutputStream().apply { write("$command $tok\n".toByteArray()); flush() }

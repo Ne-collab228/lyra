@@ -114,7 +114,7 @@ object StartupSplash {
     /** Повторный щелчок по ярлыку во время запуска. */
     fun toFront() {
         EventQueue.invokeLater {
-            frame?.let { it.extendedState = it.extendedState and Frame.ICONIFIED.inv(); it.toFront(); it.requestFocus() }
+            frame?.let { it.extendedState = it.extendedState and Frame.ICONIFIED.inv(); bringToFront(it) }
         }
     }
 

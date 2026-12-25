@@ -36,6 +36,7 @@ import com.volna.music.desktop.ui.LyraRoot
 import com.volna.music.desktop.ui.SplashColors
 import com.volna.music.desktop.ui.StartupSplash
 import com.volna.music.desktop.ui.WindowPrefs
+import com.volna.music.desktop.ui.bringToFront
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
@@ -79,6 +80,8 @@ fun main(args: Array<String>) {
     val mainThread = Thread.currentThread()
     Thread.setDefaultUncaughtExceptionHandler { t, e ->
         AppLog.e("Crash", "Необработанное исключение в потоке ${t.name}", e)
+        // заставка поверх всех окон не должна закрывать сообщение об ошибке
+        StartupSplash.dismiss()
         // без главного потока приложения нет: иначе остался бы невидимый (или с одной заставкой) процесс, занявший место единственной копии
         if (t === mainThread) exitProcess(1)
     }
@@ -189,6 +192,8 @@ fun main(args: Array<String>) {
                 androidx.compose.runtime.withFrameNanos { }
                 androidx.compose.runtime.withFrameNanos { }
                 shellShown = true
+                // открыли из трея: окно создано фоновым процессом и само вперёд не выйдет
+                if (inTray) java.awt.EventQueue.invokeLater { bringToFront(window) }
             }
             // окно видно, но не в фокусе: декоративные анимации идут реже
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
@@ -232,12 +237,11 @@ fun main(args: Array<String>) {
             // проба графики, если её ещё не было: в фоне, чтобы не задерживать показ окна
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(3000); RenderMode.startPendingProbe() }
             LaunchedEffect(Unit) {
-                if (inTray) java.awt.EventQueue.invokeLater { window.toFront(); window.requestFocus() } // открыли из трея
                 instance.onActivate {
                     // второй запуск: показать окно из трея и из свёрнутого состояния
                     visible = true
                     state.isMinimized = false
-                    java.awt.EventQueue.invokeLater { window.isVisible = true; window.isMinimized = false; window.toFront(); window.requestFocus() }
+                    java.awt.EventQueue.invokeLater { window.isVisible = true; window.isMinimized = false; bringToFront(window) }
                 }
             }
             // пока в поле ввода идёт набор текста, пробел и Ctrl+стрелки/Ctrl+L остаются обычными клавишами текста

@@ -1,6 +1,8 @@
 package com.volna.music.desktop
 
 import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.TimeUnit
 
 /**
@@ -48,7 +50,7 @@ object StartupArchive {
         val target = File(appDir, ARCHIVE)
         val ok = finished && process.exitValue() == 0 && tmp.length() > 0 && run {
             tmp.setWritable(true) // Java помечает архив «только чтение»: тогда его не удалить ни здесь, ни деинсталлятору
-            (!target.exists() || remove(target)) && tmp.renameTo(target)
+            flush(tmp) && (!target.exists() || remove(target)) && tmp.renameTo(target)
         }
         if (!ok) remove(tmp)
         return ok
@@ -56,6 +58,11 @@ object StartupArchive {
 
     internal fun dumpOptions(): String =
         "-Xshare:dump -XX:SharedArchiveFile=$ARCHIVE.tmp -XX:SharedClassListFile=$CLASS_LIST -Xlog:disable"
+
+    /** Содержимое на диск до переименования: иначе после сбоя питания под рабочим именем мог бы оказаться пустой файл. */
+    private fun flush(file: File): Boolean = runCatching {
+        FileChannel.open(file.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
+    }.isSuccess
 
     private fun remove(file: File): Boolean {
         file.setWritable(true)
