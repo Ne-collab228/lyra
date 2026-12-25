@@ -301,7 +301,7 @@ fun LyricsSheetContent(
                     is LyricsUi.Error -> ErrorState(lyrics.message, onRetry)
                     is LyricsUi.Ready ->
                         if (lyrics.videoId != null && lyrics.videoId != ui.track?.videoId) LyricsSkeleton()
-                        else key(lyrics) { LyricsView(lyrics, ui.positionMs, onSeek) }
+                        else key(lyrics.videoId, lyrics.lyrics.synced != null) { LyricsView(lyrics, ui.positionMs, onSeek) }
                 }
             }
         }

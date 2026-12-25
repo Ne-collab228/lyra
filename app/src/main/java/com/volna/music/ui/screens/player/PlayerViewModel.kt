@@ -122,6 +122,8 @@ class PlayerViewModel @Inject constructor(
     val lyrics: StateFlow<LyricsUi> = _lyrics
     private var lyricsFor: String? = null
     private var lyricsJob: Job? = null
+    /** Тайминги не удалось узнать из-за временного сбоя: при следующем открытии спросить снова. */
+    private var lyricsRetry = false
 
     fun playPause() = player.togglePlayPause()
     fun next() = player.next()
@@ -168,21 +170,28 @@ class PlayerViewModel @Inject constructor(
         // Тайминги сверяются по длительности того, что реально играет.
         val duration = u.durationMs.takeIf { it > 0 } ?: t.durationMs
         val key = "${t.videoId}|${duration != null}"
-        if (!force && lyricsFor == key && _lyrics.value !is LyricsUi.Error) return
+        val current = _lyrics.value
+        if (!force && lyricsFor == key && current !is LyricsUi.Error && !lyricsRetry) return
+        // Повтор для того же трека: уже показанный текст не заменяем заглушкой.
+        val keep = !force && lyricsFor == key && current is LyricsUi.Ready
         lyricsFor = key
+        lyricsRetry = false
         lyricsJob?.cancel() // ответ на прежний трек не должен попасть в новый
-        _lyrics.value = LyricsUi.Loading
+        if (!keep) _lyrics.value = LyricsUi.Loading
         lyricsJob = viewModelScope.launch {
-            val result = try {
-                val found = music.lyrics(t.copy(durationMs = duration))
-                if (found == null || found.text.isBlank()) LyricsUi.Missing else LyricsUi.Ready(found, t.videoId)
+            var shown = keep
+            try {
+                music.lyrics(t.copy(durationMs = duration)).collect { found ->
+                    ensureActive()
+                    _lyrics.value = if (found == null || found.text.isBlank()) LyricsUi.Missing else LyricsUi.Ready(found, t.videoId)
+                    shown = _lyrics.value is LyricsUi.Ready
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                LyricsUi.Error("Не удалось загрузить текст")
+                ensureActive()
+                if (shown) lyricsRetry = true else _lyrics.value = LyricsUi.Error("Не удалось загрузить текст")
             }
-            ensureActive()
-            _lyrics.value = result
         }
     }
 

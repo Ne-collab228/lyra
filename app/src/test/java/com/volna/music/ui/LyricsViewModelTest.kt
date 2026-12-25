@@ -1,5 +1,9 @@
 package com.volna.music.ui
 
+import java.io.IOException
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.Flow
+import com.volna.music.domain.model.LyricLine
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.PlayerState
 import com.volna.music.domain.model.Lyrics
@@ -30,9 +34,9 @@ class LyricsViewModelTest {
         val asked = mutableListOf<Track>()
 
         // NonCancellable: даже если источник не отменяется и отвечает поздно, ответ не должен попасть к новому треку.
-        override suspend fun lyrics(track: Track): Lyrics? {
+        override fun lyrics(track: Track): Flow<Lyrics?> = flow {
             asked += track
-            return withContext(NonCancellable) { answers.getOrPut(track.videoId) { CompletableDeferred() }.await() }
+            emit(withContext(NonCancellable) { answers.getOrPut(track.videoId) { CompletableDeferred() }.await() })
         }
     }
 
@@ -53,5 +57,37 @@ class LyricsViewModelTest {
         runCurrent()
         assertEquals(LyricsUi.Ready(Lyrics("текст B"), "b"), vm.lyrics.value)
         assertEquals(listOf(100_000L, 120_000L), music.asked.map { it.durationMs })
+    }
+
+    @Test fun transientFailureKeepsPlainTextAndAsksAgainOnReopen() = runTest {
+        val plain = Lyrics("обычный")
+        val synced = Lyrics("обычный", "LRCLIB", listOf(LyricLine(1_000, "обычный")))
+        var calls = 0
+        val music = object : MusicRepository by DemoMusicRepository() {
+            override fun lyrics(track: Track): Flow<Lyrics?> = flow {
+                calls++
+                emit(plain)
+                if (calls == 1) throw IOException("429")
+                emit(synced)
+            }
+        }
+        val player = FakePlayer().also { it.set(PlayerState(current = Track("a", "A"), durationMs = 100_000)) }
+        val coordinator = UiCoordinator(music, FakeDownloads(), FakeSettings(), player, RecordingBus(), backgroundScope)
+        val vm = PlayerViewModel(player, FakeWave(), music, FakeDownloads(), coordinator, SleepTimer(backgroundScope))
+        vm.ui.onEach { }.launchIn(backgroundScope)
+        val seen = mutableListOf<LyricsUi>()
+        vm.lyrics.onEach { seen += it }.launchIn(backgroundScope)
+        runCurrent()
+        vm.loadLyrics()
+        runCurrent()
+        assertEquals(LyricsUi.Ready(plain, "a"), vm.lyrics.value)
+        seen.clear()
+        vm.loadLyrics() // повторное открытие
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals("без заглушки: одна замена", listOf<LyricsUi>(LyricsUi.Ready(synced, "a")), seen)
+        vm.loadLyrics() // успех окончателен
+        runCurrent()
+        assertEquals(2, calls)
     }
 }

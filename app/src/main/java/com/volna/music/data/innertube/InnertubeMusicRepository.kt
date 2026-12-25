@@ -7,6 +7,7 @@ import com.volna.music.data.innertube.parse.ShelfParser
 import com.volna.music.data.innertube.parse.parseWatchLikeStatus
 import com.volna.music.data.likes.LikeStateStore
 import com.volna.music.data.lyrics.LrcLib
+import com.volna.music.data.lyrics.LrcResult
 import com.volna.music.data.innertube.parse.get
 import com.volna.music.data.innertube.parse.str
 import com.volna.music.domain.AuthRepository
@@ -30,6 +31,8 @@ import com.volna.music.domain.model.SearchResults
 import com.volna.music.domain.model.Section
 import com.volna.music.domain.model.Track
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +40,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -208,7 +212,7 @@ class InnertubeMusicRepository @Inject constructor(
     }
 
     /** Порядок: тайминги YouTube (только со входом) → тайминги LRCLIB → обычный текст YouTube. */
-    override suspend fun lyrics(track: Track): Lyrics? {
+    override fun lyrics(track: Track): Flow<Lyrics?> = flow {
         var failure: Exception? = null
         val youtube = try {
             youtubeLyrics(YoutubeLinks.videoIdOrSelf(track.videoId))
@@ -218,13 +222,21 @@ class InnertubeMusicRepository @Inject constructor(
             failure = e
             null
         }
-        if (!youtube?.synced.isNullOrEmpty()) return youtube
-        val lines = lrcLib?.synced(track)
-        if (lines != null) {
-            return Lyrics(youtube?.text ?: lines.joinToString("\n") { it.text }, LrcLib.SOURCE, lines)
+        if (youtube != null) emit(youtube) // обычный текст показываем сразу, не дожидаясь LRCLIB
+        if (!youtube?.synced.isNullOrEmpty()) return@flow
+        when (val found = lrcLib?.find(track, youtube?.text)) {
+            is LrcResult.Found -> {
+                val text = youtube?.text ?: found.lines.joinToString("\n") { it.text }
+                emit(Lyrics(text, LrcLib.SOURCE, found.lines))
+                return@flow
+            }
+            LrcResult.Failed -> throw failure ?: IOException("LRCLIB не ответил")
+            LrcResult.NotFound, null -> Unit
         }
-        failure?.let { throw it }
-        return youtube
+        if (youtube == null) {
+            failure?.let { throw it }
+            emit(null)
+        }
     }
 
     private suspend fun youtubeLyrics(id: String): Lyrics? {

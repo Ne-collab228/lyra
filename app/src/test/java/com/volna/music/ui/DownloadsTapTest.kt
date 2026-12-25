@@ -45,6 +45,7 @@ import com.volna.music.domain.DownloadItem
 import com.volna.music.domain.DownloadStatus
 import com.volna.music.domain.QueueSource
 import com.volna.music.domain.model.AudioQuality
+import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.Track
 import com.volna.music.ui.components.ItemActions
 import com.volna.music.ui.di.DemoMusicRepository
@@ -131,6 +132,8 @@ class DownloadsTapTest {
         return bb.array()
     }
 
+    private fun fullTrack(id: String) = Track(id, "Song $id", listOf(ArtistRef("ar-$id", "Artist $id")), durationMs = 5000)
+
     private class Env(val vm: StorageDownloadsViewModel, val player: FakePlayer, val repo: DownloadRepository)
 
     /** Три скачанных трека; по дате показываются c, b, a, по названию — a, b, c. */
@@ -144,14 +147,14 @@ class DownloadsTapTest {
                 storage.audioFile(id, "wav").writeBytes(wav(5))
                 dao.upsert(
                     DownloadEntity(
-                        videoId = id, title = "Song $id", artistsJson = "[]", albumId = null, albumTitle = null, durationMs = 5000,
+                        videoId = id, title = "Song $id", artistsJson = """[{"id":"ar-$id","name":"Artist $id"}]""", albumId = null, albumTitle = null, durationMs = 5000,
                         thumbnailUrl = null, isExplicit = false, isVideo = false, quality = "HIGH", status = "DONE",
                         fileName = "$id.wav", addedAt = i.toLong(), updatedAt = i.toLong(),
                     ),
                 )
             }
         }
-        val base = FakeDownloads().apply { set(listOf(item("c"), item("b"), item("a"))) }
+        val base = FakeDownloads().apply { set(listOf("c", "b", "a").map { item(it).copy(track = fullTrack(it)) }) }
         val repo = FileRepo(dao, base)
         val player = FakePlayer()
         val manager = StorageManager(context, StreamCache(context), storage, dao, repo)
@@ -170,6 +173,8 @@ class DownloadsTapTest {
         rule.onNodeWithText("Song b").performClick()
         rule.waitForIdle()
         assertEquals(listOf("c", "b", "a"), env.player.state.value.queue.map { it.videoId })
+        // в очередь уходит полный Track: по исполнителям и длительности подбирается текст песни
+        assertEquals(listOf("c", "b", "a").map(::fullTrack), env.player.state.value.queue)
         assertEquals("b", env.player.state.value.current?.videoId)
         assertEquals(QueueSource.Downloads, env.player.state.value.source)
         rule.onNodeWithText("Удалить «Song b»?").assertDoesNotExist()

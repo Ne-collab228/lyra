@@ -1,5 +1,10 @@
 package com.volna.music.data.lyrics
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
+import com.volna.music.domain.model.Lyrics
 import com.volna.music.data.innertube.InnertubeClient
 import com.volna.music.data.innertube.InnertubeConfig
 import com.volna.music.data.innertube.InnertubeLog
@@ -78,13 +83,13 @@ class LyricsSourceTest {
 
     @Test fun youtube_timings_win_and_lrclib_is_not_asked() = runBlocking {
         youtubeSynced = true
-        val l = repo(logged = true).lyrics(track)!!
+        val l = repo(logged = true).lyrics(track).last()!!
         assertEquals(1_200L, l.synced!!.first().startMs)
         assertTrue(lrclibRequests.isEmpty())
     }
 
     @Test fun no_youtube_timings_uses_lrclib_and_keeps_youtube_text() = runBlocking {
-        val l = repo(logged = true).lyrics(track)!!
+        val l = repo(logged = true).lyrics(track).last()!!
         assertEquals(listOf(10_000L, 20_000L), l.synced!!.map { it.startMs })
         assertEquals("LRCLIB", l.source)
         assertEquals("plain text", l.text)
@@ -96,27 +101,61 @@ class LyricsSourceTest {
 
     @Test fun guest_and_track_without_lyrics_tab_still_get_timings() = runBlocking {
         youtubeTab = false
-        assertEquals("LRCLIB", repo(logged = false).lyrics(track)!!.source)
+        assertEquals("LRCLIB", repo(logged = false).lyrics(track).last()!!.source)
     }
 
     @Test fun youtube_error_falls_back_to_lrclib_or_is_rethrown() = runBlocking {
         youtubeFails = true
-        assertEquals("LRCLIB", repo(logged = false).lyrics(track)!!.source)
+        assertEquals("LRCLIB", repo(logged = false).lyrics(track).last()!!.source)
         lrclib = { 200 to "[]" }
-        assertTrue(runCatching { repo(logged = false).lyrics(track) }.isFailure)
+        assertTrue(runCatching { repo(logged = false).lyrics(track).toList() }.isFailure)
     }
 
-    @Test fun lrclib_failure_or_mismatch_gives_plain_text() = runBlocking {
-        val answers = listOf<() -> Pair<Int, String>>(
-            { throw IOException("down") }, { 500 to "oops" }, { 200 to "не json {" }, { 200 to "[]" },
-            { 200 to FOUND.replace("200.0", "230.0") },
+    /** Значения потока и признак, что в конце был сбой. */
+    private suspend fun collect(logged: Boolean = false): Pair<List<Lyrics?>, Boolean> {
+        val values = mutableListOf<Lyrics?>()
+        var failed = false
+        repo(logged).lyrics(track).catch { failed = true }.collect { values += it }
+        return values to failed
+    }
+
+    @Test fun lrclib_failure_or_mismatch_gives_plain_text_and_only_failure_is_retryable() = runBlocking {
+        val failures = listOf<() -> Pair<Int, String>>(
+            { throw IOException("down") }, { 500 to "oops" }, { 429 to "slow down" }, { 200 to "не json {" },
         )
-        for (answer in answers) {
-            lrclib = answer
-            val l = repo(logged = false).lyrics(track)!!
-            assertEquals("plain text", l.text)
-            assertNull(l.synced)
+        val misses = listOf<() -> Pair<Int, String>>(
+            { 404 to "{}" }, { 200 to "[]" }, { 200 to FOUND.replace("200.0", "230.0") },
+        )
+        for ((answers, transient) in listOf(failures to true, misses to false)) {
+            for (answer in answers) {
+                lrclib = answer
+                val (values, failed) = collect()
+                assertEquals("plain text", values.single()!!.text)
+                assertNull(values.single()!!.synced)
+                assertEquals(transient, failed)
+            }
         }
+    }
+
+    @Test fun plain_text_is_emitted_before_lrclib_answers() = runBlocking {
+        val first = repo(logged = false).lyrics(track).first()!!
+        assertEquals("plain text", first.text)
+        assertNull(first.synced)
+        assertTrue(lrclibRequests.isEmpty())
+    }
+
+    @Test fun transliteration_is_not_shown_instead_of_youtube_text() = runBlocking {
+        lrclib = { 200 to FOUND.replace("one", "один").replace("two", "два") }
+        val (values, failed) = collect()
+        assertNull(values.single()!!.synced)
+        assertFalse(failed)
+    }
+
+    @Test fun yo_is_retried_as_e_once_when_nothing_matched() = runBlocking {
+        val yo = track.copy(title = "Ещё")
+        lrclib = { 200 to if ('ё' in lrclibRequests.last().queryParameter("track_name")!!) "[]" else FOUND.replace("\"Song\"", "\"Еще\"") }
+        assertEquals(2, LrcLib(http(), json).synced(yo)!!.size)
+        assertEquals(listOf("Ещё", "Еще"), lrclibRequests.map { it.queryParameter("track_name") })
     }
 
     @Test fun cancellation_is_not_swallowed() = runBlocking {
