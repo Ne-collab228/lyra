@@ -3,10 +3,12 @@ package com.volna.music.desktop.platform
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
+import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.Kernel32Util
 import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinNT
+import com.sun.jna.platform.win32.WinReg
 import com.sun.jna.win32.StdCallLibrary
 
 /** Сведения о компьютере и ожидание обновления экрана: то, чего нет в Java. Всё на ошибке возвращает «не знаю». */
@@ -43,6 +45,20 @@ fun primaryAdapterName(): String? = runCatching {
     }
     null
 }.getOrNull()
+
+/**
+ * Названия видеоадаптеров из реестра (первые четыре записи класса «Видеоадаптеры»), только чтение. Напрямую, а не через
+ * `reg query`: четыре запуска reg.exe стоили запуску Lyra пятой части секунды.
+ */
+fun displayAdapterNames(): List<String> = (0..3).mapNotNull { i ->
+    runCatching {
+        Advapi32Util.registryGetStringValue(
+            WinReg.HKEY_LOCAL_MACHINE,
+            "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\000$i",
+            "DriverDesc",
+        ).trim().ifEmpty { null }
+    }.getOrNull()
+}
 
 /** Ждёт следующего обновления экрана композитором Windows. false — ждать нечем. */
 fun waitForScreenRefresh(): Boolean = runCatching { dwmFlush?.DwmFlush() == 0 }.getOrDefault(false)

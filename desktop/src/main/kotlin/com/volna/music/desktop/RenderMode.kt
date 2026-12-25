@@ -1,6 +1,7 @@
 package com.volna.music.desktop
 
 import com.volna.music.desktop.log.AppLog
+import com.volna.music.desktop.platform.displayAdapterNames
 import com.volna.music.desktop.platform.primaryAdapterName
 import java.nio.file.Files
 import java.nio.file.Path
@@ -272,14 +273,7 @@ object RenderMode {
 
     private fun gpuSignature(): String {
         if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) return "other"
-        val names = (0..3).mapNotNull { i ->
-            runCatching {
-                val p = ProcessBuilder("reg", "query", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\000$i", "/v", "DriverDesc")
-                    .redirectErrorStream(true).start()
-                val out = p.inputStream.bufferedReader().readText(); p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
-                Regex("DriverDesc\\s+REG_SZ\\s+(.+)").find(out)?.groupValues?.get(1)?.trim()
-            }.getOrNull()
-        }
+        val names = displayAdapterNames()
         val remote = System.getenv("SESSIONNAME").orEmpty().startsWith("RDP", true)
         return names.joinToString("+").ifEmpty { "unknown" } + if (remote) "+RDP" else ""
     }

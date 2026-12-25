@@ -267,6 +267,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     }
     androidx.compose.runtime.SideEffect { onBareBottom(bareBottom) }
     androidx.compose.runtime.SideEffect { NavProbe.listener?.invoke(nav) }
+    androidx.compose.runtime.SideEffect { com.volna.music.desktop.StartupTrace.mark("каркас") }
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
@@ -282,6 +283,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     ) {
         Box(
             Modifier.fillMaxSize()
+                .drawWithContent { drawContent(); com.volna.music.desktop.StartupTrace.finish("первый кадр") }
                 .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.input.pointer.PointerEventPass.Initial) { e ->
                     e.changes.firstOrNull()?.position?.let { com.volna.music.ui.components.DesktopPointer.x = it.x.toInt(); com.volna.music.ui.components.DesktopPointer.y = it.y.toInt() }
                     if (e.buttons.isBackPressed) back.dispatch()

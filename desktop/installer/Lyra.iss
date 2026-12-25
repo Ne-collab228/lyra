@@ -77,6 +77,8 @@ russian.WindowsTooOld=Для Lyra нужна 64-битная Windows 10 верс
 english.WindowsTooOld=Lyra requires 64-bit Windows 10 version 2004 (build 19041) or later, or Windows 11. Please update Windows. Setup will now exit.
 russian.DirIsUserData=Эта папка предназначена для данных Lyra (%LOCALAPPDATA%\Lyra). Выберите другую папку для программы.
 english.DirIsUserData=This folder is used for Lyra user data (%LOCALAPPDATA%\Lyra). Please choose another folder for the program.
+russian.Optimizing=Ускоряется запуск Lyra. Это занимает меньше минуты…
+english.Optimizing=Speeding up Lyra startup. This takes less than a minute…
 russian.RemoveUserData=Удалить также данные пользователя: настройки, кэш, журналы и сохранённый вход в аккаунт (%LOCALAPPDATA%\Lyra)?%n%nЕсли нажать «Нет», они сохранятся для следующей установки. Отдельный профиль браузера Lyra удаляется в любом случае.
 english.RemoveUserData=Also remove user data: settings, cache, logs and the saved account sign-in (%LOCALAPPDATA%\Lyra)?%n%nIf you choose No, they are kept for the next installation. The separate Lyra browser profile is removed in any case.
 
@@ -108,11 +110,18 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{ap
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon; AppUserModelID: "{#AppUserModelId}"
 
 [Run]
+; Архив классов Java для быстрого запуска: строится из только что скопированных файлов (Java сверяет их пути, размеры и даты,
+; поэтому заранее при сборке его не сделать), только для этой папки, без окон и без обращения к данным пользователя.
+; Не получилось — установка продолжается, Lyra запускается без него, только дольше.
+Filename: "{app}\{#AppExe}"; Parameters: "--build-cds"; WorkingDir: "{app}"; StatusMsg: "{cm:Optimizing}"; Flags: runhidden waituntilterminated
 ; «Запустить Lyra» на последней странице (в тихом режиме не выполняется). runasoriginaluser: при установке для всех
 ; пользователей программа запускается не от администратора.
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
+; построены после копирования файлов (--build-cds), поэтому в журнале деинсталлятора их нет
+Type: files; Name: "{app}\app\lyra.jsa"
+Type: files; Name: "{app}\app\lyra.jsa.tmp"
 ; Файлы и подпапки, которые поставил установщик, удаляет сам деинсталлятор по своему журналу; саму папку — только если она опустела.
 Type: dirifempty; Name: "{app}"
 

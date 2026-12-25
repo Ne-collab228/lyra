@@ -1,4 +1,9 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.security.MessageDigest
+import java.util.jar.JarFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // Lyra для Windows. Платформенно-независимый код Android-приложения подключается прямо из app/src/main/java
@@ -94,10 +99,97 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
 }
 
+// После createDistributable: один jar вместо ~90 и ссылка на архив классов (см. StartupArchive). Java ищет каждый класс
+// по всем jar по очереди: с одним jar запуск короче, а архив на компьютере пользователя строится в несколько раз быстрее.
+// Нативные библиотеки FFmpeg остаются отдельным jar: javacpp распаковывает их в папку с именем jar, и из общего jar
+// они копировались бы заново после каждого обновления.
+abstract class MergeAppJars : DefaultTask() {
+    @get:Internal abstract val appDir: DirectoryProperty
+    /** Список классов для архива; кладётся рядом с jar. */
+    @get:Internal abstract val classList: RegularFileProperty
+
+    @TaskAction
+    fun merge() {
+        val dir = appDir.get().asFile
+        val cfg = dir.resolve("Lyra.cfg")
+        classList.get().asFile.copyTo(dir.resolve("lyra.classlist"), overwrite = true)
+        val lines = cfg.readLines()
+        val prefix = "app.classpath=\$APPDIR\\"
+        val (natives, code) = lines.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }.partition { "natives" in it }
+        if (code.size < 2) return // уже объединены
+        val tmp = dir.resolve("lyra.tmp")
+        val seen = HashSet<String>()
+        val services = LinkedHashMap<String, LinkedHashSet<String>>()
+        val multiRelease = code.any { name ->
+            JarFile(dir.resolve(name)).use { it.manifest?.mainAttributes?.getValue("Multi-Release") == "true" }
+        }
+        // даты записей постоянные или из исходного jar: одинаковый состав даёт одинаковый файл
+        val fixed = 315_619_200_000L
+        ZipOutputStream(tmp.outputStream().buffered()).use { out ->
+            fun put(name: String, time: Long, bytes: ByteArray) {
+                out.putNextEntry(ZipEntry(name).also { it.time = time })
+                out.write(bytes)
+                out.closeEntry()
+            }
+            put("META-INF/MANIFEST.MF", fixed, ("Manifest-Version: 1.0\r\n" + (if (multiRelease) "Multi-Release: true\r\n" else "") + "\r\n").toByteArray())
+            for (name in code) ZipFile(dir.resolve(name)).use { zip ->
+                for (e in zip.entries()) {
+                    val n = e.name
+                    when {
+                        n == "META-INF/MANIFEST.MF" || n.endsWith("module-info.class") -> {}
+                        n.startsWith("META-INF/") && (n.endsWith(".SF") || n.endsWith(".RSA") || n.endsWith(".DSA")) -> {}
+                        n.startsWith("META-INF/services/") && !e.isDirectory ->
+                            services.getOrPut(n) { LinkedHashSet() } += zip.getInputStream(e).reader().readLines().filter { it.isNotBlank() }
+                        seen.add(n) -> put(n, e.time, zip.getInputStream(e).readBytes()) // первый по порядку classpath побеждает, как при запуске
+                    }
+                }
+            }
+            for ((name, providers) in services) put(name, fixed, providers.joinToString("\n", postfix = "\n").toByteArray())
+        }
+        // jnidispatch.dll рядом с программой: иначе JNA при каждом запуске распаковывает её из jar в %TEMP%
+        val unpackedJna = ZipFile(tmp).use { zip ->
+            val dll = zip.getEntry("com/sun/jna/win32-x86-64/jnidispatch.dll") ?: return@use false
+            dir.resolve("jnidispatch.dll").writeBytes(zip.getInputStream(dll).readBytes())
+            true
+        }
+        val hash = MessageDigest.getInstance("SHA-256").digest(tmp.readBytes()).take(8).joinToString("") { "%02x".format(it) }
+        val merged = "lyra-$hash.jar"
+        code.forEach { check(dir.resolve(it).delete()) { "не удалён $it" } }
+        check(tmp.renameTo(dir.resolve(merged))) { "не переименован $tmp" }
+        val result = ArrayList<String>()
+        var classpathWritten = false
+        for (line in lines) {
+            if (line.startsWith(prefix)) {
+                if (!classpathWritten) (listOf(merged) + natives).forEach { result += prefix + it }
+                classpathWritten = true
+                continue
+            }
+            result += line
+            if (line == "[JavaOptions]") {
+                result += "java-options=-XX:SharedArchiveFile=\$APPDIR\\lyra.jsa"
+                if (unpackedJna) result += "java-options=-Djna.boot.library.path=\$APPDIR"
+            }
+        }
+        cfg.writeText(result.joinToString(System.lineSeparator(), postfix = System.lineSeparator()))
+        logger.lifecycle("Объединено jar: ${code.size} в $merged")
+    }
+}
+
+val mergeAppJars = tasks.register<MergeAppJars>("mergeAppJars") {
+    appDir.set(layout.buildDirectory.dir("compose/binaries/main/app/Lyra/app"))
+    classList.set(layout.projectDirectory.file("cds/lyra.classlist"))
+    onlyIf { appDir.get().asFile.resolve("Lyra.cfg").isFile } // на Linux у app-image другая раскладка
+}
+tasks.matching { it.name == "createDistributable" }.configureEach { finalizedBy(mergeAppJars) }
+
 compose.desktop {
     application {
         mainClass = "com.volna.music.desktop.MainKt"
-        jvmArgs += listOf("-Dlyra.version=$desktopVersion", "-Dfile.encoding=UTF-8", "-Xmx768m", "-Xss16m") + (if (providers.gradleProperty("lyra.software").isPresent) listOf("-Dskiko.renderApi=SOFTWARE") else emptyList())
+        // Java2D рисует только заставку и значок в трее (интерфейс рисует Skia): без Direct3D у него меньше поводов
+        // показать чёрное окно на капризном видеодрайвере
+        // только C1: компиляция C2 занимала во время запуска несколько ядер и добавляла около секунды до первого кадра.
+        // Прокрутка и отрисовка без C2 не медленнее, звуку хватает долей процента ядра; кэшу кода задан запас (по умолчанию 48 МБ)
+        jvmArgs += listOf("-Dlyra.version=$desktopVersion", "-Dfile.encoding=UTF-8", "-Xmx768m", "-Xss16m", "-XX:TieredStopAtLevel=1", "-XX:ReservedCodeCacheSize=128m", "-Dsun.java2d.d3d=false") + (if (providers.gradleProperty("lyra.software").isPresent) listOf("-Dskiko.renderApi=SOFTWARE") else emptyList())
         nativeDistributions {
             targetFormats(TargetFormat.AppImage)
             packageName = "Lyra"

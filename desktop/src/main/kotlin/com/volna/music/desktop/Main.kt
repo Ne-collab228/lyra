@@ -32,10 +32,13 @@ import com.volna.music.desktop.platform.acquireSingleInstance
 import com.volna.music.desktop.platform.setTitleBarTheme
 import com.volna.music.desktop.ui.BackDispatcher
 import com.volna.music.desktop.ui.LyraRoot
+import com.volna.music.desktop.ui.SplashColors
+import com.volna.music.desktop.ui.StartupSplash
 import com.volna.music.desktop.ui.WindowPrefs
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import java.awt.Dimension
+import java.io.File
 import kotlin.system.exitProcess
 
 /** Считает активные сессии ввода текста (поле с фокусом), чтобы горячие клавиши не мешали набору. */
@@ -65,10 +68,18 @@ fun main(args: Array<String>) {
     if ("--quit" in args) { com.volna.music.desktop.platform.requestRunningInstanceExit(AppPaths.dataDir); exitProcess(0) }
     // удаление программы: завершить скрытый браузер, если он пережил приложение
     if ("--stop-browser" in args) { com.volna.music.desktop.platform.stopKeptBrowser(AppPaths.dataDir); exitProcess(0) }
+    // архив классов для быстрого запуска: строит установщик после копирования файлов
+    if (StartupArchive.KEY in args) exitProcess(StartupArchive.build())
+    StartupTrace.mark("main")
     AppLog.init(AppPaths.logsDir)
     // распаковка нативных библиотек FFmpeg — в папку данных приложения, а не в %TEMP%
     System.setProperty("org.bytedeco.javacpp.cachedir", java.io.File(AppPaths.dataDir.toFile(), "natives").absolutePath)
-    Thread.setDefaultUncaughtExceptionHandler { t, e -> AppLog.e("Crash", "Необработанное исключение в потоке ${t.name}", e) }
+    val mainThread = Thread.currentThread()
+    Thread.setDefaultUncaughtExceptionHandler { t, e ->
+        AppLog.e("Crash", "Необработанное исключение в потоке ${t.name}", e)
+        // без главного потока приложения нет: иначе остался бы невидимый (или с одной заставкой) процесс, занявший место единственной копии
+        if (t === mainThread) exitProcess(1)
+    }
     AppLog.i("Lyra", "Запуск, версия ${com.volna.music.BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java ${System.getProperty("java.version")}")
 
     val instance = acquireSingleInstance(AppPaths.dataDir)
@@ -76,6 +87,11 @@ fun main(args: Array<String>) {
         AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
         exitProcess(0)
     }
+    // Окно с логотипом сразу: всё остальное (контейнер, Compose, Skia) собирается уже под ним
+    val splashColors = File(AppPaths.filesDir, "splash.txt")
+    instance.onActivate { StartupSplash.toFront() }
+    StartupSplash.show(splashColors) { RenderMode.onExit(); exitProcess(0) }
+    StartupTrace.onFirstFrame = StartupSplash::dismiss
     // остатки прошлого входа (папка профиля Edge и т.п.) убираются при старте
     com.volna.music.desktop.platform.cleanupLoginLeftovers(AppPaths.dataDir, AppLog.logger)
     com.volna.music.ui.Features.downloads = false
@@ -85,7 +101,9 @@ fun main(args: Array<String>) {
     val container = AppContainer()
     com.volna.music.desktop.debug.DemoMode.install(container)
     AppLog.i("Lyra", "Контейнер создан")
+    StartupTrace.mark("контейнер")
     container.applyFirstRunDefaults()
+    StartupTrace.mark("плеер")
     com.volna.music.desktop.ui.LowPower.mode = com.volna.music.desktop.ui.LowPowerMode.of(com.volna.music.desktop.di.DesktopPrefs(container.context).lowPower)
     AppLog.i("Lyra", "Меньше нагрузки: ${com.volna.music.desktop.ui.LowPower.mode.title}, сейчас ${if (com.volna.music.desktop.ui.LowPower.enabled) "включено" else "выключено"}")
     val icon = BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icons/lyra-logo.png")!!.use { loadImageBitmap(it) })
@@ -93,6 +111,7 @@ fun main(args: Array<String>) {
 
     com.volna.music.desktop.debug.AutoDriver.startIfRequested()
     AppLog.i("Lyra", "Запускаю окно")
+    StartupTrace.mark("запуск окна")
     application(exitProcessOnExit = false) {
         val state = remember { WindowPrefs.load().toState() }
         LaunchedEffect(state) {
@@ -110,7 +129,9 @@ fun main(args: Array<String>) {
         val windowActive = visible && !state.isMinimized && !com.volna.music.desktop.debug.AutoDriver.forceInactive
         DesktopShortcuts.closeToTray = remember { com.volna.music.desktop.di.DesktopPrefs(container.context).closeToTray }
         val trayOk = remember { androidx.compose.ui.window.isTraySupported }
-        if (trayOk) {
+        // значок в трее ставится после первого кадра окна: до него он только задерживал бы окно
+        var shellShown by remember { mutableStateOf(false) }
+        if (trayOk && (shellShown || !visible)) {
             Tray(
                 icon = icon, tooltip = "Lyra",
                 onAction = { visible = true },
@@ -140,7 +161,14 @@ fun main(args: Array<String>) {
                 isBack && com.volna.music.ui.components.DesktopPopups.open == 0 && back.dispatch()
             },
         ) {
+            StartupTrace.mark("окно создано")
             window.minimumSize = Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
+            remember { StartupSplash.coverRealWindow(); 0 }
+            LaunchedEffect(Unit) {
+                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.withFrameNanos { }
+                shellShown = true
+            }
             // окно видно, но не в фокусе: декоративные анимации идут реже
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
             val lowPower = com.volna.music.desktop.ui.LowPower.enabled
@@ -194,6 +222,7 @@ fun main(args: Array<String>) {
             InterceptPlatformTextInput(textInputCounter) {
                 LyraRoot(container, back, windowActive) { dark, background, bottomEdge ->
                     setTitleBarTheme(window, dark, background.toArgb())
+                    SplashColors.save(splashColors, SplashColors(dark, background.toArgb()))
                     com.volna.music.desktop.ui.paintWindowBackground(window, bottomEdge.toArgb())
                 }
             }

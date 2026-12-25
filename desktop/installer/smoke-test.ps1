@@ -200,6 +200,7 @@ function Run-Scenario([string]$name) {
         Step "[$name] 2. Файлы, ярлыки, запись об удалении"
         foreach ($f in 'Lyra.exe', 'app', 'runtime\bin\java.dll', 'unins000.exe') { Check (Test-Path -LiteralPath (Join-Path $installDir $f)) "есть $f" }
         Check ((Get-ChildItem -LiteralPath (Join-Path $installDir 'app') -Filter '*.jar' -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0) 'в app есть jar-файлы'
+        Check (Test-Path -LiteralPath (Join-Path $installDir 'app\lyra.jsa')) 'установщик построил архив классов app\lyra.jsa (быстрый запуск)'
         foreach ($l in @($startLnk, $deskLnk)) {
             if (Test-Path -LiteralPath $l) {
                 $t = Get-ShortcutTarget $l
@@ -251,6 +252,11 @@ function Run-Scenario([string]$name) {
             Start-Sleep -Seconds 3
         } else { $launched.Refresh(); Explain-Exit $launched 'run' $since }
         Take-Screenshot (Join-Path $out 'desktop.png')
+
+        if ($hasWindow) {
+            $appLog = Join-Path $dataDir 'logs\lyra.log'
+            Check ([bool](Select-String -LiteralPath $appLog -Encoding UTF8 -Pattern 'архив классов: да' -Quiet)) 'программа запустилась с архивом классов'
+        }
 
         Step "[$name] 4. Журнал программы"
         $logs = @(Get-ChildItem -LiteralPath $dataDir -Recurse -File -Include '*.log', '*.txt' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'smoke-marker.txt', 'self-test.txt' })

@@ -1,5 +1,6 @@
 package com.volna.music.desktop.ui
 
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
@@ -21,13 +22,17 @@ data class WindowPrefs(
     val maximized: Boolean = false,
 ) {
     fun toState(): WindowState {
-        val pos = if (x != null && y != null && isVisible(x, y)) WindowPosition(x.dp, y.dp) else WindowPosition.PlatformDefault
+        // без сохранённого места — по центру, там же, где заставка (StartupSplash)
+        val pos = savedPosition()?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.Center)
         return WindowState(
             placement = if (maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
             position = pos,
             size = DpSize(width.coerceAtLeast(MIN_WIDTH).dp, height.coerceAtLeast(MIN_HEIGHT).dp),
         )
     }
+
+    /** Сохранённое место окна, если оно всё ещё на экране. */
+    fun savedPosition(): java.awt.Point? = if (x != null && y != null && isVisible(x, y)) java.awt.Point(x, y) else null
 
     private fun isVisible(x: Int, y: Int): Boolean = runCatching {
         if (GraphicsEnvironment.isHeadless()) return@runCatching true
