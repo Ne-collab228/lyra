@@ -96,7 +96,7 @@ class ViewModelsTest {
         val auth = FakeAuth(AuthState.LoggedIn(account))
         val home = HomeViewModel(repo, auth, coord())
         val collection = com.volna.music.ui.screens.collection.CollectionViewModel(repo, FakeDownloads(), FakePlayer(), coord(), FakeSettings(), auth)
-        val liked = com.volna.music.ui.screens.collection.LikedViewModel(repo, auth)
+        val liked = com.volna.music.ui.screens.collection.LikedViewModel(repo, auth, coord())
         home.ui.onEach { }.launchIn(backgroundScope)
         collection.ui.onEach { }.launchIn(backgroundScope)
         advanceUntilIdle()
@@ -115,6 +115,57 @@ class ViewModelsTest {
         advanceUntilIdle()
         assertTrue(collection.ui.value.guest)
         assertTrue(collection.ui.value.sessionExpired)
+    }
+
+    /** Выход, пока главная перезагружается после смены аккаунта: ответ прежнего не показывается ни на миг. */
+    @Test fun logoutDuringReloadNeverShowsPreviousAccount() = runTest {
+        var session = "first"
+        val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val repo = object : MusicRepository by music() {
+            override suspend fun home(continuation: String?): Page<Section> {
+                val asked = session
+                if (asked == "second") slow.await()
+                return Page(listOf(Section(asked, null, DemoData.trackItems(0, 2))))
+            }
+        }
+        val auth = FakeAuth(AuthState.LoggedIn(Account("A")))
+        val vm = HomeViewModel(repo, auth, coord())
+        val seen = mutableListOf<String>()
+        vm.ui.onEach { u -> (u.forYou as? Load.Ready)?.data?.forEach { seen += it.title } }.launchIn(backgroundScope)
+        advanceUntilIdle()
+        session = "second"
+        auth.login(Account("B"), "s2")
+        advanceUntilIdle()
+        seen.clear()
+        session = "guest"
+        auth.logout()
+        slow.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("guest", (vm.ui.value.forYou as Load.Ready).data.single().title)
+        assertFalse(seen.toString(), "second" in seen)
+    }
+
+    @Test fun likedListIsReadAgainAfterFailedLoad() = runTest {
+        var fail = true
+        var calls = 0
+        val repo = object : MusicRepository by music() {
+            override suspend fun likedSongs(continuation: String?): Page<Track> {
+                calls++
+                if (fail) throw java.net.UnknownHostException()
+                return Page(listOf(Track("v", "T")))
+            }
+        }
+        val coordinator = coord()
+        val vm = com.volna.music.ui.screens.collection.LikedViewModel(repo, FakeAuth(AuthState.LoggedIn(Account("A"))), coordinator)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.load is Load.Error)
+        fail = false
+        coordinator.requestRefresh()
+        advanceUntilIdle()
+        assertEquals("v", vm.state.value.tracks.single().videoId)
+        coordinator.requestRefresh()
+        advanceUntilIdle()
+        assertEquals("удачную загрузку фоновая синхронизация не повторяет", 2, calls)
     }
 
     // ───────── Волна ─────────

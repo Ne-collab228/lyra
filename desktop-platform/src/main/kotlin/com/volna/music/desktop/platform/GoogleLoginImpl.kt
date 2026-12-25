@@ -44,6 +44,8 @@ internal class LoginConfig(
     val pageWaitMs: Long = 30_000L,
     /** Пауза после загрузки страницы, чтобы браузер успел обновить привязанную сессию. */
     val pageSettleMs: Long = 5_000L,
+    /** Столько браузер живёт после замены коротких cookie, даже если [pageSettleMs] после загрузки уже прошла. */
+    val freshSettleMs: Long = 5_000L,
     val refreshTimeoutMs: Long = 90_000L,
     /** Больше этого размера в сохранённом профиле очищаются кэши. */
     val profileLimitBytes: Long = 200L * 1024 * 1024,

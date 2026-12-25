@@ -36,7 +36,9 @@ class SessionKeeperTest {
         @Volatile var discarded = 0
         var pending = false
         override fun hasProfile() = profile
-        override suspend fun refresh(): BrowserRefresh { launches++; return result() }
+        /** Отдаётся до закрытия браузера (тогда [result] — это чтение перед закрытием). */
+        @Volatile var early: BrowserRefresh.Cookies? = null
+        override suspend fun refresh(onFresh: (BrowserRefresh.Cookies) -> Unit): BrowserRefresh { launches++; early?.let(onFresh); return result() }
         override fun lastRefreshAt() = last
         @Volatile var expires: Long? = null
         override fun cookieExpiresAt() = expires
@@ -236,10 +238,13 @@ class SessionKeeperTest {
         browser.result = { BrowserRefresh.Failed("page_not_opened") }
         repeat(10) { keeper.tick(); now += MIN } // попытки на 0, 1, 3 и 8 минуте; следующая только на 23
         assertEquals(4, browser.launches)
+        assertFalse("после стольких неудач судили бы как обычно", keeper.cookiesExpired())
         keeper.networkRestored()
-        assertEquals(5, browser.launches)
-        keeper.networkRestored()
-        assertEquals("не чаще раза в минуту", 5, browser.launches)
+        assertEquals("пауза не выжидается", 5, browser.launches)
+        assertTrue("неудачи без сети не в счёт: вход не приговорён", keeper.cookiesExpired())
+        now += MIN
+        keeper.tick()
+        assertEquals("паузы начались заново с минуты", 6, browser.launches)
     }
 
     @Test(timeout = 60_000) fun profileStopsOwningCookiesAfterThreeRefusals() = runBlocking {
@@ -269,6 +274,171 @@ class SessionKeeperTest {
         screen.join()
         assertTrue(browser.profile)
         assertEquals(0, browser.discarded)
+    }
+
+    // ───────── ожидание свежих cookie перед запросами ─────────
+
+    @Test(timeout = 60_000) fun requestsWaitForRefreshWhenScheduleWasMissed() = runBlocking {
+        browser.last = now - 4 * 60 * MIN
+        browser.expires = browser.last!! + 10 * MIN
+        val gate = CompletableDeferred<Unit>()
+        browser.result = { gate.await(); BrowserRefresh.Cookies("SAPISID=$SECRET", now + 10 * MIN) }
+        assertTrue(keeper.cookiesExpired())
+        val waiting = List(3) { async(Dispatchers.Default) { keeper.awaitFresh() } }
+        delay(200)
+        assertTrue("запросы ждут обновления", waiting.none { it.isCompleted })
+        gate.complete(Unit)
+        withTimeout(5_000) { waiting.forEach { it.await() } }
+        assertEquals(1, browser.launches)
+        assertEquals("к возврату cookie уже применены", 1, applied.size)
+        assertFalse(keeper.cookiesExpired())
+    }
+
+    @Test(timeout = 60_000) fun requestsDoNotWaitWhileScheduleIsKept() = runBlocking {
+        browser.last = now - 5 * MIN
+        browser.expires = now + 5 * MIN
+        keeper.awaitFresh()
+        assertFalse(keeper.cookiesExpired())
+        // PSIDRTS уже истёк, но расписание не пропущено: такой сервер принимает, ждать нечего
+        now += 7 * MIN
+        keeper.awaitFresh()
+        assertTrue("гостевой ответ в это время ещё не приговор", keeper.cookiesExpired())
+        now += 9 * MIN // обновление по расписанию идёт прямо сейчас
+        keeper.awaitFresh()
+        assertEquals(0, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun hungBrowserIsNotWaitedBeyondLimit() = runBlocking {
+        val impatient = SessionKeeper(browser, scope, { logs += it }, clock = { now }, waitLimitMs = 300)
+        impatient.attach(SessionKeeper.Target({ applied += it; CookieRefresh.APPLIED }, { true }, { true }))
+        val gate = CompletableDeferred<Unit>()
+        browser.result = { gate.await(); BrowserRefresh.Cookies("SAPISID=$SECRET", now + 10 * MIN) }
+        withTimeout(5_000) { impatient.awaitFresh() }
+        assertTrue(impatient.cookiesExpired())
+        val t = System.nanoTime()
+        impatient.awaitFresh()
+        assertFalse(impatient.revive())
+        assertTrue("потолок один на запуск, а не на каждый запрос", System.nanoTime() - t < 200_000_000L)
+        assertTrue(applied.isEmpty())
+        gate.complete(Unit)
+        withTimeout(5_000) { while (browser.last == null) delay(10) }
+        assertEquals("запуск не прерван ожиданием", 1, applied.size)
+        assertEquals(1, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun failedRefreshNeitherBlocksNorCondemnsSession() = runBlocking {
+        browser.result = { BrowserRefresh.Failed("page_not_opened") }
+        withTimeout(5_000) { keeper.awaitFresh() }
+        assertTrue(keeper.cookiesExpired())
+        withTimeout(1_000) { keeper.awaitFresh() } // пауза после неудачи: без нового запуска
+        assertEquals(1, browser.launches)
+        repeat(100) { keeper.tick(); now += MIN }
+        assertFalse("после нескольких неудач судим как обычно", keeper.cookiesExpired())
+    }
+
+    @Test(timeout = 60_000) fun browserThatSaysSignedOutEndsTheBenefitOfDoubt() = runBlocking {
+        browser.result = { BrowserRefresh.SignedOut }
+        withTimeout(5_000) { keeper.awaitFresh() }
+        assertFalse(keeper.cookiesExpired())
+    }
+
+    // ───────── cookie отдаются до закрытия браузера ─────────
+
+    private fun cookies(value: String) = BrowserRefresh.Cookies("SAPISID=$value", now + 10 * MIN)
+
+    @Test(timeout = 60_000) fun replacedCookiesReleaseRequestsWhileBrowserStillRuns() = runBlocking {
+        val close = CompletableDeferred<Unit>()
+        browser.early = cookies("early")
+        browser.result = { close.await(); cookies("late") }
+        withTimeout(5_000) { keeper.awaitFresh() }
+        assertEquals(listOf("SAPISID=early"), applied.toList())
+        assertFalse(keeper.cookiesExpired())
+        assertTrue("пока браузер дорабатывает, нового запуска нет", withTimeout(5_000) { keeper.revive() })
+        close.complete(Unit)
+        withTimeout(5_000) { while (applied.size < 2) delay(10) }
+        assertEquals("перед закрытием прочитано другое — применено", "SAPISID=late", applied.last())
+        assertEquals(1, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun unchangedCookiesAreNotAppliedTwice() = runBlocking {
+        browser.early = cookies("same")
+        browser.result = { cookies("same") }
+        keeper.tick()
+        delay(200)
+        assertEquals(listOf("SAPISID=same"), applied.toList())
+    }
+
+    @Test(timeout = 60_000) fun failedSecondReadDoesNotUndoTheFirst() = runBlocking {
+        browser.early = cookies("early")
+        val second: List<suspend () -> BrowserRefresh> = listOf(
+            { BrowserRefresh.Failed("page_timeout") },
+            { BrowserRefresh.SignedOut },
+            { error("браузер упал") },
+            { answer = CookieRefresh.REJECTED; cookies("late") },
+        )
+        for (read in second) {
+            answer = CookieRefresh.APPLIED
+            val close = CompletableDeferred<Unit>()
+            browser.result = { close.await(); read() }
+            assertTrue(withTimeout(5_000) { keeper.revive() })
+            val marked = browser.last
+            close.complete(Unit)
+            withTimeout(5_000) { while (logs.none { "прочитанные раньше" in it }) delay(10) }
+            logs.clear()
+            assertEquals(marked, browser.last)
+            assertTrue(keeper.ownsCookies())
+            assertTrue("неудачей запуск не считается", keeper.revive())
+            now += 30 * MIN
+        }
+        assertEquals(List(4) { "SAPISID=early" }, applied.toList())
+    }
+
+    @Test(timeout = 60_000) fun earlyCookiesThatCouldNotBeCheckedLeaveTheFinalReadInCharge() = runBlocking {
+        val answers = ArrayDeque(listOf(CookieRefresh.FAILED, CookieRefresh.APPLIED))
+        val k = SessionKeeper(browser, scope, { logs += it }, clock = { now })
+        k.attach(SessionKeeper.Target({ c -> answers.removeFirst().also { if (it == CookieRefresh.APPLIED) applied += c } }, { true }, { true }))
+        browser.early = cookies("early")
+        browser.result = { cookies("early") }
+        assertTrue(withTimeout(5_000) { k.revive() })
+        assertEquals(listOf("SAPISID=early"), applied.toList())
+        assertEquals(now, browser.last)
+    }
+
+    // ───────── перерыв 10–22 минуты ─────────
+
+    @Test(timeout = 60_000) fun cookiesExpiredAtStartAreRefreshedWithoutWaitingForSchedule() = runBlocking {
+        browser.last = now - 12 * MIN
+        browser.expires = now - 2 * MIN
+        val gate = CompletableDeferred<Unit>()
+        browser.result = { gate.await(); cookies("new") }
+        val waiting = async(Dispatchers.Default) { keeper.awaitFresh() }
+        delay(200)
+        assertFalse("запрос ждёт", waiting.isCompleted)
+        gate.complete(Unit)
+        assertTrue(withTimeout(5_000) { waiting.await() })
+        assertEquals(1, browser.launches)
+        // дальше, пока Lyra открыта, истёкший PSIDRTS запросы снова не держит
+        now += 12 * MIN
+        keeper.tick()
+        assertTrue(keeper.awaitFresh())
+        assertEquals(1, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun scheduleStepAlsoStartsWithCookiesExpiredAtStart() = runBlocking {
+        browser.last = now - 12 * MIN
+        browser.expires = now - 2 * MIN
+        keeper.tick()
+        assertEquals(1, browser.launches)
+    }
+
+    @Test(timeout = 60_000) fun startRefreshHasTheSameWaitLimit() = runBlocking {
+        browser.last = now - 12 * MIN
+        browser.expires = now - 2 * MIN
+        val impatient = SessionKeeper(browser, scope, { logs += it }, clock = { now }, waitLimitMs = 300)
+        impatient.attach(SessionKeeper.Target({ CookieRefresh.APPLIED }, { true }, { true }))
+        browser.result = { delay(60_000); cookies("new") }
+        assertFalse(withTimeout(5_000) { impatient.awaitFresh() })
+        impatient.close(100)
     }
 
     @Test(timeout = 60_000) fun freshnessForJournal() = runBlocking {

@@ -79,6 +79,8 @@ class InnertubeClient @Inject constructor(
         personal: Boolean,
         retried: Boolean = false,
     ): JsonElement {
+        // с заведомо просроченными cookie сервер ответит как гостю: сначала ждём их обновления (Windows)
+        if (!retried) softlySuspend { auth.awaitFreshCookies() }
         // авторизован ли запрос — фиксируем до отправки (состояние могло смениться за время ответа)
         val authed = auth.state.value is AuthState.LoggedIn
         val sentKey = auth.sessionKey

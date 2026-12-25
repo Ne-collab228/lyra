@@ -73,6 +73,17 @@ class ProfileSlotsTest {
         assertNull(shortLivedExpiry(c.takeLast(1), "music.youtube.com"))
     }
 
+    @Test(timeout = 240_000) fun refreshIsDoneOnlyWhenEveryShortCookieIsReplaced() {
+        val host = "music.youtube.com"
+        fun c(name: String, value: String, domain: String = ".youtube.com") = BrowserCookie(name, value, domain, "/")
+        val before = mapOf("__Secure-1PSIDRTS@.youtube.com" to "a", "__Secure-3PSIDRTS@.youtube.com" to "b")
+        assertTrue(shortLivedRotated(before, listOf(c("__Secure-1PSIDRTS", "a2"), c("__Secure-3PSIDRTS", "b2")), host))
+        assertFalse(shortLivedRotated(before, listOf(c("__Secure-1PSIDRTS", "a2"), c("__Secure-3PSIDRTS", "b")), host))
+        assertTrue("появилась вместо истёкшей и стёртой", shortLivedRotated(emptyMap(), listOf(c("__Secure-1PSIDRTS", "n")), host))
+        assertFalse("без коротких cookie судить не по чему", shortLivedRotated(before, listOf(c("__Secure-1PSIDTS", "x")), host))
+        assertFalse(shortLivedRotated(before, listOf(c("__Secure-1PSIDRTS", "a2", ".google.com")), host))
+    }
+
     @Test(timeout = 240_000) fun closingJobKillsTheProcess() {
         assumeTrue(isWindows())
         val p = ProcessBuilder("ping", "-n", "60", "127.0.0.1").redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
@@ -110,6 +121,8 @@ class KeptEdgeHeadlessTest {
     private val homeHits = AtomicInteger()
     private val signedOut = AtomicBoolean()
     private val hang = AtomicBoolean()
+    private val shortCookie = AtomicBoolean()
+    private val lateCookie = AtomicBoolean()
 
     @Before fun setUp() {
         assumeTrue(isWindows() && edge != null)
@@ -126,8 +139,10 @@ class KeptEdgeHeadlessTest {
             if (hang.get()) Thread.sleep(30_000)
             val signed = !signedOut.get() && "SAPISID=sapisid-secret" in ex.requestHeaders.getFirst("Cookie").orEmpty()
             if (signed) ex.responseHeaders.add("Set-Cookie", "PSIDTS=rot-${rotation.incrementAndGet()}; Path=/; Max-Age=3600")
+            if (signed && shortCookie.get()) ex.responseHeaders.add("Set-Cookie", "PSIDRTS=rts-${rotation.get()}; Path=/; Max-Age=600")
             ex.responseHeaders.add("Content-Type", "text/html; charset=utf-8"); ex.sendResponseHeaders(200, 0)
-            ex.responseBody.use { it.write("<script>var ytcfg={get:function(k){return k==='LOGGED_IN'?$signed:null}}</script>".toByteArray()) }
+            val late = if (lateCookie.get()) "setTimeout(function(){document.cookie='LATE=1; path=/'},1500);" else ""
+            ex.responseBody.use { it.write("<script>var ytcfg={get:function(k){return k==='LOGGED_IN'?$signed:null}};$late</script>".toByteArray()) }
         }
         server.start()
         base = "http://127.0.0.1:${server.address.port}"
@@ -143,10 +158,10 @@ class KeptEdgeHeadlessTest {
         dataDir.toFile().deleteRecursively()
     }
 
-    private fun cfg() = LoginConfig(
+    private fun cfg(pageSettleMs: Long = 500) = LoginConfig(
         loginUrl = "$base/login", cookieHost = "127.0.0.1", rejectedUrlFragment = "/signin/rejected", browsers = { listOf(edge!!) },
         extraArgs = listOf("--headless=new"), mode = LoginMode.LIVE, pollMs = 300, settleMs = 300, noWindowSeconds = 0,
-        homeUrl = "$base/home", pageSettleMs = 500, pageWaitMs = 15_000,
+        homeUrl = "$base/home", pageSettleMs = pageSettleMs, freshSettleMs = pageSettleMs, pageWaitMs = 15_000,
     )
 
     private fun leftProcesses() = ProcessHandle.allProcesses().filter { p ->
@@ -200,6 +215,32 @@ class KeptEdgeHeadlessTest {
         kept.forget()
         assertFalse(kept.hasProfile())
         assertFalse(Files.exists(dataDir.resolve("browser")))
+    }
+
+    @Test(timeout = 240_000) fun replacedCookiesAreHandedOverWhileBrowserKeepsRunning() = runBlocking {
+        shortCookie.set(true)
+        val cfg = cfg(pageSettleMs = 4_000)
+        val slots = ProfileSlots(dataDir) { logs += it }
+        val login = BrowserGoogleLogin(dataDir, { logs += it }, cfg, slots)
+        val kept = KeptEdge(slots, { logs += it }, cfg)
+        assertTrue(withTimeout(90_000) { login.login {} } is LoginResult.Success)
+        kept.adopt()
+        lateCookie.set(true)
+        val before = rotation.get()
+        val hits = homeHits.get()
+        var early: BrowserRefresh.Cookies? = null
+        var earlyAt = 0L
+        val r = withTimeout(90_000) { kept.refresh { early = it; earlyAt = System.nanoTime() } }
+        val after = (System.nanoTime() - earlyAt) / 1_000_000
+        println("браузер прожил после отдачи cookie: $after мс")
+        val first = checkNotNull(early) { "cookie не отданы до закрытия" }
+        assertTrue("PSIDRTS=rts-${rotation.get()}" in first.cookieHeader && rotation.get() > before)
+        assertFalse("LATE=1" in first.cookieHeader)
+        assertTrue("$r", r is BrowserRefresh.Cookies)
+        assertTrue("перед закрытием cookie прочитаны ещё раз", "LATE=1" in (r as BrowserRefresh.Cookies).cookieHeader)
+        assertTrue("пауза после замены сохранена: $after", after >= 3_900)
+        assertEquals(1, homeHits.get() - hits)
+        assertEquals(0L, leftProcesses())
     }
 
     @Test(timeout = 240_000) fun forgetAndStopDuringRefreshLeaveNoBrowser() = runBlocking {

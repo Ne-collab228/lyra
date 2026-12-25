@@ -39,6 +39,12 @@ interface AuthRepository {
     /** Дождаться восстановления сохранённой сессии (читается асинхронно при старте). */
     suspend fun awaitRestored() {}
 
+    /** Перед запросом с cookie: дождаться их обновления, если они заведомо просрочены (Windows). */
+    suspend fun awaitFreshCookies() {}
+
+    /** Cookie обновились после того, как запросы уже ушли с просроченными: данные аккаунта стоит перечитать. */
+    val cookiesRecovered: Flow<Unit> get() = kotlinx.coroutines.flow.emptyFlow()
+
     /** Сообщить, что авторизованный запрос показал: сессия больше недействительна. */
     fun reportSessionExpired() {}
 
@@ -134,6 +140,18 @@ interface MusicRepository {
 }
 
 class NotLoggedInException : Exception("Требуется вход в аккаунт")
+
+/**
+ * Последнее известное с диска: экраны показывают это, пока идёт запрос в сеть. Реализуется вместе с
+ * [MusicRepository] (Windows); где не реализовано, экраны ждут сеть как раньше. null — ничего не сохранено,
+ * гость или другой аккаунт.
+ */
+interface LastKnownLibrary {
+    suspend fun lastHome(): List<Section>?
+    suspend fun lastPlaylists(): List<PlaylistSummary>?
+    /** Первая страница «Мне нравится», без продолжения. */
+    suspend fun lastLiked(): List<Track>?
+}
 
 // ───────────── Аудиопоток (владелец: модуль auth/stream) ─────────────
 

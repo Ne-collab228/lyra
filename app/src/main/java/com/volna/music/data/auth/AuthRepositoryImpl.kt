@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,8 @@ class AuthRepositoryImpl(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /** Windows: сохранённый профиль браузера, из которого берутся свежие cookie. На Android null. */
     private val browser: SessionBrowser? = null,
+    /** Выход, «Забыть вход», новый вход или смена аккаунта: всё сохранённое о прежнем аккаунте пора стереть. */
+    private val onAccountDropped: () -> Unit = {},
 ) : AuthRepository {
 
     private val _state = MutableStateFlow<AuthState>(AuthState.Guest)
@@ -93,6 +96,11 @@ class AuthRepositoryImpl(
     @Volatile private var browserAppliedAt: Long? = null
     @Volatile override var browserRevision: Long = 0
         private set
+
+    private val _recovered = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val cookiesRecovered: kotlinx.coroutines.flow.Flow<Unit> = _recovered
+    /** Были запросы с просроченными cookie, не дождавшиеся обновления. */
+    @Volatile private var missedFresh = false
 
     @Volatile private var guestVisitor: String? = null
     private val _expired = MutableStateFlow(false)
@@ -262,12 +270,34 @@ class AuthRepositoryImpl(
     /** Сессия, по которой сейчас спрашивают браузер (под [probeMutex]). */
     private var suspectKey: String? = null
 
+    override suspend fun awaitFreshCookies() {
+        val b = browser ?: return
+        awaitLoad()
+        if (session == null) return
+        val limit = currentCoroutineContext()[CookieWaitLimit]
+        // сведения о профиле читаются с диска, а вызывают и из потока интерфейса
+        withContext(Dispatchers.IO) {
+            if (!b.ownsCookies()) return@withContext
+            val fresh = if (limit == null) b.awaitFresh()
+            else withTimeoutOrNull(limit.leftMs.coerceAtLeast(1)) { b.awaitFresh() } == true
+            // дождаться не удалось (зависший браузер, нет сети): запрос уйдёт со старыми cookie
+            if (!fresh) missedFresh = true
+        }
+    }
+
     override suspend fun verifyAndReportExpired(sentKey: String?) {
+        // с профилем браузера проверка читает его сведения с диска: не в потоке интерфейса
+        if (browser == null) verify(sentKey) else withContext(Dispatchers.IO) { verify(sentKey) }
+    }
+
+    private suspend fun verify(sentKey: String?) {
         if (sentKey == null || sentKey != sessionKey) return
         // Под замком только проверки: обновление из браузера долгое и идёт без него.
         val askBrowser = probeMutex.withLock {
             if (sentKey != sessionKey || recentlyConfirmed(sentKey)) return
-            browser?.freshness()?.let { Log.w(TAG, "подозрение на потерю входа; $it") }
+            browser?.freshness()?.let {
+                Log.w(TAG, (if (browser.cookiesExpired()) "гостевой ответ при просроченных cookie, обновляю их; " else "подозрение на потерю входа; ") + it)
+            }
             if (sentKey == suspectKey && browser?.ownsCookies() == true) true
             else confirmLoss(sentKey, askBrowserFirst = browser?.ownsCookies() == true)
         }
@@ -289,6 +319,11 @@ class AuthRepositoryImpl(
     /** Только под [probeMutex]. true — вход под вопросом и сначала надо спросить браузер. */
     private suspend fun confirmLoss(sentKey: String, askBrowserFirst: Boolean): Boolean {
         val gen = generation.get()
+        // про просроченные cookie всё известно заранее: сразу к браузеру, без лишнего запроса
+        if (askBrowserFirst && browser?.cookiesExpired() == true) {
+            suspectKey = sentKey
+            return true
+        }
         val signal = probeSessionExpired()
         if (signal == null) {
             probedKey = sentKey
@@ -298,6 +333,14 @@ class AuthRepositoryImpl(
         if (askBrowserFirst) {
             suspectKey = sentKey
             return true
+        }
+        if (browser?.ownsCookies() == true && browser.cookiesExpired()) {
+            // обновить из профиля пока не удалось (сеть, зависший браузер): по старым cookie о входе судить нельзя
+            Log.w(TAG, "вход сохранён: cookie просрочены и ещё не обновлены")
+            missedFresh = true
+            probedKey = sentKey
+            probedAt = clock()
+            return false
         }
         expire(gen, "$signal (проверка accounts_list)")
         return false
@@ -380,6 +423,10 @@ class AuthRepositoryImpl(
                     Log.i(TAG, "вход восстановлен из профиля браузера, ${lifetime(applied)}")
                 }
                 runCatchingCancellable { store.save(applied) }
+                if (missedFresh) {
+                    missedFresh = false
+                    _recovered.tryEmit(Unit)
+                }
                 CookieRefresh.APPLIED
             }
         }
@@ -465,6 +512,7 @@ class AuthRepositoryImpl(
         require(SapisidAuth.hasSigningCookie(map)) { "В cookie нет SAPISID — вход не завершён" }
         Log.i(TAG, "вход: получены куки " + map.keys.joinToString(", ") { SessionSignals.safeName(it) })
         var s = StoredSession(cookies = cookies, loginAt = clock(), visitorData = visitorData?.takeIf { it.isNotBlank() }?.let(WebRemix::normalizeVisitor), dataSyncId = dataSyncId?.takeIf { it.isNotBlank() })
+        onAccountDropped()
         setSession(s)
         if (s.visitorData == null) {
             s = s.copy(visitorData = runCatchingCancellable { fetchVisitorData(authed = true, reportExpiry = false) }.getOrNull())
@@ -485,6 +533,8 @@ class AuthRepositoryImpl(
                 _expiredNotice.value = false
                 _checking.value = false
                 _state.value = AuthState.LoggedIn(s.account.toAccount())
+                // пока шёл вход, запросы с новыми cookie ещё числились за прежним аккаунтом: их ответы не должны остаться
+                onAccountDropped()
                 publishSession()
                 Log.i(TAG, "вход выполнен")
             }
@@ -496,6 +546,7 @@ class AuthRepositoryImpl(
         withContext(Dispatchers.IO) {
             storeMutex.withLock {
                 setSession(null)
+                onAccountDropped()
                 _expired.value = false
                 _expiredNotice.value = false
                 store.clear()
@@ -514,6 +565,7 @@ class AuthRepositoryImpl(
     }
 
     override suspend fun availableAccounts(): List<Account> {
+        awaitFreshCookies()
         awaitLoad()
         if (session == null) return emptyList()
         return fetchAccounts().map { it.account }
@@ -528,12 +580,14 @@ class AuthRepositoryImpl(
                 if (!casSession(s, ns, bump = true)) return@withLock
                 store.save(ns)
                 _state.value = AuthState.LoggedIn(account)
+                onAccountDropped()
                 publishSession()
             }
         }
     }
 
     override suspend fun authHeaders(origin: String): Map<String, String> {
+        awaitFreshCookies()
         awaitLoad()
         val vd = visitorData()
         val s = session

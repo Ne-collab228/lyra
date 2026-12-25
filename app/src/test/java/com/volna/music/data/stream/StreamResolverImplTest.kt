@@ -254,6 +254,18 @@ class StreamResolverImplTest {
         alternatives = finder, altStore = store, clock = { now }, resolveTimeoutMs = timeout,
     )
 
+    /** Подбор адреса ждёт свежие cookie (Windows) не дольше пары секунд: потолок задан для всех запросов внутри. */
+    @Test fun resolveLimitsWaitingForCookies() = runTest {
+        var left: Long? = null
+        val r = directResolver({ _, _ ->
+            left = kotlin.coroutines.coroutineContext[com.volna.music.data.auth.CookieWaitLimit]?.leftMs
+            PlayerCallResult(200, null, "x")
+        })
+        try { r.resolve("v", AudioQuality.HIGH); fail() } catch (e: StreamUnavailableException) { }
+        assertTrue("$left", left != null && left!! in 1..StreamResolverImpl.COOKIE_WAIT_MS)
+        assertTrue(StreamResolverImpl.COOKIE_WAIT_MS <= 3_000)
+    }
+
     @Test fun resolveTimesOutWithUnavailableInsteadOfCancellation() = runTest {
         val r = directResolver({ _, _ -> kotlinx.coroutines.delay(Long.MAX_VALUE); PlayerCallResult(200, null, "x") }, timeout = 5_000)
         try { r.resolve("v", AudioQuality.HIGH); fail() } catch (e: StreamUnavailableException) {

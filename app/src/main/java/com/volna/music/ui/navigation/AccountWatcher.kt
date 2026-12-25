@@ -28,6 +28,8 @@ class AccountWatcher @Inject constructor(
         started = true
         watchSessionExpiry()
         watchAccountChanges()
+        // запросы ушли раньше, чем обновились cookie (Windows): тихо перечитать главную и коллекцию
+        scope.launch { auth.cookiesRecovered.collect { coordinator.requestRefresh() } }
     }
 
     /** Вход перестал действовать (401/403 или «гостевой» ответ): один раз предлагаем войти заново. */
