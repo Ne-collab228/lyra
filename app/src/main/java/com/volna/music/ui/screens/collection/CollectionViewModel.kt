@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
@@ -40,6 +41,10 @@ import javax.inject.Inject
 data class CollectionUi(
     val tab: CollectionTab = CollectionTab.Playlists,
     val guest: Boolean = true,
+    /** Гость потому, что YouTube перестал принимать вход. */
+    val sessionExpired: Boolean = false,
+    /** Сохранённый вход ещё проверяется. */
+    val checking: Boolean = false,
     val likedCount: Int? = null,
     val playlists: Load<List<PlaylistSummary>> = Load.Loading,
     val albums: Load<List<AlbumSummary>> = Load.Loading,
@@ -65,11 +70,12 @@ class CollectionViewModel @Inject constructor(
     private val data = MutableStateFlow(CollectionUi())
     private val loaded = mutableSetOf<CollectionTab>()
 
-    val ui: StateFlow<CollectionUi> = combine(data, auth.state, downloadRepo.downloads, settings.settings) { d, a, dl, s ->
-        d.copy(guest = a is AuthState.Guest, downloads = dl, limitMb = s.storageLimitMb)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionUi())
+    /** Растёт при смене сессии: ответы, запрошенные прежней, отбрасываются. */
+    private var epoch = 0
 
-    private var lastAuth: Boolean? = null
+    val ui: StateFlow<CollectionUi> = combine(data, auth.state, downloadRepo.downloads, settings.settings, auth.sessionExpired) { d, a, dl, s, expired ->
+        d.copy(guest = a is AuthState.Guest, sessionExpired = expired, downloads = dl, limitMb = s.storageLimitMb)
+    }.combine(auth.sessionChecking) { d, checking -> d.copy(checking = checking && d.guest) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CollectionUi())
 
     init {
         viewModelScope.launch {
@@ -79,10 +85,11 @@ class CollectionViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            auth.state.collect { a ->
-                val loggedIn = a is AuthState.LoggedIn
-                if (lastAuth != null && lastAuth != loggedIn) { loaded.clear(); data.update { CollectionUi(tab = it.tab) }; refresh() }
-                lastAuth = loggedIn
+            // не auth.state: повторный вход в тот же аккаунт его не меняет
+            auth.sessionChanges.distinctUntilChanged().drop(1).collect {
+                epoch++
+                data.update { CollectionUi(tab = it.tab) }
+                refresh()
             }
         }
         viewModelScope.launch { downloadRepo.downloads.collect { refreshUsed() } }
@@ -103,9 +110,10 @@ class CollectionViewModel @Inject constructor(
     fun refresh() {
         loaded.clear()
         ensureLoaded(data.value.tab)
+        val started = epoch
         viewModelScope.launch {
             runCatching { music.likedSongs() }
-                .onSuccess { p -> data.update { it.copy(likedCount = p.items.size) } }
+                .onSuccess { p -> if (started == epoch) data.update { it.copy(likedCount = p.items.size) } }
         }
     }
 
@@ -125,8 +133,11 @@ class CollectionViewModel @Inject constructor(
     }
 
     private suspend fun <T> load(block: suspend () -> T, tab: CollectionTab, set: (CollectionUi, Load<T>) -> CollectionUi) {
+        val started = epoch
         data.update { set(it, Load.Loading).copy(needsLogin = it.needsLogin - tab) }
-        runCatching { block() }.fold(
+        val result = runCatching { block() }
+        if (started != epoch) return
+        result.fold(
             { v -> data.update { set(it, Load.Ready(v)) } },
             { e ->
                 data.update {

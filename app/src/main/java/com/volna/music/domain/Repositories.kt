@@ -3,6 +3,7 @@ package com.volna.music.domain
 import com.volna.music.domain.model.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import java.io.File
 
 /*
@@ -26,14 +27,34 @@ interface AuthRepository {
     /** true, если сессия Google протухла (401/403 или loggedOut): состояние при этом — Guest, UI предлагает войти заново. */
     val sessionExpired: StateFlow<Boolean> get() = NEVER_EXPIRED
 
+    /**
+     * Когда о потере входа пора сказать сообщением: сервер подтвердил отказ. [sessionExpired] может стать true
+     * и без этого (вход из файла, а проверить его нечем) — тогда только состояние на экранах.
+     */
+    val sessionExpiredNotice: StateFlow<Boolean> get() = sessionExpired
+
+    /** true, пока при запуске сохранённый вход проверяется и восстанавливается: это ещё не «гость». */
+    val sessionChecking: StateFlow<Boolean> get() = NEVER_EXPIRED
+
     /** Дождаться восстановления сохранённой сессии (читается асинхронно при старте). */
     suspend fun awaitRestored() {}
 
     /** Сообщить, что авторизованный запрос показал: сессия больше недействительна. */
     fun reportSessionExpired() {}
 
+    /** Растёт, когда cookie сессии заменены свежими из браузера (Windows). Запрос со старыми можно повторить. */
+    val browserRevision: Long get() = 0
+
     /** Идентичность текущей сессии (null — гость); не меняется при ротации cookie, меняется при входе/выходе/смене аккаунта. */
     val sessionKey: String? get() = null
+
+    /**
+     * Смена «личности» завершена: вход (в том числе поверх прежнего), выход, потеря входа, смена аккаунта.
+     * null — гость. [state] при повторном входе в тот же аккаунт не меняется, поэтому всё, что запоминает
+     * данные аккаунта, следит за этим потоком. Текущее значение приходит сразу при подписке.
+     */
+    val sessionChanges: Flow<String?>
+        get() = state.map { s -> (s as? AuthState.LoggedIn)?.account?.let { sessionKey ?: "${it.email}|${it.pageId}|${it.name}" } }
 
     /**
      * Запрос, отправленный с сессией [sentKey], получил 401/403/loggedOut: подтвердить (повторной проверкой)
@@ -42,7 +63,7 @@ interface AuthRepository {
     suspend fun verifyAndReportExpired(sentKey: String?) { reportSessionExpired() }
 
     /** Обновить cookie сессии из Set-Cookie ответов music.youtube.com (значения не логируются). */
-    suspend fun updateCookies(setCookieHeaders: List<String>) {}
+    suspend fun updateCookies(setCookieHeaders: List<String>, sentKey: String? = null) {}
 
     /** Вызывается экраном входа, когда WebView получил cookie music.youtube.com. */
     suspend fun completeLogin(cookies: String)

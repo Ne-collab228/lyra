@@ -114,7 +114,7 @@ fun PlaylistScreen(
         onBack = nav.back,
         onPlay = { t -> if (t == null) actions.playAll(tracks, source = source) else actions.play(t, tracks, source) },
         onShuffle = { actions.playAll(tracks, shuffle = true, source = source) },
-        onDownload = if (tracks.isEmpty()) null else ({ actions.download(tracks, p?.title ?: "") }),
+        onDownload = if (tracks.isEmpty() || !com.volna.music.ui.Features.downloads) null else ({ actions.download(tracks, p?.title ?: "") }),
         onTrackMenu = actions::menu,
         onRetry = { vm.load(id, force = true) },
         currentVideoId = now.videoId, isPlaying = now.isPlaying, downloads = downloads,
@@ -124,7 +124,7 @@ fun PlaylistScreen(
             if (p != null) {
                 add(OverflowAction("Волна по плейлисту") { actions.playWave(WaveSeed.ByPlaylist(p.id, p.title)) })
                 if (!p.isEditable) add(OverflowAction(if (state.saved) "Убрать из библиотеки" else "Добавить в библиотеку") { vm.toggleSaved() })
-                add(OverflowAction("Скачать плейлист") { actions.download(tracks, p.title) })
+                if (com.volna.music.ui.Features.downloads) add(OverflowAction("Скачать плейлист") { actions.download(tracks, p.title) })
                 add(OverflowAction("Поделиться") { shareText(context, "${p.title}\nhttps://music.youtube.com/playlist?list=${p.id}") })
             }
         },

@@ -60,6 +60,8 @@ interface WaveEngine {
     suspend fun setFavoriteArtists(artists: List<com.volna.music.domain.model.ArtistSummary>)
     /** Импорт лайков и истории YouTube Music после входа (можно вызывать повторно). */
     suspend fun importFromAccount()
+    /** Вошли заново или сменили аккаунт: забыть отказы «нужен вход» прежней сессии и ограничение частоты импорта. */
+    suspend fun onAccountChanged() {}
     /** Сбросить всю статистику волны. */
     suspend fun resetProfile()
 

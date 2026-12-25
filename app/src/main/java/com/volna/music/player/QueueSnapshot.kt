@@ -147,16 +147,13 @@ data class WaveSettingsDto(
 /** Файл `queue.json` в filesDir. Запись атомарная (tmp + rename). */
 class QueueSnapshotStore(private val file: File, private val json: Json) {
     fun load(): QueueSnapshot? = runCatching {
-        if (!file.exists()) null else json.decodeFromString(QueueSnapshot.serializer(), file.readText())
+        if (!file.exists()) null else json.decodeFromString(QueueSnapshot.serializer(), String(com.volna.music.util.readFileShared(file), Charsets.UTF_8))
     }.getOrNull()?.takeIf { it.tracks.isNotEmpty() }
 
     @Synchronized
     fun save(snapshot: QueueSnapshot) {
         runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(json.encodeToString(QueueSnapshot.serializer(), snapshot))
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+            com.volna.music.util.writeFileAtomically(file, json.encodeToString(QueueSnapshot.serializer(), snapshot).toByteArray(Charsets.UTF_8))
         }
     }
 

@@ -1,10 +1,13 @@
 package com.volna.music.ui.screens.collection
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.widthIn
+import com.volna.music.ui.components.CoverCard
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -139,27 +142,34 @@ fun CollectionContent(
     var creating by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
-    Column(modifier.fillMaxSize().padding(top = top)) {
+    // desktop (широкое окно): плейлисты и альбомы — сеткой крупных обложек на всю ширину; остальные вкладки — колонкой по центру
+    val desktop = com.volna.music.ui.LocalDesktopUi.current
+    val grid = desktop && com.volna.music.ui.LocalWideRows.current && (ui.tab == CollectionTab.Playlists || ui.tab == CollectionTab.Albums)
+    val headW = if (grid) Modifier.widthIn(max = 1100.dp) else Modifier
+    androidx.compose.foundation.layout.Box(modifier.fillMaxSize().padding(top = top), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.then(if (desktop && !grid) Modifier.widthIn(max = 1100.dp) else Modifier).fillMaxSize()) {
         ScreenTitle("Коллекция") {
             if (!ui.guest) GlassIconButton(Icons.Rounded.Add, "Создать плейлист", { creating = true })
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
             item(key = "liked") {
-                LikedCard(ui, onOpenLiked, onPlayLiked, onFavoriteWave, Modifier.padding(horizontal = 16.dp))
+                LikedCard(ui, onOpenLiked, onPlayLiked, onFavoriteWave, headW.padding(horizontal = 16.dp))
             }
             item(key = "stats") {
-                com.volna.music.ui.screens.stats.StatsEntryCard(onOpenStats, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+                com.volna.music.ui.screens.stats.StatsEntryCard(onOpenStats, headW.padding(start = 16.dp, end = 16.dp, top = 12.dp))
             }
             item(key = "chips") {
                 LazyRow(
+                    modifier = headW,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(CollectionTab.entries.toList()) { t -> PillChip(t.title, ui.tab == t, { onTab(t) }, height = 40.dp) }
+                    items(CollectionTab.entries.filter { it != CollectionTab.Downloads || com.volna.music.ui.Features.downloads }) { t -> PillChip(t.title, ui.tab == t, { onTab(t) }, height = 40.dp) }
                 }
             }
-            tabItems(ui, nowVideoId, nowPlaying, actions, onRetry, onLogin, onPlayDownload, onPlayAllDownloads, { confirmClear = true }, onRemoveDownloads, onTrackMenu)
+            tabItems(grid, ui, nowVideoId, nowPlaying, actions, onRetry, onLogin, onPlayDownload, onPlayAllDownloads, { confirmClear = true }, onRemoveDownloads, onTrackMenu)
         }
+    }
     }
     if (creating) {
         var name by remember { mutableStateOf("") }
@@ -191,7 +201,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().height(92.dp).clip(RoundedCornerShape(30.dp))
-                .glass(RoundedCornerShape(30.dp), density = 0.35f)
+                .glass(RoundedCornerShape(30.dp), density = 0.35f, onMedia = true)
                 .background(Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.50f) }))
                 .clickableScale(onClick = onOpen).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -201,7 +211,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
             Column(Modifier.weight(1f)) {
                 Text("Мне нравится", style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = androidx.compose.ui.graphics.Color.White)
                 Text(
-                    if (ui.guest) "Войдите, чтобы увидеть лайки" else ui.likedCount?.let { tracksCountText(it) } ?: "Загрузка…",
+                    if (ui.checking) "Проверяю вход…" else if (ui.sessionExpired) "Вход больше не действует" else if (ui.guest) "Войдите, чтобы увидеть лайки" else ui.likedCount?.let { tracksCountText(it) } ?: "Загрузка…",
                     style = MaterialTheme.typography.bodyMedium, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.85f),
                 )
             }
@@ -219,7 +229,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(WaveIcon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(WaveIcon, null, Modifier.size(18.dp), tint = MaterialTheme.volna.accentText)
                 Spacer(Modifier.width(8.dp))
                 Text("Волна по любимому", style = MaterialTheme.typography.labelLarge)
             }
@@ -228,7 +238,7 @@ private fun LikedCard(ui: CollectionUi, onOpen: () -> Unit, onPlay: () -> Unit, 
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.tabItems(
-    ui: CollectionUi, nowVideoId: String?, nowPlaying: Boolean, actions: ItemActions,
+    grid: Boolean, ui: CollectionUi, nowVideoId: String?, nowPlaying: Boolean, actions: ItemActions,
     onRetry: () -> Unit, onLogin: () -> Unit,
     onPlayDownload: (Track) -> Unit, onPlayAll: (Boolean) -> Unit, onClearAll: () -> Unit,
     onRemove: (List<String>) -> Unit, onTrackMenu: (Track) -> Unit,
@@ -240,7 +250,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tabItems(
     }
     if (ui.guest || tab in ui.needsLogin) {
         item(key = "login") {
-            EmptyState(
+            if (ui.checking) EmptyState(
+                Icons.Rounded.Lock, "Проверяю вход…", "Это может занять до полутора минут",
+            ) else if (ui.sessionExpired) EmptyState(
+                Icons.Rounded.Lock, "Вход больше не действует",
+                "YouTube перестал принимать вход в этом приложении. Плейлисты и лайки остались в аккаунте — войдите снова",
+                actionLabel = "Войти снова", onAction = onLogin,
+            ) else EmptyState(
                 Icons.Rounded.Lock, "Нужен вход в аккаунт",
                 "Войдите через YouTube Music, чтобы здесь появились ваши плейлисты, альбомы, артисты и история",
                 actionLabel = "Войти", onAction = onLogin,
@@ -250,12 +266,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tabItems(
     }
     when (tab) {
         CollectionTab.Playlists -> loadItems(ui.playlists, onRetry, Icons.Rounded.LibraryMusic, "Плейлистов пока нет", "Создайте первый кнопкой «+»") { list ->
-            items(list, key = { "pl_" + it.id }) { p ->
+            if (grid) item(key = "grid_pl") {
+                CoverGrid(list.map { p -> GridEntry(p.id, p.thumbnailUrl, p.title, p.subtitle ?: "Плейлист", true) { actions.openPlaylist(p.id) } })
+            } else items(list, key = { "pl_" + it.id }) { p ->
                 EntityRow(p.thumbnailUrl, p.title, p.subtitle ?: "Плейлист", RoundedCornerShape(14.dp), { actions.openPlaylist(p.id) }, mosaic = true)
             }
         }
         CollectionTab.Albums -> loadItems(ui.albums, onRetry, Icons.Rounded.Album, "Альбомов пока нет", "Сохраняйте альбомы, и они появятся здесь") { list ->
-            items(list, key = { "al_" + it.id }) { a ->
+            if (grid) item(key = "grid_al") {
+                CoverGrid(list.map { a -> GridEntry(a.id, a.thumbnailUrl, a.title, listOfNotNull(a.artists.joinToString { it.name }.ifBlank { null }, a.year).joinToString(" · "), false) { actions.openAlbum(a.id) } })
+            } else items(list, key = { "al_" + it.id }) { a ->
                 EntityRow(a.thumbnailUrl, a.title, listOfNotNull(a.artists.joinToString { it.name }.ifBlank { null }, a.year).joinToString(" · "), RoundedCornerShape(14.dp), { actions.openAlbum(a.id) })
             }
         }
@@ -304,7 +324,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.downloadsItems(
     item(key = "dl_actions") {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.clip(CircleShape).background(androidx.compose.ui.graphics.Color.White).clickableScale { onPlayAll(false) }.padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier.clip(CircleShape).background(androidx.compose.ui.graphics.Color.White)
+                    .then(com.volna.music.ui.components.whiteButtonBorder?.let { Modifier.border(it, CircleShape) } ?: Modifier).clickableScale { onPlayAll(false) }.padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = androidx.compose.ui.graphics.Color(0xFF0A0A0C))
@@ -357,4 +378,24 @@ private fun DownloadRow(item: DownloadItem, nowVideoId: String?, nowPlaying: Boo
             IconButton(onClick = { onRemove(listOf(item.track.videoId)) }) { Icon(Icons.Rounded.DeleteOutline, "Удалить загрузку ${item.track.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         },
     )
+}
+
+private class GridEntry(val id: String, val url: String?, val title: String, val subtitle: String?, val mosaic: Boolean, val onClick: () -> Unit)
+
+/** Только desktop: сетка крупных обложек, число колонок зависит от ширины окна. */
+@Composable
+private fun CoverGrid(entries: List<GridEntry>) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        val gap = 16.dp
+        val minCard = 176.dp
+        val cols = ((maxWidth + gap) / (minCard + gap)).toInt().coerceAtLeast(1)
+        val card = ((maxWidth - gap * (cols - 1)) / cols).coerceAtMost(260.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            entries.chunked(cols).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { e -> CoverCard(e.url, e.id, e.title, e.subtitle, e.onClick, width = card, mosaic = e.mosaic) }
+                }
+            }
+        }
+    }
 }

@@ -3,6 +3,7 @@ package com.volna.music.data.innertube
 import com.volna.music.data.auth.SessionSignals
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
+import com.volna.music.domain.NotLoggedInException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -46,6 +47,8 @@ class InnertubeClient @Inject constructor(
     /**
      * POST `<baseUrl><endpoint>`.
      * @param continuation токен продолжения — передаётся в query (`ctoken` + `continuation`), как делает ytmusicapi.
+     * @param personal имя операции для журнала, если ответ имеет смысл только для вошедшего (библиотека, лайк):
+     *   тогда «гостевой» ответ — не пустой список, а ошибка, и сбой пишется в журнал (класс и HTTP-код).
      */
     suspend fun post(
         endpoint: String,
@@ -53,18 +56,43 @@ class InnertubeClient @Inject constructor(
         continuation: String? = null,
         kind: InnertubeClientKind = InnertubeClientKind.WEB_REMIX,
         extraQuery: Map<String, String> = emptyMap(),
+        personal: String? = null,
+    ): JsonElement {
+        if (personal == null) return request(endpoint, body, continuation, kind, extraQuery, personal = false)
+        return try {
+            request(endpoint, body, continuation, kind, extraQuery, personal = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val code = (e as? InnertubeHttpException)?.let { " HTTP ${it.code}" }.orEmpty()
+            InnertubeLog.warn("не удалось: $personal, ${e.javaClass.simpleName}$code")
+            throw e
+        }
+    }
+
+    private suspend fun request(
+        endpoint: String,
+        body: JsonObject,
+        continuation: String?,
+        kind: InnertubeClientKind,
+        extraQuery: Map<String, String>,
+        personal: Boolean,
+        retried: Boolean = false,
     ): JsonElement {
         // авторизован ли запрос — фиксируем до отправки (состояние могло смениться за время ответа)
         val authed = auth.state.value is AuthState.LoggedIn
         val sentKey = auth.sessionKey
+        val revision = auth.browserRevision
+        // пока проверяли вход, cookie обновились из браузера: этот запрос ушёл со старыми
+        fun stale() = !retried && sentKey == auth.sessionKey && revision != auth.browserRevision
         val request = buildRequest(endpoint, body, continuation, kind, extraQuery)
         val resp = executeWithRetry(request)
         val (code, text) = resp
-        if (authed) {
-            // ротация cookie (__Secure-*PSIDTS и др.); значения не логируем
-            if (resp.setCookies.isNotEmpty() && code in 200..299) softlySuspend { auth.updateCookies(resp.setCookies) }
-            // истечением считаем только 401/403 от WEB_REMIX (ANDROID_MUSIC и лимиты/бот-проверки — не повод), с подтверждением
-            if (kind == InnertubeClientKind.WEB_REMIX && SessionSignals.isAuthFailure(code)) softlySuspend { auth.verifyAndReportExpired(sentKey) }
+        // истечением считаем только 401/403 от WEB_REMIX (ANDROID_MUSIC и лимиты/бот-проверки — не повод), с подтверждением
+        if (authed && kind == InnertubeClientKind.WEB_REMIX && SessionSignals.isAuthFailure(code, text)) {
+            softlySuspend { auth.verifyAndReportExpired(sentKey) }
+            if (stale()) return request(endpoint, body, continuation, kind, extraQuery, personal, retried = true)
+            if (personal && auth.state.value !is AuthState.LoggedIn) throw NotLoggedInException()
         }
         if (code !in 200..299) throw InnertubeHttpException(code, text.take(300))
         val parsed = withContext(Dispatchers.Default) {
@@ -74,7 +102,19 @@ class InnertubeClient @Inject constructor(
                 throw InnertubeParseException("ответ не JSON (${text.take(80)})", e)
             }
         }
-        if (authed && kind == InnertubeClientKind.WEB_REMIX && SessionSignals.isLoggedOut(parsed)) softlySuspend { auth.verifyAndReportExpired(sentKey) }
+        val loggedOut = if (authed && kind == InnertubeClientKind.WEB_REMIX) SessionSignals.loggedOutSignal(parsed) else null
+        if (loggedOut != null) {
+            InnertubeLog.warn("гостевой ответ на $endpoint, признак: $loggedOut; перепроверяю вход")
+            softlySuspend { auth.verifyAndReportExpired(sentKey) }
+            if (stale()) return request(endpoint, body, continuation, kind, extraQuery, personal, retried = true)
+            if (personal) {
+                if (auth.state.value !is AuthState.LoggedIn) throw NotLoggedInException()
+                throw InnertubeOperationException("YouTube Music не принял вход. Повторите позже")
+            }
+        } else if (authed && resp.setCookies.isNotEmpty()) {
+            // ротация cookie (__Secure-*PSIDTS и др.); из «гостевого» ответа их не берём; значения не логируем
+            softlySuspend { auth.updateCookies(resp.setCookies, sentKey) }
+        }
         return parsed
     }
 

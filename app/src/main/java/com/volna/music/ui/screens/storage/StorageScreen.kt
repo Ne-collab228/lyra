@@ -301,7 +301,7 @@ private fun Group(modifier: Modifier = Modifier, content: @Composable () -> Unit
 
 @Composable
 private fun Divider() {
-    androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+    androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(com.volna.music.ui.components.faintLine(0.08f)))
 }
 
 

@@ -79,6 +79,51 @@ fun rememberAppStarted(): Boolean {
  * фаза интегрируется, поэтому при смене скорости нет скачков. Часы — обычная бесконечная анимация
  * (не блокирует idle в тестах); читать значение только в draw/graphicsLayer.
  */
+/**
+ * Только desktop: частота кадров декоративных анимаций. Окно в фокусе — 30, видно, но не в фокусе — 8.
+ * Задаёт окно; на Android не используется (там всё как раньше).
+ */
+object DesktopMotion {
+    var fps by mutableStateOf(30)
+
+    /** «Меньше нагрузки»: фоновые картинки стоят неподвижным кадром, бегущие строки и мерцание загрузки выключены. */
+    var still by mutableStateOf(false)
+}
+
+/**
+ * Пауза до следующей отметки общего такта декоративных анимаций. Отметки общие для всех часов, поэтому независимые
+ * анимации просят один и тот же кадр, а не каждая свой. 2 мс — допуск на таймер, проснувшийся чуть раньше отметки.
+ */
+fun decorativeDelayMs(nowNanos: Long, fps: Int): Long {
+    val period = 1_000_000_000L / fps.coerceIn(1, 60)
+    val next = (Math.floorDiv(nowNanos + 2_000_000L, period) + 1) * period
+    return (next - nowNanos + 999_999) / 1_000_000
+}
+
+/**
+ * Только desktop: часы декоративной анимации. Идут, пока [run] (играет музыка) и приложение на экране, и обновляются
+ * не чаще [DesktopMotion.fps] раз в секунду; в простое кадры не запрашиваются вовсе. Время не прыгает после паузы.
+ */
+@Composable
+fun rememberThrottledClock(run: Boolean): State<Float> {
+    val t = remember { mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(run) {
+        if (!run) return@LaunchedEffect
+        var last = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                if (last == 0L) last = now
+                else {
+                    t.floatValue = (t.floatValue + (now - last) / 1e9f) % 3600f
+                    last = now
+                }
+            }
+            kotlinx.coroutines.delay(decorativeDelayMs(System.nanoTime(), DesktopMotion.fps))
+        }
+    }
+    return t
+}
+
 @Composable
 fun rememberLivePhase(playing: Boolean): State<Float> {
     val frozen = LocalWaveFrozenTime.current
@@ -88,7 +133,11 @@ fun rememberLivePhase(playing: Boolean): State<Float> {
     val speed = animateFloatAsState(if (playing) SpeedPlaying else SpeedIdle, tween(1800), label = "liveSpeed")
     val started = rememberAppStarted()
     // В фоне часы не создаются вовсе: ни кадров, ни перерисовки (фаза просто стоит).
-    val clock: State<Float> = if (started) {
+    val desktop = com.volna.music.ui.LocalDesktopUi.current
+    val clock: State<Float> = if (desktop) {
+        // desktop: без музыки фаза стоит (ноль кадров), с музыкой идёт не быстрее 30 к/с; «меньше нагрузки» — стоит всегда
+        rememberThrottledClock(started && playing && !DesktopMotion.still)
+    } else if (started) {
         rememberInfiniteTransition(label = "liveClock").animateFloat(
             0f, 3600f, infiniteRepeatable(tween(3_600_000, easing = LinearEasing), RepeatMode.Restart), label = "liveClockT",
         )

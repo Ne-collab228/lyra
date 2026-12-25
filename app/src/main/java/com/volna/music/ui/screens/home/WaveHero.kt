@@ -221,7 +221,7 @@ private fun ReactionIcon(reaction: WaveReaction?, progress: () -> Float, modifie
 @Composable
 private fun LiveBadge(active: Boolean, modifier: Modifier = Modifier) {
     Row(
-        modifier.glass(CircleShape, density = 0.3f).padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier.glass(CircleShape, density = 0.3f, onMedia = true).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (active) Color(0xFF2EE6C5) else Color(0xFF8B8D99)))
@@ -321,7 +321,7 @@ private fun PlayButton(ui: WaveUi, onClick: () -> Unit) {
 @Composable
 private fun SettingsButton(onClick: () -> Unit) {
     Row(
-        Modifier.height(48.dp).glass(CircleShape, density = 0.3f).clickable(onClick = onClick).padding(horizontal = 18.dp),
+        Modifier.height(48.dp).glass(CircleShape, density = 0.3f, onMedia = true).clickable(onClick = onClick).padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Tune, null, tint = Color.White, modifier = Modifier.size(20.dp))

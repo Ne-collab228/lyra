@@ -9,6 +9,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -34,6 +35,7 @@ import kotlin.math.sin
 
 private const val TWO_PI = (2.0 * PI).toFloat()
 private const val RAYS = 28
+private val StillBands = Bands(bass = 0.25f, mid = 0.3f, treble = 0.25f)
 
 /**
  * Фаза «дыхания» фона (рад). Кадры запрашиваются ТОЛЬКО когда играет музыка, приложение на экране и анимации
@@ -44,19 +46,23 @@ fun rememberWavePhase(playing: Boolean): State<Float> {
     val frozen = LocalWaveFrozenTime.current
     val motion = LocalMotionEnabled.current
     val started = rememberAppStarted()
+    val desktop = com.volna.music.ui.LocalDesktopUi.current
+    val still = desktop && com.volna.music.ui.components.DesktopMotion.still
     val phase = remember { mutableFloatStateOf(frozen ?: 0.8f) }
     if (frozen != null) {
         phase.floatValue = frozen
         return phase
     }
-    LaunchedEffect(playing, motion, started) {
-        if (!playing || !motion || !started) return@LaunchedEffect
+    LaunchedEffect(playing, motion, started, desktop, still) {
+        if (!playing || !motion || !started || still) return@LaunchedEffect
         var last = 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
                 if (last != 0L) phase.floatValue = (phase.floatValue + (now - last) / 1e9f * 0.7f) % TWO_PI
                 last = now
             }
+            // desktop: фон не просит каждый кадр экрана, ему хватает частоты декоративных анимаций (см. DesktopMotion)
+            if (desktop) kotlinx.coroutines.delay(com.volna.music.ui.components.decorativeDelayMs(System.nanoTime(), com.volna.music.ui.components.DesktopMotion.fps))
         }
     }
     return phase
@@ -102,6 +108,12 @@ private class WaveBrushes(accent: CoverAccent) {
     val glow = unit(Color.White)
 }
 
+/** true — масштабировать звезду по меньшей стороне и держать целиком в окне (desktop); на телефоне false. */
+val LocalWaveLogoFit = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Подмена уровней звука (для проверочных кадров desktop, например пик баса). На телефоне всегда null. */
+val LocalWaveLevelsOverride = androidx.compose.runtime.staticCompositionLocalOf<Bands?> { null }
+
 /**
  * Живой логотип Lyra на фоне экрана «Волна»: цветные пятна (цвета обложки), звезда и лучи.
  * Бас — раздувает звезду и пятна, верха — мерцание лучей, тишина/пауза — спокойное мягкое свечение.
@@ -121,6 +133,10 @@ fun WaveLogoBackground(
     /** Центр логотипа по вертикали, доля высоты. */
     centerY: () -> Float = { 0.4f },
 ) {
+    val fit = LocalWaveLogoFit.current
+    // desktop, «меньше нагрузки»: неподвижный кадр со средними уровнями
+    val still = fit && com.volna.music.ui.components.DesktopMotion.still
+    val forced = LocalWaveLevelsOverride.current
     val energy by animateFloatAsState(if (playing) 1f else 0f, tween(1200), label = "waveBgEnergy")
     val painter = painterResource(R.drawable.ic_launcher_monochrome)
     val smoother = remember { BandSmoother() }
@@ -135,13 +151,20 @@ fun WaveLogoBackground(
             val nowNs = System.nanoTime()
             val dtMs = if (lastNs[0] == 0L) 0f else (nowNs - lastNs[0]) / 1e6f
             lastNs[0] = nowNs
-            val s = smoother.update(if (e > 0.01f) levels() else Bands.Silent, dtMs)
+            // desktop: уровни читаются без подписки, перерисовку задаёт только фаза (иначе кадров было бы вдвое больше)
+            val s = if (still) StillBands else smoother.update(
+                if (e > 0.01f) forced ?: (if (fit) Snapshot.withoutReadObservation { levels() } else levels()) else Bands.Silent, dtMs,
+            )
             val bass = s.bass * e
             val treble = s.treble * e
             val mid = s.mid * e
             val bst = boost()
             val cy = centerY()
             val c = Offset(w * 0.5f, h * cy)
+            // desktop: единица размера звезды — от меньшей стороны, но так, чтобы звезда целиком (с пиком баса) и лучи
+            // оставались в окне; на телефоне — ширина, как раньше
+            val lim = minOf(cy, 1f - cy) * h
+            val u = if (fit) minOf(minOf(w, h), 1.8f * lim) else w
             val swell = 1f + 0.20f * bass + 0.18f * bst + 0.03f * sin(p * 3f)
 
             // кисть единичного радиуса в начале координат; позицию и размер задаёт трансформация — без аллокаций на кадр
@@ -160,18 +183,19 @@ fun WaveLogoBackground(
             blob(brushes.b4, 3, 1, 4.4f, 5.0f, 0.30f, 0.14f, 0.46f, a * 0.55f)
 
             // мягкий белый ореол под звездой
-            val glowR = w * 0.62f * swell
+            val glowR = u * 0.62f * swell
             withTransform({ translate(c.x, c.y); scale(glowR, glowR, Offset.Zero) }) {
                 drawCircle(brushes.glow, 1f, Offset.Zero, alpha = (0.20f + 0.16f * bass).coerceIn(0f, 1f))
             }
             // лучи: мерцают от верхних частот; у каждого свой сдвиг фазы
-            val inner = w * 0.40f * (1f + 0.08f * bass)
+            val inner = if (fit) 0.44f * u * (1f + 0.10f * bass + 0.08f * bst) * 1.06f else u * 0.40f * (1f + 0.08f * bass)
             val stroke = 2.5f.dp.toPx()
             val shimmerMul = (0.20f + 0.80f * treble)
             for (i in 0 until RAYS) {
                 val ang = TWO_PI * i / RAYS + p * 0.05f
                 val sh = 0.5f + 0.5f * sin(p * 6f + i * 2.399f)
-                val len = w * (0.07f + 0.17f * shimmerMul * sh) * (if (i % 2 == 0) 1f else 0.6f)
+                val len0 = u * (0.07f + 0.17f * shimmerMul * sh) * (if (i % 2 == 0) 1f else 0.6f)
+                val len = if (fit) minOf(len0, (0.97f * lim - inner).coerceAtLeast(0f)) else len0
                 val alpha = ((0.16f + 0.60f * treble * sh) * (0.5f + 0.5f * e)) * (1f - 0.6f * starHide())
                 val dx = cos(ang)
                 val dy = sin(ang)
@@ -182,7 +206,7 @@ fun WaveLogoBackground(
                 )
             }
             // звезда Lyra
-            val sz = w * 1.6f * (1f + 0.10f * bass + 0.08f * bst)
+            val sz = u * 1.6f * (1f + 0.10f * bass + 0.08f * bst)
             val starA = (0.30f + 0.08f * e + 0.18f * bass) * (1f - starHide())
             if (starA > 0.01f) {
                 translate(c.x - sz / 2f, c.y - sz / 2f) {

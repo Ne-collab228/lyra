@@ -544,7 +544,7 @@ private fun BottomActions(ui: PlayerUi, cb: PlayerCallbacks, onOutput: () -> Uni
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 IconButton(onClick = cb.openLyrics, Modifier.size(52.dp)) { Icon(Icons.Rounded.Lyrics, "Текст песни", Modifier.size(26.dp), tint = c.onMediaVariant) }
             }
-            GlassCapsule(Modifier.height(56.dp), density = 0.55f) {
+            GlassCapsule(Modifier.height(56.dp), density = 0.55f, onMedia = true) {
                 CapsuleButton(onOutput, "Устройство вывода: ${ui.audioOutput?.name ?: "динамик"}") {
                     Icon(ui.audioOutput.icon, null, Modifier.size(24.dp), tint = c.onMedia)
                 }

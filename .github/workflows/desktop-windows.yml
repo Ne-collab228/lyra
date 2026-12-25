@@ -1,0 +1,127 @@
+# Lyra for Windows: тесты трёх модулей, дистрибутив, установщик Inno Setup и проверка установки на настоящей Windows.
+name: Desktop Windows
+
+on:
+  push:
+    branches: [desktop]
+    paths:
+      - 'desktop/**'
+      - 'desktop-audio/**'
+      - 'desktop-platform/**'
+      - 'app/src/main/**'          # desktop собирается из общих исходников Android-приложения
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'scripts/build-desktop.ps1'
+      - 'scripts/patch-launcher-manifest.ps1'
+      - '.github/workflows/desktop-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Исходники
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      # DPAPI и медиа-клавиши в desktop-platform проверяются только здесь: на Linux эти тесты пропускаются
+      - name: Тесты desktop-audio, desktop-platform, desktop
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Tests
+
+      - name: Дистрибутив (createDistributable)
+        # падение тестов не должно скрывать результат сборки и проверки установки; итог задачи всё равно красный
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Dist
+
+      # Inno Setup на runner'е не гарантирован; ставим закреплённую версию (контрольные суммы проверяет Chocolatey)
+      - name: Inno Setup
+        # падение тестов не должно скрывать результат сборки и проверки установки; итог задачи всё равно красный
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          choco install innosetup --version 6.7.1 --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Установщик
+        # падение тестов не должно скрывать результат сборки и проверки установки; итог задачи всё равно красный
+        if: ${{ !cancelled() }}
+        id: installer
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Installer
+
+      # windows-latest — Windows Server со сборкой новее 19041, поэтому проверку версии в установщике он проходит без особых ключей
+      - name: Проверка установки, обычная папка
+        id: smoke_ascii
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Ascii
+
+      # установка, обновление и удаление не должны трогать чужие файлы в выбранной папке
+      - name: Проверка установки, чужие файлы в папке
+        id: smoke_foreign
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Foreign
+
+      # символы вне ASCII, но в системной кодовой странице: доказывает, что дело именно в непредставимых символах
+      - name: Проверка установки, символы кодовой страницы 1252
+        id: smoke_latin1
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Latin1
+
+      # отдельным шагом, чтобы провал с кириллицей в пути не скрывал результат обычной установки и наоборот
+      - name: Проверка установки, кириллица и пробелы в путях
+        id: smoke_cyrillic
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/build-desktop.ps1 -Stage Smoke -SmokeScenario Cyrillic
+
+      - name: Артефакт — установщик
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lyra-Setup
+          path: desktop/build/installer/Lyra-Setup-*.exe
+          if-no-files-found: error
+
+      - name: Артефакт — скриншот и журналы проверки
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-test
+          path: desktop/build/smoke/
+          if-no-files-found: warn
+
+      - name: Артефакт — отчёты тестов
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            desktop/build/reports/tests/
+            desktop-audio/build/reports/tests/
+            desktop-platform/build/reports/tests/
+          if-no-files-found: ignore

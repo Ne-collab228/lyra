@@ -22,4 +22,14 @@ class PlaybackReporterTest {
         assertEquals("https://a/b?x=1&ver=2", PlaybackReporterImpl.appendQuery("https://a/b?x=1", "ver=2"))
         assertEquals("https://a/b?ver=2", PlaybackReporterImpl.appendQuery("https://a/b", "ver=2"))
     }
+
+    @Test fun trackingUrlOnlyHttpsYoutubeHosts() {
+        val ok = listOf("https://s.youtube.com/api/stats/playback?x=1", "https://www.youtube.com/a", "https://youtube.com/a", "https://music.youtube.com/a")
+        val bad = listOf(
+            "http://s.youtube.com/a", "https://evil.com/a", "https://youtube.com.evil.com/a", "https://notyoutube.com/a",
+            "https://evil.com/?h=s.youtube.com", "https://s.youtube.com@evil.com/a", "ftp://s.youtube.com/a", "javascript:alert(1)", "", "s.youtube.com/a",
+        )
+        ok.forEach { assertTrue(it, PlaybackReporterImpl.isAllowedTrackingUrl(it)) }
+        bad.forEach { org.junit.Assert.assertFalse(it, PlaybackReporterImpl.isAllowedTrackingUrl(it)) }
+    }
 }

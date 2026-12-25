@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.volna.music.ui.theme.volna
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -164,6 +165,7 @@ fun ArtistContent(
 ) {
     val listState = rememberLazyListState()
     val bottom = LocalChromeBottomPadding.current
+    val twoCols = com.volna.music.ui.LocalWideRows.current && com.volna.music.ui.LocalCardWidth.current >= 184.dp
     Box(modifier.fillMaxSize()) {
         when (state) {
             Load.Loading -> ArtistSkeleton(onBack)
@@ -185,6 +187,7 @@ fun ArtistContent(
                             Button(
                                 onClick = { onPlay(artist) }, enabled = popular.isNotEmpty(), modifier = Modifier.height(52.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0A0C)),
+                                border = com.volna.music.ui.components.whiteButtonBorder,
                                 contentPadding = PaddingValues(horizontal = 24.dp),
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(24.dp))
@@ -195,9 +198,9 @@ fun ArtistContent(
                                 Modifier.height(52.dp).glass(CircleShape, density = 0.45f).clickable { onWave(artist) }.padding(horizontal = 20.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(com.volna.music.ui.components.WaveIcon, null, Modifier.size(22.dp), tint = Color.White)
+                                Icon(com.volna.music.ui.components.WaveIcon, null, Modifier.size(22.dp), tint = com.volna.music.ui.components.glassContentColor)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Волна артиста", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                Text("Волна артиста", style = MaterialTheme.typography.labelLarge, color = com.volna.music.ui.components.glassContentColor)
                             }
                             if (artist.isSubscribed) {
                                 androidx.compose.material3.OutlinedButton(onClick = onSubscribe, modifier = Modifier.height(48.dp)) { Text("Вы подписаны") }
@@ -209,7 +212,25 @@ fun ArtistContent(
                     if (popular.isNotEmpty()) {
                         item(key = "popular_h") { SectionHeader("Популярное") }
                         val shown = if (allPopular) popular else popular.take(5)
-                        itemsIndexed(shown, key = { i, t -> "pop_${t.videoId}_$i" }) { i, t ->
+                        if (twoCols) {
+                            // desktop: популярные треки в две колонки
+                            itemsIndexed(shown.chunked(2), key = { i, r -> "pop_${r.first().videoId}_$i" }) { _, pair ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    androidx.compose.runtime.CompositionLocalProvider(com.volna.music.ui.LocalWideRows provides false) {
+                                        pair.forEach { t ->
+                                            Box(Modifier.weight(1f)) {
+                                                TrackRow(
+                                                    t, onClick = { onTrack(t, popular) }, onMore = { onTrackMenu(t) },
+                                                    isCurrent = t.videoId == currentVideoId, isPlaying = isPlaying,
+                                                    downloadStatus = downloadStatuses[t.videoId],
+                                                )
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        } else itemsIndexed(shown, key = { i, t -> "pop_${t.videoId}_$i" }) { i, t ->
                             TrackRow(
                                 t, onClick = { onTrack(t, popular) }, onMore = { onTrackMenu(t) },
                                 isCurrent = t.videoId == currentVideoId, isPlaying = isPlaying,
@@ -238,17 +259,20 @@ fun ArtistContent(
 
 @Composable
 private fun ArtistHero(artist: Artist, listState: LazyListState) {
-    Box(Modifier.fillMaxWidth().height(380.dp)) {
+    // светлая тема: фото не растворяется в светлый фон (белое имя пропадало), а темнеет книзу
+    val dark = MaterialTheme.volna.isDark
+    Box(Modifier.fillMaxWidth().height(if (com.volna.music.ui.LocalWideRows.current) 320.dp else 380.dp)) {
         // фото растворяется в фон снизу
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    drawRect(
+                    if (dark) drawRect(
                         Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black, 1f to Color.Transparent),
                         blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
                     )
+                    else drawRect(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f)))
                 },
         ) {
             Cover(

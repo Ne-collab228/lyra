@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.settings
 
+import com.volna.music.ui.components.faintLine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -130,7 +131,7 @@ fun SettingsContent(
 
     LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = top, bottom = bottom + 24.dp)) {
         item { ScreenTitle("Настройки") }
-        item { AccountCard(ui.auth, ui.sessionExpired, onLogin, onSwitchAccount, { dialog = Dlg.Logout }) }
+        item { AccountCard(ui.auth, ui.sessionExpired, onLogin, onSwitchAccount, { dialog = Dlg.Logout }, onForget = onLogout) }
 
         if (!notificationsEnabled) item {
             SettingsGroup("Уведомления") {
@@ -240,7 +241,7 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
 
 @Composable
 private fun RowDivider() {
-    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(faintLine(0.08f)))
 }
 
 @Composable
@@ -289,7 +290,7 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChan
 }
 
 @Composable
-private fun AccountCard(auth: AuthState, sessionExpired: Boolean, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit) {
+private fun AccountCard(auth: AuthState, sessionExpired: Boolean, onLogin: () -> Unit, onSwitch: () -> Unit, onLogout: () -> Unit, onForget: () -> Unit) {
     Column(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp))
             .glass(RoundedCornerShape(32.dp), density = 0.45f).padding(20.dp),
@@ -315,6 +316,10 @@ private fun AccountCard(auth: AuthState, sessionExpired: Boolean, onLogin: () ->
             }
         } else {
             Button(onClick = onLogin, Modifier.fillMaxWidth().height(52.dp)) { Text(if (sessionExpired) "Войти снова" else "Войти через YouTube") }
+            if (sessionExpired) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onForget, Modifier.fillMaxWidth()) { Text("Забыть вход") }
+            }
         }
     }
 }

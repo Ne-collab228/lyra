@@ -105,7 +105,9 @@ fun Modifier.shakeOn(trigger: Any?, amplitudeDp: Float = 7f): Modifier = compose
  */
 @Composable
 fun rememberSmoothProgress(target: Float): State<Float> =
-    animateFloatAsState(target.coerceIn(0f, 1f), tween(Motion.Progress, easing = LinearEasing), label = "smoothProgress")
+    // desktop: позиция приходит 4 раза в секунду (сдвиг меньше пикселя), а анимация между тиками держала окно в перерисовке на каждом кадре
+    if (com.volna.music.ui.LocalDesktopUi.current) androidx.compose.runtime.rememberUpdatedState(target.coerceIn(0f, 1f))
+    else animateFloatAsState(target.coerceIn(0f, 1f), tween(Motion.Progress, easing = LinearEasing), label = "smoothProgress")
 
 /** Доля 0..1 от общего прогресса [e], в которой элемент «проявляется» между [from] и [to]. */
 fun stageOf(e: Float, from: Float, to: Float): Float = ((e - from) / (to - from)).coerceIn(0f, 1f)

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import com.volna.music.ui.theme.LocalMotionEnabled
 import com.volna.music.ui.theme.Motion
@@ -127,16 +128,22 @@ fun Shelf(section: Section, actions: ItemActions, modifier: Modifier = Modifier)
             onMore = if (section.more != null) ({ actions.openMore(section) }) else null,
         )
         Spacer(Modifier.height(14.dp))
-        LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            itemsIndexed(section.items) { i, item ->
-                BrowseCard(
-                    item, tracks, actions,
-                    if (i < 5) Modifier.cascadeIn("shelf/${section.title}/${section.subtitle}/$i", i) else Modifier,
-                )
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+        Box {
+            LazyRow(
+                state = rowState,
+                modifier = Modifier.horizontalWheelScroll(rowState),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(section.items) { i, item ->
+                    BrowseCard(
+                        item, tracks, actions,
+                        if (i < 5) Modifier.cascadeIn("shelf/${section.title}/${section.subtitle}/$i", i) else Modifier,
+                    )
+                }
             }
+            ShelfArrows(rowState, Modifier.matchParentSize())
         }
     }
 }
@@ -176,7 +183,7 @@ fun BrowseCard(item: BrowseItem, queue: List<Track>, actions: ItemActions, modif
 @Composable
 fun CoverCard(
     url: String?, seed: String, title: String, subtitle: String?,
-    onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = 164.dp,
+    onClick: () -> Unit, modifier: Modifier = Modifier, width: Dp = com.volna.music.ui.LocalCardWidth.current,
     onLongClick: (() -> Unit)? = null,
     mosaic: Boolean = false,
 ) {
@@ -197,7 +204,7 @@ fun CoverCard(
 @Composable
 fun ArtistCircle(
     url: String?, name: String, subtitle: String?, onClick: () -> Unit,
-    modifier: Modifier = Modifier, size: Dp = 128.dp,
+    modifier: Modifier = Modifier, size: Dp = com.volna.music.ui.LocalCardWidth.current.let { if (it == 164.dp) 128.dp else it * 0.78f },
 ) {
     Column(
         modifier.width(size).clickableScale(onClick = onClick),
@@ -231,6 +238,10 @@ fun PlayingBars(active: Boolean, modifier: Modifier = Modifier, color: Color = M
     val running = active || live > 0.001f
     val phase: State<Float> = if (frozen != null || !motion || !running) {
         remember(frozen, motion, running) { mutableFloatStateOf(frozen ?: 0f) }
+    } else if (com.volna.music.ui.LocalDesktopUi.current) {
+        // desktop: маленькая декоративная анимация не чаще 30 к/с, окно без фокуса — реже, свёрнутое и в трее — стоит
+        val c = rememberThrottledClock(rememberAppStarted())
+        remember { derivedStateOf { (c.value / 1.5f * (2 * PI).toFloat()) % (2 * PI).toFloat() } }
     } else {
         rememberInfiniteTransition(label = "bars").animateFloat(
             0f, (2 * PI).toFloat(), infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "barsPhase",
@@ -291,6 +302,8 @@ fun TrackRow(
     Row(
         modifier.fillMaxWidth()
             .clickable(onClick = onClick)
+            .let { m -> if (onMore != null) m.onSecondaryClick(onMore) else m }
+            .onHoverRest(track.videoId)
             .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -339,6 +352,13 @@ fun TrackRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        if (com.volna.music.ui.LocalWideRows.current && trailing == null) {
+            val albumTitle = track.album?.title
+            if (albumTitle != null) Text(
+                albumTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.8f).padding(horizontal = 12.dp),
+            ) else Spacer(Modifier.weight(0.8f))
         }
         if (track.durationMs != null && trailing == null) {
             Text(

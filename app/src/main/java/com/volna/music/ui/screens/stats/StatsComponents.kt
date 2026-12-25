@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.stats
 
+import com.volna.music.ui.components.faintLine
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -68,12 +69,13 @@ import com.volna.music.ui.components.clickableScale
 import com.volna.music.ui.components.rememberCoverPalette
 import com.volna.music.ui.theme.Aura
 import com.volna.music.ui.theme.Lagoon
+import com.volna.music.ui.theme.volna
 import com.volna.music.ui.theme.Motion
 
 private val Sun = Color(0xFFFFC045)
 private val Pink = Color(0xFFFF5FA2)
 private val CardShape = RoundedCornerShape(28.dp)
-private val TnumStyle = TextStyle(fontFeatureSettings = "tnum")
+private val TnumStyle = TextStyle(fontFamily = com.volna.music.ui.theme.Manrope, fontFeatureSettings = "tnum")
 
 // ───────────── Переключатель периода ─────────────
 
@@ -186,12 +188,13 @@ fun ActivityChart(
 ) {
     val measurer = rememberTextMeasurer()
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val gridColor = Color.White.copy(alpha = 0.06f)
+    val gridColor = faintLine(0.06f)
+    val stubColor = faintLine(0.08f)
     val peak = remember(buckets) { buckets.indices.maxByOrNull { buckets[it].playedMs }?.takeIf { buckets[it].playedMs > 0 } }
     val maxMs = (buckets.maxOfOrNull { it.playedMs } ?: 0L).coerceAtLeast(1L)
     val n = buckets.size
     val labelStep = when { n <= 12 -> 1; n <= 16 -> 2; else -> 5 }
-    val labelStyle = remember(labelColor) { TextStyle(color = labelColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+    val labelStyle = remember(labelColor) { TextStyle(fontFamily = com.volna.music.ui.theme.Manrope, color = labelColor, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
     val sel = animateFloatAsState(selected?.toFloat() ?: -1f, tween(Motion.Short), label = "chartSel")
     Canvas(
         modifier.fillMaxWidth().height(height)
@@ -224,7 +227,7 @@ fun ActivityChart(
             val x = slot * i + (slot - barW) / 2f
             val emphasized = i == (if (sel.value >= 0f) sel.value.toInt() else peak)
             if (b.playedMs <= 0) {
-                drawRoundRect(Color.White.copy(alpha = 0.08f * local), Offset(x, chartH - h), Size(barW, h), CornerRadius(radius))
+                drawRoundRect(stubColor.copy(alpha = stubColor.alpha * local), Offset(x, chartH - h), Size(barW, h), CornerRadius(radius))
             } else {
                 val top = chartH - h
                 val brush = Brush.verticalGradient(
@@ -302,6 +305,8 @@ fun FeatureCard(
 // ───────────── Топы ─────────────
 
 private val rankColors = listOf(Sun, Color(0xFFD0D4DC), Color(0xFFE59A5E))
+/** Те же золото, серебро и бронза для светлой темы: контраст с карточкой не ниже 4,5:1. */
+private val rankColorsLight = listOf(Color(0xFF855600), Color(0xFF565E70), Color(0xFF9A4A14))
 
 @Composable
 private fun RankRow(
@@ -311,7 +316,7 @@ private fun RankRow(
     Row(modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "$rank", style = TnumStyle.copy(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold),
-            color = rankColors.getOrNull(rank - 1) ?: MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            color = (if (MaterialTheme.volna.isDark) rankColors else rankColorsLight).getOrNull(rank - 1) ?: MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             modifier = Modifier.width(30.dp),
         )
         Cover(coverUrl, seed, Modifier.size(48.dp), shape = if (circle) CircleShape else RoundedCornerShape(12.dp))
@@ -320,7 +325,7 @@ private fun RankRow(
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f))) {
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(faintLine(0.07f))) {
                 Box(
                     Modifier.fillMaxWidth().fillMaxSize()
                         .graphicsLayer { scaleX = fraction.coerceIn(0f, 1f); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
@@ -379,7 +384,7 @@ fun GenresCard(genres: List<TagStat>, moods: List<TagStat>, reveal: State<Float>
                         Text(formatListening(g.playedMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(5.dp))
-                    Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f))) {
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(faintLine(0.07f))) {
                         Box(
                             Modifier.fillMaxSize()
                                 .graphicsLayer { scaleX = (g.playedMs.toFloat() / top * f).coerceIn(0f, 1f); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
@@ -516,7 +521,7 @@ fun StatsEmpty(anyData: Boolean, reveal: State<Float>, modifier: Modifier = Modi
         Spacer(Modifier.height(8.dp))
         Text(
             if (anyData) "Выберите другой период или включите что-нибудь — всё, что играет, учитывается сразу."
-            else "Просто слушайте: часы, любимые исполнители и треки, итоги «Моей волны» начнут копиться с первой песни. Учёт идёт на телефоне — без входа в аккаунт и без интернета.",
+            else "Просто слушайте: часы, любимые исполнители и треки, итоги «Моей волны» начнут копиться с первой песни. Учёт идёт ${com.volna.music.ui.LocalDeviceWords.current.on} — без входа в аккаунт и без интернета.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
     }

@@ -6,13 +6,10 @@ import com.volna.music.domain.AuthState
 import com.volna.music.domain.DownloadRepository
 import com.volna.music.domain.SettingsRepository
 import com.volna.music.domain.WaveEngine
-import com.volna.music.ui.components.userMessage
+import com.volna.music.ui.navigation.AccountWatcher
 import com.volna.music.ui.navigation.UiCoordinator
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,8 +41,7 @@ class AppSession @Inject constructor(
         wave.state.value
         downloads.downloads.value
         coordinator.startSync()
-        importAfterLogin()
-        watchSessionExpiry()
+        AccountWatcher(auth, wave, settings, coordinator, scope).start()
         observeForeground()
     }
 
@@ -73,41 +69,6 @@ class AppSession @Inject constructor(
         return true
     }
 
-    /** Сессия Google протухла (401/403/loggedOut): один раз за истечение предлагаем войти заново. */
-    private fun watchSessionExpiry() {
-        scope.launch {
-            auth.sessionExpired.collect { expired ->
-                if (expired) {
-                    coordinator.resetLikes()
-                    coordinator.message("Сессия Google истекла. Войдите в аккаунт снова", "Войти") {
-                        coordinator.navigate(com.volna.music.ui.navigation.Route.Login)
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Вход выполнен уже после онбординга (Профиль → «Войти»): подтягиваем лайки и историю в волну.
-     * Во время онбординга импорт предлагает сам экран онбординга.
-     */
-    private fun importAfterLogin() {
-        scope.launch {
-            // восстановление сессии при старте — не «новый вход»: считаем переходы только после него
-            auth.awaitRestored()
-            auth.state.map { it is AuthState.LoggedIn }.distinctUntilChanged().drop(1).collect { loggedIn ->
-                if (!loggedIn) coordinator.resetLikes()
-                if (loggedIn && settings.settings.value.onboardingDone) {
-                    syncThrottle.tryAcquire(System.currentTimeMillis())
-                    scope.launch {
-                        runCatching { wave.importFromAccount() }
-                            .onSuccess { coordinator.message("Лайки и история из YouTube Music учтены в «Моей волне»") }
-                            .onFailure { coordinator.message("Не удалось импортировать лайки: ${it.userMessage()}") }
-                    }
-                }
-            }
-        }
-    }
 }
 
 private const val SYNC_MIN_INTERVAL_MS = 5 * 60_000L

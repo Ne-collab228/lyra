@@ -34,6 +34,8 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +64,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,6 +105,8 @@ class WaveCallbacks(
     val dislike: () -> Unit = {},
     val skipTo: (Int) -> Unit = {},
     val next: () -> Unit = {},
+    /** Только для desktop: кнопка «предыдущий»; null на телефоне. */
+    val previous: (() -> Unit)? = null,
 )
 
 /** Экран «Волна»: данные из плеера и волны, цвета — из обложки, уровни звука — из [WaveScreenViewModel]. */
@@ -131,6 +137,7 @@ fun WaveScreen(
             back = nav.back, openPlayer = nav.openPlayer, openSettings = { sheet = true },
             playPause = playerVm::playPause, like = playerVm::toggleLike, dislike = playerVm::dislike,
             skipTo = playerVm::skipToIndex, next = playerVm::next,
+            previous = if (LocalWaveLogoFit.current) playerVm::previous else null,
         ),
     )
     if (sheet) {
@@ -199,8 +206,12 @@ fun WaveScreenContent(
             val tall = (maxHeight / maxWidth)
             val frac = (0.62f + (tall - 1.5f) * 0.2f).coerceIn(0.62f, 0.70f)
             val compact = maxHeight < 200.dp // альбомная/низкая высота: без названия, чтобы ничего не наезжало на кнопки
-            val coverSize = if (compact) minOf(maxWidth * frac, maxHeight).coerceAtLeast(56.dp)
-            else minOf(maxWidth * frac, (maxHeight - 120.dp).coerceAtLeast(120.dp))
+            val fitLogo = LocalWaveLogoFit.current
+            // desktop: обложка не выше 48% окна, чтобы лучи и кончики звезды умещались в окно и выглядывали из-за неё
+            val fitCap = if (fitLogo && rootH > 0f) with(LocalDensity.current) { (rootH * 0.48f).toDp() } else Dp.Unspecified
+            val coverSize0 = if (compact) minOf(maxWidth * frac, maxHeight).coerceAtLeast(56.dp)
+            else minOf(maxWidth * frac, (maxHeight - (if (fitLogo) 270.dp else 120.dp)).coerceAtLeast(120.dp))
+            val coverSize = if (fitCap != Dp.Unspecified) minOf(coverSize0, fitCap.coerceAtLeast(120.dp)) else coverSize0
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier.size(coverSize)
@@ -237,10 +248,10 @@ fun WaveScreenContent(
                 }
             }
             }
+            if (fitLogo) { Spacer(Modifier.height(28.dp)); Controls(ui, cb) }
             }
             }
-            Controls(ui, cb)
-            Spacer(Modifier.height(36.dp))
+            if (!LocalWaveLogoFit.current) { Controls(ui, cb); Spacer(Modifier.height(36.dp)) }
         }
     }
 }
@@ -286,7 +297,13 @@ private fun RoundButton(
 @Composable
 private fun Controls(ui: PlayerUi, cb: WaveCallbacks) {
     val haptic = LocalHapticFeedback.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 36.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    val prev = cb.previous
+    // desktop: кнопки собраны в центре под названием, добавлены «предыдущий» и «следующий»
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 36.dp),
+        horizontalArrangement = if (prev != null) Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally) else Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val disliked = ui.like == LikeStatus.DISLIKE
         // как в полном плеере: неактивный — контур нейтрального цвета, активный — залитый акцентный (ошибка)
         RoundButton(
@@ -295,6 +312,7 @@ private fun Controls(ui: PlayerUi, cb: WaveCallbacks) {
             selected = disliked,
             tint = if (disliked) MaterialTheme.colorScheme.error else Color.White.copy(alpha = 0.85f),
         )
+        if (prev != null) RoundButton(Icons.Rounded.SkipPrevious, "Предыдущий", prev, 48, 26)
         Box(contentAlignment = Alignment.Center) {
             Box(Modifier.size(92.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)))
             Box(
@@ -307,6 +325,7 @@ private fun Controls(ui: PlayerUi, cb: WaveCallbacks) {
                 else PlayPauseIcon(ui.isPlaying, Color(0xFF0A0A0C), size = 42.dp)
             }
         }
+        if (prev != null) RoundButton(Icons.Rounded.SkipNext, "Следующий", cb.next, 48, 26)
         Box(Modifier.size(60.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
             LikeButton(liked = ui.like == LikeStatus.LIKE, onClick = cb.like, size = 60.dp, iconSize = 28.dp, idleTint = Color.White)
         }

@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.volna.music.ui.theme.volna
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.model.ArtistSummary
@@ -95,7 +96,12 @@ fun OnboardingContent(
     onLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AuraBackground(BrandAura, modifier.fillMaxSize()) {
+    // в светлой теме текст тёмный — фон берём из темы и приглушаем цветные пятна
+    val light = !MaterialTheme.volna.isDark
+    AuraBackground(
+        BrandAura, modifier.fillMaxSize(), intensity = if (light) 0.25f else 1f,
+        base = if (light) MaterialTheme.colorScheme.background else null,
+    ) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -121,14 +127,14 @@ fun OnboardingContent(
                         "Ничего не нашлось", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     ui.artists is Load.Loading && ui.searchResults == null -> LazyVerticalGrid(
-                        GridCells.Fixed(3), contentPadding = PaddingValues(16.dp),
+                        GridCells.Fixed(if (com.volna.music.ui.LocalWideRows.current) 6 else 3), contentPadding = PaddingValues(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(9) { Column(horizontalAlignment = Alignment.CenterHorizontally) { SkeletonBox(Modifier.size(96.dp), CircleShape); Spacer(Modifier.height(8.dp)); SkeletonBox(Modifier.width(70.dp).height(12.dp)) } }
                     }
                     ui.artists is Load.Error && ui.searchResults == null -> ErrorState((ui.artists as Load.Error).message, onRetry, Modifier.align(Alignment.Center))
                     else -> LazyVerticalGrid(
-                        GridCells.Fixed(3),
+                        GridCells.Fixed(if (com.volna.music.ui.LocalWideRows.current) 6 else 3),
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 168.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize(),

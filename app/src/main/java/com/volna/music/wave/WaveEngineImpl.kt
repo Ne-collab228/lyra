@@ -385,6 +385,18 @@ class WaveEngineImpl internal constructor(
      *   или пора полной сверки (раз в [WaveConfig.importFullSyncMinutes]);
      * - дешёвая и не трогает текущую очередь волны (новые лайки только обновляют порядок лайков и поток «мои лайки»).
      */
+    override suspend fun onAccountChanged() {
+        ready.await()
+        lock.withLock {
+            loginRequired.clear()
+            lastImportAt = Long.MIN_VALUE / 2
+            lastFullLikesSync = Long.MIN_VALUE / 2
+            libraryFetchedAt = Long.MIN_VALUE / 2
+            // пустые потоки лайков и библиотеки остались от неудачных запросов: откроются заново
+            streams.values.removeAll { (it.kind == StreamKind.LIKED_MIX || it.kind == StreamKind.LIBRARY) && it.items.isEmpty() }
+        }
+    }
+
     override suspend fun importFromAccount() {
         ready.await()
         val startedAt = clock()
