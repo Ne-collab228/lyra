@@ -154,14 +154,18 @@ class CollectionViewModel @Inject constructor(
 
     fun favoriteWave() = player.playWave(WaveSeed.MyWave, WaveSettings(character = WaveCharacter.FAVORITE))
 
+    /** Играбельные загрузки в порядке списка. Берутся из репозитория: в [data] загрузок нет, они подмешиваются только в [ui]. */
+    private fun doneDownloads() =
+        downloadRepo.downloads.value.filter { it.status == com.volna.music.domain.DownloadStatus.DONE }.map { it.track }
+
     fun playDownload(track: Track) {
-        val list = data.value.downloads.filter { it.status == com.volna.music.domain.DownloadStatus.DONE }.map { it.track }
+        val list = doneDownloads()
         val i = list.indexOfFirst { it.videoId == track.videoId }
         if (i >= 0) player.playQueue(list, i, QueueSource.Downloads)
     }
 
     fun playAllDownloads(shuffle: Boolean) {
-        val list = ui.value.downloads.filter { it.status == com.volna.music.domain.DownloadStatus.DONE }.map { it.track }
+        val list = doneDownloads()
         if (list.isNotEmpty()) player.playQueue(if (shuffle) list.shuffled() else list, 0, QueueSource.Downloads)
     }
 

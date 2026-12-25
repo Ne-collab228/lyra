@@ -68,6 +68,7 @@ class FakeDownloads : DownloadRepository {
     private val _d = MutableStateFlow<List<DownloadItem>>(emptyList())
     override val downloads: StateFlow<List<DownloadItem>> = _d.asStateFlow()
     val requests = mutableListOf<Pair<List<Track>, AudioQuality?>>()
+    fun set(items: List<DownloadItem>) { _d.value = items }
     override fun status(videoId: String): Flow<DownloadStatus?> = _d.map { l -> l.firstOrNull { it.track.videoId == videoId }?.status }
     override suspend fun download(tracks: List<Track>, quality: AudioQuality?) { requests += tracks to quality }
     override suspend fun remove(videoIds: List<String>) {}
