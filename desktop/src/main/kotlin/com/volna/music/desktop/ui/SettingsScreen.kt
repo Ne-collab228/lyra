@@ -121,6 +121,17 @@ fun DesktopSettingsScreen() {
             Group("Окно") {
                 var tray by remember { mutableStateOf(prefs.closeToTray) }
                 Switch2("Закрывать в трей", "Крестик сворачивает Lyra в область уведомлений, музыка продолжает играть", tray) { v -> tray = v; prefs.closeToTray = v; DesktopShortcuts.closeToTray = v }
+                if (container.autostart.supported) {
+                    Divider()
+                    var autostart by remember { mutableStateOf(container.autostart.isEnabled()) }
+                    val blocked = remember(autostart) { autostart && container.autostart.disabledByWindows() }
+                    Switch2(
+                        "Запускать вместе с Windows",
+                        if (blocked) "Отключено в диспетчере задач, на вкладке «Автозагрузка»: включите там, иначе Windows не запустит Lyra"
+                        else "При входе в Windows Lyra запускается свёрнутой в область уведомлений, без окна",
+                        autostart,
+                    ) { v -> if (container.autostart.set(v)) autostart = v }
+                }
             }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }

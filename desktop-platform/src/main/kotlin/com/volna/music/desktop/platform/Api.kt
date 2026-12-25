@@ -55,7 +55,8 @@ fun stopKeptBrowser(dataDir: Path) {
 }
 fun createSecretStore(dataDir: Path, log: (String) -> Unit): SecretStore = createSecretStoreImpl(dataDir, log)
 fun createMediaControls(log: (String) -> Unit): MediaControls = createMediaControlsImpl(log)
-fun acquireSingleInstance(dataDir: Path): SingleInstance = FileSocketSingleInstance(dataDir)
+/** [activateRunning] — если копия уже запущена, вывести её окно на передний план (при автозапуске в трей — нет). */
+fun acquireSingleInstance(dataDir: Path, activateRunning: Boolean = true): SingleInstance = FileSocketSingleInstance(dataDir, activateRunning)
 
 /** Просит работающую копию завершиться (для `Lyra.exe --quit` и установщика). true — запрос доставлен; копии может не быть. */
 fun requestRunningInstanceExit(dataDir: Path): Boolean = FileSocketSingleInstance.sendCommand(dataDir, "EXIT")

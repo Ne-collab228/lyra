@@ -151,7 +151,8 @@ object RenderMode {
     fun warmupDone(frames: Int, shownMs: Long, minFrames: Int): Boolean =
         minFrames <= 0 || shownMs >= WARMUP_MAX_MS || (frames >= minFrames && shownMs >= WARMUP_MIN_MS)
 
-    fun choose() {
+    /** [guard] — сразу поставить отметку защиты от падения; при запуске в трей окна нет, и она ставится позже ([guardStart]). */
+    fun choose(guard: Boolean = true) {
         val forced = System.getProperty("lyra.effects")
         val windows = System.getProperty("os.name").orEmpty().startsWith("Windows") || forced == "probe" // probe: проверка пути Windows на другой ОС
         val software = System.getProperty("skiko.renderApi").equals("SOFTWARE", true) && forced != "probe"
@@ -171,7 +172,12 @@ object RenderMode {
         }
         android.os.Build.VERSION.SDK_INT = if (effects) 33 else 30
         AppLog.i("Lyra", "Эффекты (размытие, шейдеры): ${if (effects) "включены" else "выключены"}${if (crashed) " — прошлый запуск упал в графике" else ""}")
-        if (effects) runCatching { Files.writeString(pending, "1") }
+        if (guard) guardStart()
+    }
+
+    /** Перед первым кадром окна: если JVM упадёт в графике, по этой отметке следующий запуск пройдёт без эффектов. */
+    fun guardStart() {
+        if (android.os.Build.VERSION.SDK_INT > 30) runCatching { Files.writeString(pending, "1") }
     }
 
     /**

@@ -18,7 +18,7 @@ import java.util.HexFormat
  * и слушает loopback-порт. Порт и одноразовый на запуск токен лежат в `instance.port` внутри папки данных пользователя.
  * Второй экземпляр отправляет токен и завершает работу; обработчик [onActivate] вызывается в потоке слушателя.
  */
-internal class FileSocketSingleInstance(dataDir: Path) : SingleInstance {
+internal class FileSocketSingleInstance(dataDir: Path, activateRunning: Boolean = true) : SingleInstance {
     private var channel: FileChannel? = null
     private var fileLock: FileLock? = null
     private var server: ServerSocket? = null
@@ -37,7 +37,7 @@ internal class FileSocketSingleInstance(dataDir: Path) : SingleInstance {
         if (l == null) {
             channel = ch // закрывается в close(): на POSIX закрытие канала снимает блокировки процесса, тест в одной JVM иначе сломался бы
             isPrimary = false
-            notifyPrimary(dataDir)
+            if (activateRunning) notifyPrimary(dataDir)
         } else {
             channel = ch; fileLock = l
             isPrimary = true

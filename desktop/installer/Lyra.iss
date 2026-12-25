@@ -109,6 +109,11 @@ Source: "lyra-install.marker"; DestDir: "{app}"; DestName: ".lyra-install"; Flag
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon; AppUserModelID: "{#AppUserModelId}"
 
+[Registry]
+; Автозапуск включает только пользователь переключателем в настройках Lyra: установщик запись не создаёт (ValueType none),
+; а при удалении программы убирает.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Lyra"; Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 ; Архив классов Java для быстрого запуска: строится из только что скопированных файлов (Java сверяет их пути, размеры и даты,
 ; поэтому заранее при сборке его не сделать), только для этой папки, без окон и без обращения к данным пользователя.
@@ -352,6 +357,18 @@ begin
   { скрытый браузер Lyra мог пережить принудительное завершение и держать файлы своего профиля в данных пользователя }
   Exe := ExpandConstant('{app}\{#AppExe}');
   if FileExists(Exe) then Exec(Exe, '--stop-browser', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+{ Автозапуск был включён, а программа могла переехать в другую папку: запись ведёт на новый Lyra.exe. Отметку
+  «отключено» из диспетчера задач (StartupApproved) установщик не трогает. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Key: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Run';
+  if RegValueExists(HKEY_CURRENT_USER, Key, 'Lyra') then
+    RegWriteStringValue(HKEY_CURRENT_USER, Key, 'Lyra', '"' + ExpandConstant('{app}\{#AppExe}') + '" --tray');
 end;
 
 { Удаление данных пользователя: в обычном режиме спрашиваем (по умолчанию «Нет»), в тихом — только с /REMOVEUSERDATA=1. }

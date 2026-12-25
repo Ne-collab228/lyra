@@ -29,6 +29,7 @@ import androidx.compose.ui.window.application
 import com.volna.music.desktop.di.AppContainer
 import com.volna.music.desktop.log.AppLog
 import com.volna.music.desktop.platform.acquireSingleInstance
+import com.volna.music.desktop.platform.TRAY_KEY
 import com.volna.music.desktop.platform.setTitleBarTheme
 import com.volna.music.desktop.ui.BackDispatcher
 import com.volna.music.desktop.ui.LyraRoot
@@ -37,6 +38,7 @@ import com.volna.music.desktop.ui.StartupSplash
 import com.volna.music.desktop.ui.WindowPrefs
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 import java.awt.Dimension
 import java.io.File
 import kotlin.system.exitProcess
@@ -82,21 +84,28 @@ fun main(args: Array<String>) {
     }
     AppLog.i("Lyra", "Запуск, версия ${com.volna.music.BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")} ${System.getProperty("os.arch")}, Java ${System.getProperty("java.version")}")
 
-    val instance = acquireSingleInstance(AppPaths.dataDir)
+    // запуск вместе с Windows: без окна, только значок в трее (если трея нет — как обычно)
+    val inTray = TRAY_KEY in args && java.awt.SystemTray.isSupported()
+    val instance = acquireSingleInstance(AppPaths.dataDir, activateRunning = !inTray)
     if (!instance.isPrimary) {
-        AppLog.i("Lyra", "Уже запущена другая копия; она выведена на передний план")
+        AppLog.i("Lyra", if (inTray) "Уже запущена другая копия" else "Уже запущена другая копия; она выведена на передний план")
         exitProcess(0)
     }
     // Окно с логотипом сразу: всё остальное (контейнер, Compose, Skia) собирается уже под ним
     val splashColors = File(AppPaths.filesDir, "splash.txt")
-    instance.onActivate { StartupSplash.toFront() }
-    StartupSplash.show(splashColors) { RenderMode.onExit(); exitProcess(0) }
-    StartupTrace.onFirstFrame = StartupSplash::dismiss
+    if (inTray) {
+        AppLog.i("Lyra", "Запуск в трей")
+        StartupTrace.skip()
+    } else {
+        instance.onActivate { StartupSplash.toFront() }
+        StartupSplash.show(splashColors) { RenderMode.onExit(); exitProcess(0) }
+        StartupTrace.onFirstFrame = StartupSplash::dismiss
+    }
     // остатки прошлого входа (папка профиля Edge и т.п.) убираются при старте
     com.volna.music.desktop.platform.cleanupLoginLeftovers(AppPaths.dataDir, AppLog.logger)
     com.volna.music.ui.Features.downloads = false
     RenderMode.configureRendering()
-    RenderMode.choose()
+    RenderMode.choose(guard = !inTray)
     AppLog.i("Lyra", "Создаю контейнер")
     val container = AppContainer()
     com.volna.music.desktop.debug.DemoMode.install(container)
@@ -109,6 +118,9 @@ fun main(args: Array<String>) {
     val icon = BitmapPainter(Thread.currentThread().contextClassLoader.getResourceAsStream("icons/lyra-logo.png")!!.use { loadImageBitmap(it) })
     val back = BackDispatcher()
 
+    // запись автозапуска, ведущая в никуда (программу переставили в другую папку), переписывается; новая не создаётся
+    container.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { container.autostart.repair() }
+
     com.volna.music.desktop.debug.AutoDriver.startIfRequested()
     AppLog.i("Lyra", "Запускаю окно")
     StartupTrace.mark("запуск окна")
@@ -117,9 +129,12 @@ fun main(args: Array<String>) {
         LaunchedEffect(state) {
             snapshotFlow { WindowPrefs.of(state) }.debounce(500).collect { WindowPrefs.save(it) }
         }
-        var visible by remember { mutableStateOf(true) }
+        var visible by remember { mutableStateOf(!inTray) }
+        // при запуске в трей окно не создаётся вовсе (ни Compose, ни Skia: ядро не занято), пока его не попросят открыть
+        var opened by remember { mutableStateOf(!inTray) }
+        val show = remember { { opened = true; visible = true; state.isMinimized = false } }
         val hiddenByDriver = com.volna.music.desktop.debug.AutoDriver.forceHidden
-        LaunchedEffect(hiddenByDriver) { visible = !hiddenByDriver }
+        LaunchedEffect(hiddenByDriver) { if (opened) visible = !hiddenByDriver }
         var exiting by remember { mutableStateOf(false) }
         // выход: окно закрывается сразу, данные сохраняются после, а процесс завершается не позже чем через ~3 с
         val quit = remember { { WindowPrefs.save(WindowPrefs.of(state)); RenderMode.onExit(); startExitWatchdog(); exiting = true } }
@@ -130,13 +145,13 @@ fun main(args: Array<String>) {
         DesktopShortcuts.closeToTray = remember { com.volna.music.desktop.di.DesktopPrefs(container.context).closeToTray }
         val trayOk = remember { androidx.compose.ui.window.isTraySupported }
         // значок в трее ставится после первого кадра окна: до него он только задерживал бы окно
-        var shellShown by remember { mutableStateOf(false) }
+        var shellShown by remember { mutableStateOf(inTray) }
         if (trayOk && (shellShown || !visible)) {
             Tray(
                 icon = icon, tooltip = "Lyra",
-                onAction = { visible = true },
+                onAction = { if (opened) visible = true else show() },
                 menu = {
-                    Item("Открыть Lyra") { visible = true }
+                    Item("Открыть Lyra") { if (opened) visible = true else show() }
                     Separator()
                     Item("Играть / пауза") { container.player.togglePlayPause() }
                     Item("Следующий трек") { container.player.next() }
@@ -146,6 +161,12 @@ fun main(args: Array<String>) {
                 },
             )
         }
+        if (!opened) {
+            // повторный щелчок по ярлыку; у открытого окна обработчик свой (ниже)
+            LaunchedEffect(Unit) { instance.onActivate { show() } }
+            return@application
+        }
+        remember { if (inTray) RenderMode.guardStart(); 0 }
         Window(
             visible = visible,
             onCloseRequest = {
@@ -211,6 +232,7 @@ fun main(args: Array<String>) {
             // проба графики, если её ещё не было: в фоне, чтобы не задерживать показ окна
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(3000); RenderMode.startPendingProbe() }
             LaunchedEffect(Unit) {
+                if (inTray) java.awt.EventQueue.invokeLater { window.toFront(); window.requestFocus() } // открыли из трея
                 instance.onActivate {
                     // второй запуск: показать окно из трея и из свёрнутого состояния
                     visible = true

@@ -46,6 +46,8 @@ import com.volna.music.desktop.data.NoDownloads
 import com.volna.music.desktop.data.SafeFiles
 import com.volna.music.desktop.log.AppLog
 import com.volna.music.desktop.data.SessionKeeper
+import com.volna.music.desktop.platform.Autostart
+import com.volna.music.desktop.platform.createAutostart
 import com.volna.music.desktop.platform.BrowserSession
 import com.volna.music.desktop.platform.GoogleLogin
 import com.volna.music.desktop.platform.MediaControls
@@ -97,6 +99,7 @@ class AppContainer(
     browserSession: BrowserSession = createBrowserSession(AppPaths.dataDir, AppLog.logger),
     val audio: AudioEngine = createAudioEngine(AppLog.logger),
     val mediaControls: MediaControls = createMediaControls(AppLog.logger),
+    val autostart: Autostart = createAutostart(),
 ) : AutoCloseable {
     val appScope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> AppLog.e("AppScope", "Необработанное исключение в корутине", e) },

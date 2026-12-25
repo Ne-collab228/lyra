@@ -19,6 +19,9 @@ object StartupTrace {
     /** Вызывается один раз, когда нарисован первый кадр каркаса (убрать заставку). */
     @Volatile var onFirstFrame: () -> Unit = {}
 
+    /** Запуск без окна (в трей): замерять нечего. */
+    fun skip() { reported = true }
+
     /** Отмечает этап; повторный вызов с тем же именем ничего не меняет. */
     fun mark(name: String) {
         if (reported) return
