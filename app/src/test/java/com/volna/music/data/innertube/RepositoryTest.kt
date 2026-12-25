@@ -231,7 +231,7 @@ class RepositoryTest {
             200 to if (rec.path == "next") fx("next_radio.json") else fx("lyrics.json")
         }
         val r = repo()
-        val l = r.lyrics("FGBhQbmPwH8")!!
+        val l = r.lyrics(Track("FGBhQbmPwH8", "One More Time"))!!
         assertTrue(l.text.startsWith("One more time"))
         assertEquals(listOf("next", "browse"), requests.map { it.path })
         assertEquals("MPLYt_FY0XZwCKdnl", requests[1].body["browseId"]!!.jsonPrimitive.content)
@@ -244,7 +244,7 @@ class RepositoryTest {
 
     @Test fun lyrics_null_when_no_lyrics_tab() = runBlocking {
         handler = { 200 to fx("next_track.json") }
-        assertEquals(null, repo().lyrics("FGBhQbmPwH8"))
+        assertEquals(null, repo().lyrics(Track("FGBhQbmPwH8", "One More Time")))
     }
 
     // ───────── страницы ─────────

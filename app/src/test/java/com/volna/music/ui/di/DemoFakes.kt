@@ -164,7 +164,7 @@ class DemoMusicRepository @Inject constructor() : MusicRepository {
         lag(); return listOf(Section("Похожее", null, DemoData.trackItems(5, 6)))
     }
 
-    override suspend fun lyrics(videoId: String): Lyrics? {
+    override suspend fun lyrics(track: Track): Lyrics? {
         lag()
         val lines = listOf(
             "Выходим к воде, когда гаснет свет", "Город уходит тише и тише", "Волна подхватит, куда бы ни шёл",

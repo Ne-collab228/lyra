@@ -6,6 +6,7 @@ import com.volna.music.data.innertube.parse.LikeSink
 import com.volna.music.data.innertube.parse.ShelfParser
 import com.volna.music.data.innertube.parse.parseWatchLikeStatus
 import com.volna.music.data.likes.LikeStateStore
+import com.volna.music.data.lyrics.LrcLib
 import com.volna.music.data.innertube.parse.get
 import com.volna.music.data.innertube.parse.str
 import com.volna.music.domain.AuthRepository
@@ -28,6 +29,7 @@ import com.volna.music.domain.model.SearchFilter
 import com.volna.music.domain.model.SearchResults
 import com.volna.music.domain.model.Section
 import com.volna.music.domain.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -47,6 +49,7 @@ class InnertubeMusicRepository @Inject constructor(
     private val client: InnertubeClient,
     private val auth: AuthRepository,
     private val likes: LikeStateStore? = null,
+    private val lrcLib: LrcLib? = null,
 ) : MusicRepository {
 
     init {
@@ -204,8 +207,27 @@ class InnertubeMusicRepository @Inject constructor(
         return PageParsers.pageSections(client.post("browse", body { put("browseId", browseId) }))
     }
 
-    override suspend fun lyrics(videoId: String): Lyrics? {
-        val id = YoutubeLinks.videoIdOrSelf(videoId)
+    /** Порядок: тайминги YouTube (только со входом) → тайминги LRCLIB → обычный текст YouTube. */
+    override suspend fun lyrics(track: Track): Lyrics? {
+        var failure: Exception? = null
+        val youtube = try {
+            youtubeLyrics(YoutubeLinks.videoIdOrSelf(track.videoId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = e
+            null
+        }
+        if (!youtube?.synced.isNullOrEmpty()) return youtube
+        val lines = lrcLib?.synced(track)
+        if (lines != null) {
+            return Lyrics(youtube?.text ?: lines.joinToString("\n") { it.text }, LrcLib.SOURCE, lines)
+        }
+        failure?.let { throw it }
+        return youtube
+    }
+
+    private suspend fun youtubeLyrics(id: String): Lyrics? {
         val browseId = watchTabs(id).lyricsBrowseId ?: return null
         val plain = PageParsers.parseLyrics(client.post("browse", body { put("browseId", browseId) }))
         if (auth.state.value !is AuthState.LoggedIn) return plain
@@ -217,7 +239,7 @@ class InnertubeMusicRepository @Inject constructor(
             null
         }
         if (synced.isNullOrEmpty()) return plain
-        return Lyrics(plain?.text ?: synced.joinToString("\n") { it.text }, plain?.source, synced)
+        return Lyrics(plain?.text ?: synced.joinToString("\n") { it.text }, plain?.source ?: "YouTube Music", synced)
     }
 
     override suspend fun track(videoId: String): Track {

@@ -79,7 +79,7 @@ interface MusicRepository {
     suspend fun radio(videoId: String? = null, playlistId: String? = null, continuation: String? = null): Page<Track>
     /** Вкладка «Похожее» у трека. */
     suspend fun related(videoId: String): List<Section>
-    suspend fun lyrics(videoId: String): Lyrics?
+    suspend fun lyrics(track: Track): Lyrics?
     /** Метаданные одного трека/видео (по ссылке или id). */
     suspend fun track(videoId: String): Track
 
