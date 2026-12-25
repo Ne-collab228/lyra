@@ -1,5 +1,6 @@
 package com.volna.music.data.innertube
 
+import com.volna.music.domain.model.Track
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
 import com.volna.music.domain.model.Account
@@ -94,7 +95,7 @@ class InnertubeLiveTest {
         val t = repo.track("https://music.youtube.com/watch?v=$id")
         assertEquals(id, t.videoId)
         println("track: $t")
-        val l = repo.lyrics(id)
+        val l = repo.lyrics(Track(id, "One More Time"))
         println("lyrics: ${l?.text?.take(60)} / ${l?.source}")
         println("related: " + repo.related(id).map { it.title })
     }
