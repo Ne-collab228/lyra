@@ -60,13 +60,13 @@
 | **Интернет** | нужен постоянно |
 | **Для входа в аккаунт** | Microsoft Edge или Google Chrome |
 
-**Windows 10 поддерживается официально,** проверено на версии 22H2. Для неё нужна Lyra 0.1.2 или новее, сейчас это [0.1.7-beta](https://github.com/Ne-collab228/lyra/releases/download/desktop-v0.1.7-beta/Lyra-Setup-0.1.7.exe): установщик 0.1.0 работает только на Windows 11.
+**Windows 10 поддерживается официально,** проверено на версии 22H2.
 
 ## Установка
 
 | Телефон | Компьютер |
 | :---: | :---: |
-| **[⬇️ Скачать для Android](https://github.com/Ne-collab228/lyra/releases/download/v0.2.8/Lyra-0.2.8.apk)**<br>Lyra 0.2.8, файл `.apk`, 5 МБ | **[⬇️ Скачать для Windows](https://github.com/Ne-collab228/lyra/releases/download/v0.2.8/Lyra-Setup-0.1.0.exe)**<br>Lyra 0.1.0, файл `.exe`, 123 МБ, только Windows 11<br>**[⬇️ Для Windows 10 и 11: 0.1.7-beta](https://github.com/Ne-collab228/lyra/releases/download/desktop-v0.1.7-beta/Lyra-Setup-0.1.7.exe)** |
+| **[⬇️ Скачать для Android](https://github.com/Ne-collab228/lyra/releases/download/v0.2.8/Lyra-0.2.8.apk)**<br>Lyra 0.2.8, файл `.apk`, 5 МБ | **[⬇️ Скачать для Windows](https://github.com/Ne-collab228/lyra/releases/download/desktop-v0.1.7-beta/Lyra-Setup-0.1.7.exe)**<br>Lyra 0.1.7-beta, файл `.exe`, 122 МБ |
 
 Все версии и список изменений: [страница релизов](https://github.com/Ne-collab228/lyra/releases).
 
@@ -83,11 +83,9 @@
 <details>
 <summary><b>Windows 10 и 11</b>: файл <code>.exe</code></summary>
 
-1. Скачайте установщик по ссылке выше и запустите. Для Windows 10 берите 0.1.7-beta. Права администратора не нужны.
+1. Скачайте установщик по ссылке выше и запустите. Права администратора не нужны.
 2. Если Windows покажет окно «Система Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае»: у установщика нет платной цифровой подписи.
 3. Чтобы войти в аккаунт, откройте «Настройки» → «Войти». В отдельном окне Edge войдите в Google и закройте это окно.
-
-В версии 0.1.0 вход через Edge на части компьютеров не срабатывает. Это исправлено в 0.1.7-beta, а слушать музыку можно и без входа.
 </details>
 
 <details>
