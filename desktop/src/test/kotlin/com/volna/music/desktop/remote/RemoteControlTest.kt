@@ -16,6 +16,8 @@ import com.volna.music.domain.PlaybackEvent
 import com.volna.music.domain.PlaybackEventBusImpl
 import com.volna.music.domain.WaveActivity
 import com.volna.music.domain.WaveCharacter
+import com.volna.music.domain.WaveLanguage
+import com.volna.music.domain.WaveMood
 import com.volna.music.domain.model.Account
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Lyrics
@@ -35,6 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -168,6 +172,9 @@ class RemoteControlTest {
             assertEquals(JsonNull, state["track"])
             assertEquals(true, state.boolean("canLike"))
             assertEquals("OFF", state.string("repeat"))
+            assertEquals(true, state.boolean("canShuffle"))
+            assertEquals(wave(null, null, "DEFAULT", null), state.obj("wave"))
+            assertEquals(0, queue.int("total"))
             assertEquals("queue", queue.string("event"))
             assertEquals(-1, queue.int("index"))
             assertTrue(queue.items().isEmpty())
@@ -251,6 +258,9 @@ class RemoteControlTest {
         assertEquals(ids.drop(1), queueIds())
         ok(client.call("queue.move", "\"from\":0,\"to\":2,\"track\":\"${ids[1]}\""))
         assertEquals(ids[1], queueIds()[2])
+        // и назад: `to` — место трека после перемещения в обе стороны
+        ok(client.call("queue.move", "\"from\":2,\"to\":1,\"track\":\"${ids[1]}\""))
+        assertEquals(ids[1], queueIds()[1])
         error("not_found", client.call("queue.move", "\"from\":0,\"to\":500"))
         ok(client.call("queue.add", "\"track\":\"${ids[0]}\""))
         assertEquals(ids[0], queueIds().last())
@@ -259,6 +269,7 @@ class RemoteControlTest {
         error("not_found", client.call("queue.add", "\"track\":\"никогда-не-видели\""))
         val queue = client.event("queue") { it.items().size == ids.size + 1 }
         assertEquals(0, queue.int("offset"))
+        assertEquals(ids.size + 1, queue.int("total"))
     }
 
     @Test fun longQueueIsSentAsAWindowAroundTheCurrentTrack() {
@@ -266,6 +277,7 @@ class RemoteControlTest {
         player.playQueue(many, 300)
         val queue = client.event("queue") { it.int("index") == 300 }
         assertEquals(200, queue.int("offset"))
+        assertEquals(500, queue.int("total"))
         assertEquals(200, queue.items().size)
         assertEquals("q200", queue.items().first().string("id"))
         assertEquals(0, RemoteViews.queueOffset(500, 5))
@@ -348,6 +360,7 @@ class RemoteControlTest {
     @Test fun waveWithAndWithoutSettings() {
         ok(client.call("wave"))
         val state = client.event("state") { it.obj("source").string("kind") == "WAVE" && it.trackId() != null }
+        assertEquals(false, state.boolean("canShuffle"))
         error("failed", client.call("shuffle", "\"value\":true"))
         ok(client.call("wave", "\"activity\":\"ROAD\",\"character\":\"DISCOVER\""))
         assertEquals(WaveActivity.ROAD, settings.settings.value.wave.activity)
@@ -359,6 +372,28 @@ class RemoteControlTest {
         error("not_found", client.call("wave", "\"track\":\"никогда\""))
         client.drain(200)
         ok(client.call("wave", "\"track\":\"${state.trackId()}\""))
+    }
+
+    @Test fun waveSettingsAreInTheStateEvenWithoutAWave() {
+        // изменили в самом приложении, волна не играет
+        kotlinx.coroutines.runBlocking {
+            settings.update { it.copy(wave = it.wave.copy(mood = WaveMood.CALM, language = WaveLanguage.INSTRUMENTAL)) }
+        }
+        client.event("state") { it.obj("wave") == wave(null, "CALM", "DEFAULT", "INSTRUMENTAL") }
+        // через управление: волна запускается с новыми настройками
+        ok(client.call("wave", "\"activity\":\"WORK\",\"mood\":null"))
+        client.event("state") { it.obj("wave") == wave("WORK", null, "DEFAULT", "INSTRUMENTAL") }
+        // обычная очередь вместо волны: настройки на месте, перемешивание снова действует
+        startPlaying()
+        client.drain(200)
+        ok(client.call("shuffle", "\"value\":true"))
+        val state = client.event("state") { it.boolean("shuffle") == true }
+        assertEquals(true, state.boolean("canShuffle"))
+        assertEquals(wave("WORK", null, "DEFAULT", "INSTRUMENTAL"), state.obj("wave"))
+    }
+
+    private fun wave(activity: String?, mood: String?, character: String?, language: String?) = buildJsonObject {
+        put("activity", activity); put("mood", mood); put("character", character); put("language", language)
     }
 
     @Test fun errorsOfTheNetworkAndBusy() {

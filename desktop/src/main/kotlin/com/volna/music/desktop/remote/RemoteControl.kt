@@ -70,7 +70,8 @@ internal class RemoteControl(
     private val covers = RemoteCovers(deps.images)
     private val views = RemoteViews(covers, TrackBook())
     private val events = RemoteEvents(
-        views, covers, player.state, player.volume, ::canLike, deps.likes, listOf<Flow<*>>(deps.auth.state), scope, timing,
+        views, covers, player.state, player.volume, ::canLike, deps.likes, { deps.settings.settings.value.wave },
+        listOf<Flow<*>>(deps.auth.state, deps.settings.settings), scope, timing,
     )
     /** Громкость до «выключить звук», как у кнопки в панели плеера. */
     @Volatile private var audible = player.volume.value.takeIf { it > 0f } ?: 0.8f
@@ -178,7 +179,7 @@ internal class RemoteControl(
                 "repeat" -> player.setRepeat(enumOf<RepeatMode>(m.string("value")) ?: badRequest())
                 "shuffle" -> {
                     val value = m.boolean("value") ?: badRequest()
-                    if (player.state.value.source is QueueSource.Wave) throw RemoteError("failed", "В «Волне» порядок выбирает Lyra")
+                    if (!canShuffle(player.state.value)) throw RemoteError("failed", "В «Волне» порядок выбирает Lyra")
                     player.setShuffle(value)
                 }
                 "like" -> like(m)

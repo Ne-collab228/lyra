@@ -1,6 +1,7 @@
 package com.volna.music.desktop.remote
 
 import com.volna.music.domain.PlayerState
+import com.volna.music.domain.WaveSettings
 import com.volna.music.domain.model.LikeStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +35,7 @@ internal class RemoteEvents(
     private val volume: StateFlow<Float>,
     private val canLike: () -> Boolean,
     private val likes: StateFlow<Map<String, LikeStatus>>,
+    private val wave: () -> WaveSettings,
     changes: List<Flow<*>>,
     private val scope: CoroutineScope,
     private val timing: EventTiming = EventTiming(),
@@ -77,7 +79,7 @@ internal class RemoteEvents(
     private fun publishLocked() {
         val s = player.value
         val known = likes.value
-        val state = views.state(s, volume.value, canLike(), known, colorsFor(s))
+        val state = views.state(s, volume.value, canLike(), known, colorsFor(s), wave())
         val at = now()
         val expected = lastPosition + if (s.isPlaying && !s.isBuffering) at - lastAt else 0L
         val changed = state != lastState

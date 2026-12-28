@@ -82,6 +82,8 @@ def main():
     c.state("первое состояние", lambda s: True)
     while "queue" not in c.events:
         c.read()
+    c.state("поля состояния и очереди", lambda s: set(s["wave"]) == {"activity", "mood", "character", "language"}
+            and s["canShuffle"] and "total" in c.events["queue"])
 
     found = c.call("search", query="Glass", filter="SONGS")
     ids = [i["ref"] for i in found["items"]]
@@ -121,6 +123,7 @@ def main():
     c.call("queue.skip", index=2, track=ids[2])
     c.state("прыжок", lambda s: track_id(s) == ids[2])
     c.call("queue.move", **{"from": 3, "to": 4, "track": ids[3]})
+    c.state("трек на новом месте", lambda s: c.events["queue"]["items"][4 - c.events["queue"]["offset"]]["id"] == ids[3])
     c.call("queue.remove", index=0, track=ids[0])
     c.call("queue.next", track=ids[0])
     c.call("queue.add", track=ids[0])
@@ -141,10 +144,12 @@ def main():
         if item:
             c.call("open", kind=item["kind"], ref=item["ref"])
     c.call("wave")
-    c.state("волна", lambda s: s["source"]["kind"] == "WAVE" and s["playing"])
+    c.state("волна", lambda s: s["source"]["kind"] == "WAVE" and s["playing"] and not s["canShuffle"])
     c.call("shuffle", expect="failed", value=True)
     c.call("wave", activity="ROAD", character="DISCOVER")
+    c.state("настройки волны", lambda s: s["wave"]["activity"] == "ROAD" and s["wave"]["character"] == "DISCOVER")
     c.call("wave", activity=None, character="DEFAULT")
+    c.state("настройки сброшены", lambda s: s["wave"]["activity"] is None and s["wave"]["character"] == "DEFAULT")
     c.call("wave", track=ids[0])
     c.state("волна от трека", lambda s: s["source"]["kind"] == "WAVE" and s["playing"])
     c.call("like", value="DISLIKE")
