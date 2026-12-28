@@ -1,5 +1,6 @@
 package com.volna.music.desktop.remote
 
+import com.volna.music.util.replaceFileAtomically
 import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -10,7 +11,6 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -111,9 +111,13 @@ internal class RemoteServer(
         // не на Windows — только владельцу; на Windows права даёт папка %LOCALAPPDATA%
         val posix = tmp.fileSystem.supportedFileAttributeViews().contains("posix")
         if (posix) Files.createFile(tmp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-        Files.writeString(tmp, "$port\n$token\n${ProcessHandle.current().pid()}\n")
-        try { Files.move(tmp, portFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
-        catch (_: IOException) { Files.move(tmp, portFile, StandardCopyOption.REPLACE_EXISTING) }
+        try {
+            Files.writeString(tmp, "$port\n$token\n${ProcessHandle.current().pid()}\n")
+            // с повторами: на Windows прежний файл на миг может быть занят читателем или антивирусом
+            replaceFileAtomically(tmp.toFile(), portFile.toFile())
+        } finally {
+            runCatching { Files.deleteIfExists(tmp) }
+        }
     }
 
     override fun close() {
@@ -164,7 +168,9 @@ internal class RemoteServer(
                 daemon("lyra-remote-write") { write() }
                 reply(handler.greeting())
                 val s = handler.connected(this)
-                synchronized(monitor) { if (dead) { s.close(); return }; session = s }
+                // закрывать сессию — только вне monitor: она ждёт замок событий, а рассылка под ним ждёт monitor
+                val alive = synchronized(monitor) { if (!dead) session = s; !dead }
+                if (!alive) { s.close(); return }
                 while (true) {
                     val line = reader.next() ?: break
                     if (line.isBlank()) continue

@@ -32,4 +32,13 @@ class MinecraftRemoteTest {
         }
         assertTrue(logs.toString(), logs.none { "SECRET" in it })
     }
+
+    @Test fun closingWhatWasNeverStartedLeavesTheFileAlone() {
+        // инструменты разработчика собирают AppContainer рядом с работающей Lyra и закрывают его
+        val file = tmp.root.toPath().resolve("remote.port")
+        Files.writeString(file, "1\nrunning\n2\n")
+        MinecraftRemote(tmp.root.toPath(), { error("не включали") }, {}).close()
+        assertTrue(Files.exists(file))
+    }
+
 }

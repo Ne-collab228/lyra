@@ -185,4 +185,41 @@ class RemoteServerTest {
         }
         assertFalse(logs.any { token in it })
     }
+
+    @Test fun disconnectWhileTheSessionIsBeingSetUpDoesNotDeadlock() {
+        val events = Any() // замок событий, как в RemoteEvents
+        val held = java.util.concurrent.CountDownLatch(1)
+        val closing = java.util.concurrent.CountDownLatch(1)
+        val published = java.util.concurrent.CountDownLatch(1)
+        val racing = object : RemoteHandler {
+            override fun greeting() = "{}"
+            override fun connected(link: RemoteLink): RemoteSession {
+                Thread {
+                    synchronized(events) { held.countDown(); closing.await(); link.event(EventSlot.STATE, "{}") }
+                    published.countDown()
+                }.apply { isDaemon = true }.start()
+                held.await()
+                server!!.close() // связь оборвалась раньше, чем сессия вернулась серверу
+                return object : RemoteSession {
+                    override fun onMessage(message: JsonObject?) {}
+                    override fun close() { closing.countDown(); synchronized(events) {} }
+                }
+            }
+        }
+        server = RemoteServer(dir, racing, { logs += it }).also { it.start() }
+        TestClient(dir).use {
+            assertTrue("взаимная блокировка", published.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun portFileBusyForAMomentIsReplacedAnyway() {
+        // на Windows занятый читателем или антивирусом файл какое-то время не заменить; здесь то же изображает непустая папка
+        val file = dir.resolve("remote.port")
+        Files.createDirectories(file.resolve("busy"))
+        Thread { Thread.sleep(120); Files.delete(file.resolve("busy")); Files.delete(file) }.start()
+        val s = start()
+        wait("файл записан") { Files.isRegularFile(file) }
+        assertEquals(s.port, Files.readAllLines(file)[0].toInt())
+    }
+
 }

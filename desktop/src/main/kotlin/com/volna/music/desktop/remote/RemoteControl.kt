@@ -1,6 +1,7 @@
 package com.volna.music.desktop.remote
 
 import com.volna.music.desktop.player.DesktopPlayerController
+import com.volna.music.desktop.player.QueueEdit
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
 import com.volna.music.domain.MusicRepository
@@ -29,8 +30,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -73,8 +72,6 @@ internal class RemoteControl(
     private val events = RemoteEvents(
         views, covers, player.state, player.volume, ::canLike, deps.likes, listOf<Flow<*>>(deps.auth.state), scope, timing,
     )
-    /** Команды с номером трека в очереди: проверка и действие не перемежаются с командами других клиентов. */
-    private val queueLock = Mutex()
     /** Громкость до «выключить звук», как у кнопки в панели плеера. */
     @Volatile private var audible = player.volume.value.takeIf { it > 0f } ?: 0.8f
 
@@ -97,7 +94,9 @@ internal class RemoteControl(
 
     private inner class Session(private val link: RemoteLink) : RemoteSession {
         private val job = SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job])
-        private val tasks = CoroutineScope(scope.coroutineContext + job)
+        // Свои потоки, не из общего запаса Dispatchers.IO: отправка ответа клиенту, переставшему читать, ждёт до
+        // RemoteLimits.writeStallMs, и эти ожидания не должны занимать потоки, нужные плееру
+        private val tasks = CoroutineScope(scope.coroutineContext + job + Dispatchers.IO.limitedParallelism(SLOW_THREADS))
         private val running = AtomicInteger()
         private val lists = LinkedHashMap<Long, Listing>()
         private var listNumber = 0L
@@ -123,8 +122,8 @@ internal class RemoteControl(
                 return
             }
             tasks.launch {
-                val reply = try { answer(id, command, message, SLOW_TIMEOUT_MS) } finally { running.decrementAndGet() }
-                link.reply(reply)
+                // место освобождается только после отправки: пока клиент не читает, новые запросы получают busy
+                try { link.reply(answer(id, command, message, SLOW_TIMEOUT_MS)) } finally { running.decrementAndGet() }
             }
         }
 
@@ -164,7 +163,10 @@ internal class RemoteControl(
                 "previous" -> { requireQueue(); player.previous() }
                 "seek" -> {
                     val position = m.long("positionMs") ?: badRequest()
-                    requireQueue(); player.seekTo(position.coerceAtLeast(0))
+                    requireQueue()
+                    // как полоса перемотки в Lyra: не дальше конца трека
+                    val end = player.state.value.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+                    player.seekTo(position.coerceIn(0, end))
                 }
                 "volume" -> player.setVolume((m.number("value") ?: badRequest()).coerceIn(0.0, 1.0).toFloat())
                 "mute" -> {
@@ -190,7 +192,12 @@ internal class RemoteControl(
                 "cover" -> {
                     val key = m.string("key") ?: badRequest()
                     val size = (m.int("size") ?: badRequest()).coerceIn(64, 512)
-                    val png = covers.png(key, size) ?: notFound("Такой обложки нет")
+                    val png = try {
+                        covers.png(key, size) ?: notFound("Такой обложки нет")
+                    } catch (e: RemoteError) {
+                        if (e.code != "failed" || deps.network.isOnline.value) throw e
+                        throw RemoteError("offline", "Нет связи с YouTube Music")
+                    }
                     return buildJsonObject { put("png", png) }
                 }
                 "show" -> if (!deps.show()) throw RemoteError("failed", "Окно Lyra ещё не готово")
@@ -223,26 +230,16 @@ internal class RemoteControl(
         private suspend fun queue(command: String, m: JsonObject) {
             if (command == "queue.next" || command == "queue.add") {
                 val t = track(m.string("track") ?: badRequest())
-                queueLock.withLock {
-                    if (command == "queue.next") player.playNext(t) else player.addToQueue(listOf(t))
-                    player.settle()
-                }
+                if (command == "queue.next") player.playNext(t) else player.addToQueue(listOf(t))
                 return
             }
             val index = m.int(if (command == "queue.move") "from" else "index") ?: badRequest()
-            val to = if (command == "queue.move") m.int("to") ?: badRequest() else 0
-            val check = m.string("track")
-            queueLock.withLock {
-                player.settle()
-                val q = player.state.value.queue
-                if (index !in q.indices || (check != null && q[index].videoId != check)) notFound("Очередь уже изменилась")
-                when (command) {
-                    "queue.skip" -> player.skipToIndex(index)
-                    "queue.remove" -> player.removeFromQueue(index)
-                    else -> { if (to !in q.indices) notFound("Очередь уже изменилась"); player.moveInQueue(index, to) }
-                }
-                player.settle()
+            val edit = when (command) {
+                "queue.skip" -> QueueEdit.Skip
+                "queue.remove" -> QueueEdit.Remove
+                else -> QueueEdit.Move(m.int("to") ?: badRequest())
             }
+            if (!player.editQueue(index, m.string("track"), edit)) notFound("Очередь уже изменилась")
         }
 
         private suspend fun wave(m: JsonObject) {
@@ -405,6 +402,7 @@ internal class RemoteControl(
     private companion object {
         const val QUICK_TIMEOUT_MS = 5_000L
         const val SLOW_TIMEOUT_MS = 25_000L
+        const val SLOW_THREADS = 2
         const val LISTS = 20
         const val LIST_LIMIT = 500
         val SLOW = setOf("search", "library", "open", "lyrics", "cover")

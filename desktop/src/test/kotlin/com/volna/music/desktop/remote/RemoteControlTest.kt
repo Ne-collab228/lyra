@@ -104,6 +104,7 @@ class RemoteControlTest {
     private val logs = CopyOnWriteArrayList<String>()
     private val events = CopyOnWriteArrayList<PlaybackEvent>()
     private val shown = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var noImages = false
     private lateinit var player: DesktopPlayerController
     private lateinit var control: RemoteControl
     private lateinit var server: RemoteServer
@@ -122,7 +123,7 @@ class RemoteControlTest {
         val deps = RemoteDeps(
             player, music, settings, auth, network, likes.statuses, coordinator::rate,
             show = { shown.incrementAndGet(); true }, appVersion = "9.9.9", log = { logs += it },
-            images = { _, size -> Pixels(size, size / 2, IntArray(size * (size / 2)) { 0xFF336699.toInt() }) },
+            images = { _, size -> if (noImages) null else Pixels(size, size / 2, IntArray(size * (size / 2)) { 0xFF336699.toInt() }) },
         )
         control = RemoteControl(deps, timing = EventTiming(minGapMs = 30, heartbeatMs = 600))
         server = RemoteServer(tmp.root.toPath(), control, { logs += it }).also { it.start() }
@@ -416,4 +417,83 @@ class RemoteControlTest {
         }
         ok(client.call("play"))
     }
+
+    @Test fun clientThatFloodsAndDoesNotReadDoesNotTakeTheSharedThreads() {
+        val cover = client.call("library").items()[1].string("cover")!!
+        ok(client.call("cover", "\"key\":\"$cover\",\"size\":512")) // готовая обложка отдаётся сразу
+        TestClient(tmp.root.toPath()).use { deaf ->
+            val flood = Thread {
+                // не залпом, иначе почти всё получит короткий ответ busy
+                try { repeat(3_000) { deaf.send("""{"id":$it,"do":"cover","key":"$cover","size":512}"""); if (it % 4 == 3) Thread.sleep(2) } } catch (_: java.io.IOException) {}
+            }.apply { isDaemon = true; start() }
+            Thread.sleep(3_000)
+            // Dispatchers.IO нужен плееру для получения следующего трека
+            val at = System.currentTimeMillis()
+            val free = kotlinx.coroutines.runBlocking {
+                val probe = scope.launch(Dispatchers.IO) {}
+                kotlinx.coroutines.withTimeoutOrNull(2_000) { probe.join() } != null
+            }
+            assertTrue("Dispatchers.IO занят ${System.currentTimeMillis() - at} мс", free)
+            ok(client.call("pause"))
+            ok(client.call("cover", "\"key\":\"$cover\",\"size\":64"))
+            deaf.close()
+            flood.join(5_000)
+        }
+    }
+
+    @Test fun queueEditsNeverHitAnotherTrackWhileTheQueueShifts() {
+        val many = (0 until 60).map { Track("r%02d".format(it), "T$it") }
+        player.playQueue(many, 0)
+        wait("очередь") { player.state.value.queue.size == 60 }
+        client.event("queue") { it.items().size == 60 }
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        // интерфейс (и подрезка истории волны) двигает номера в это же время
+        val ui = Thread { while (running.get()) kotlinx.coroutines.runBlocking { player.moveInQueue(1, 59); player.settle() } }.apply { isDaemon = true; start() }
+        val wrong = ArrayList<String>()
+        var removed = 0
+        try {
+            for (attempt in 0 until 600) {
+                val before = player.state.value.queue
+                if (before.size < 20) break
+                val target = before[10].videoId
+                val reply = client.call("queue.remove", "\"index\":10,\"track\":\"$target\"")
+                if (reply.boolean("ok") == true) {
+                    removed++
+                    kotlinx.coroutines.runBlocking { player.settle() }
+                    if (player.state.value.queue.any { it.videoId == target }) wrong += target
+                }
+                client.forget()
+            }
+        } finally {
+            running.set(false); ui.join()
+        }
+        assertTrue("ни одного удаления", removed > 0)
+        assertTrue("удалён не тот трек: ${wrong.size} из $removed", wrong.isEmpty())
+    }
+
+    @Test fun seekIsKeptInsideTheTrack() {
+        startPlaying()
+        val duration = player.state.value.durationMs
+        assertTrue(duration > 0)
+        ok(client.call("seek", "\"positionMs\":99000000000"))
+        wait("в пределах трека: ${player.state.value.positionMs} из $duration") { player.state.value.positionMs in 1..duration }
+    }
+
+    @Test fun coverWithoutNetworkSaysOffline() {
+        val cover = client.call("search", "\"query\":\"gl\",\"filter\":\"SONGS\"").items()[0].string("cover")!!
+        noImages = true
+        network.online.value = false
+        error("offline", client.call("cover", "\"key\":\"$cover\",\"size\":128"))
+    }
+
+    @Test fun coverColorsAreTriedAgainAfterAFailedLoad() {
+        var fail = true
+        val covers = RemoteCovers { _, size -> if (fail) null else Pixels(size, size, IntArray(size * size) { 0xFF336699.toInt() }) }
+        val url = "https://example.invalid/a"
+        kotlinx.coroutines.runBlocking { covers.loadColors(url, "x") }
+        fail = false
+        val real = kotlinx.coroutines.runBlocking { covers.loadColors(url, "x") }
+        assertFalse(real == covers.placeholderColors("x"))
+    }
+
 }

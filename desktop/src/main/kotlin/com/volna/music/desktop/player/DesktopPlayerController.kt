@@ -45,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.IOException
+
+/** Что сделать с треком очереди в [DesktopPlayerController.editQueue]. */
+sealed interface QueueEdit {
+    data object Skip : QueueEdit
+    data object Remove : QueueEdit
+    data class Move(val to: Int) : QueueEdit
+}
 
 /**
  * Контроллер воспроизведения для desktop: очередь ([PlayQueue]) + аудио-движок ([AudioEngine]) + общие части Android-приложения
@@ -261,12 +269,14 @@ class DesktopPlayerController(
         publish()
     } }
 
-    override fun skipToIndex(index: Int) { scope.launch {
-        if (index !in queue.tracks.indices) return@launch
+    override fun skipToIndex(index: Int) { scope.launch { skipTo(index) } }
+
+    private fun skipTo(index: Int) {
+        if (index !in queue.tracks.indices) return
         val fade = manualFadeMs()
         leave(LeaveKind.SKIPPED)
         if (queue.moveTo(index)) { wantPlay = true; error = null; startCurrent(0, fade) }
-    } }
+    }
 
     override fun playNext(track: Track) { scope.launch {
         if (queue.isEmpty) { replaceQueue(listOf(track), 0, QueueSource.Other, null, false); startCurrent(0); return@launch }
@@ -281,18 +291,22 @@ class DesktopPlayerController(
         rearmNext(); publish(); persist()
     } }
 
-    override fun removeFromQueue(index: Int) { scope.launch {
-        if (index !in queue.tracks.indices) return@launch
+    override fun removeFromQueue(index: Int) { scope.launch { remove(index) } }
+
+    private fun remove(index: Int) {
+        if (index !in queue.tracks.indices) return
         val wasCurrent = index == queue.currentIndex
         if (wasCurrent) leave(LeaveKind.SILENT)
         queue.remove(index)
-        if (queue.isEmpty) { stopAll(); return@launch }
+        if (queue.isEmpty) { stopAll(); return }
         if (wasCurrent) startCurrent(0) else { rearmNext(); publish() }
         persist()
         if (isWave()) feeder.refill()
-    } }
+    }
 
-    override fun moveInQueue(from: Int, to: Int) { scope.launch { queue.move(from, to); rearmNext(); publish(); persist() } }
+    override fun moveInQueue(from: Int, to: Int) { scope.launch { move(from, to) } }
+
+    private fun move(from: Int, to: Int) { queue.move(from, to); rearmNext(); publish(); persist() }
 
     override fun setRepeat(mode: RepeatMode) { scope.launch {
         queue.repeat = if (isWave() && mode == RepeatMode.ALL) RepeatMode.OFF else mode // в волне очередь бесконечна
@@ -322,6 +336,21 @@ class DesktopPlayerController(
 
     /** Дождаться, пока выполнятся уже отданные команды и [state] их отразит (управление из Minecraft). */
     suspend fun settle() { scope.launch {}.join() }
+
+    /**
+     * Правка очереди по номеру извне (управление из Minecraft). Сверка и действие — одним шагом в потоке плеера:
+     * интерфейс, волна или автопереход не сдвинут номера между ними. false — по номеру уже не тот трек.
+     */
+    suspend fun editQueue(index: Int, videoId: String?, edit: QueueEdit): Boolean = scope.async {
+        val tracks = queue.tracks
+        if (index !in tracks.indices || (videoId != null && tracks[index].videoId != videoId)) return@async false
+        when (edit) {
+            QueueEdit.Skip -> skipTo(index)
+            QueueEdit.Remove -> remove(index)
+            is QueueEdit.Move -> { if (edit.to !in tracks.indices) return@async false; move(index, edit.to) }
+        }
+        true
+    }.await()
 
     // ───────────── Очередь и запуск ─────────────
 

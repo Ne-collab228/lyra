@@ -87,10 +87,10 @@ internal class RemoteCovers(private val load: suspend (String, Int) -> Pixels?) 
     suspend fun loadColors(url: String, seed: String): RemoteColors {
         colors[url]?.let { return it }
         val pixels = try { load(url, 160) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
-        val result = if (pixels == null) placeholderColors(seed) else {
-            val (dominant, vibrant) = coverColors(pixels.argb)
-            colorsOf(CoverPalette(Color(dominant), Color(vibrant)))
-        }
+        // не загрузилась — не запоминаем: в следующий раз попробуем снова
+        if (pixels == null) return placeholderColors(seed)
+        val (dominant, vibrant) = coverColors(pixels.argb)
+        val result = colorsOf(CoverPalette(Color(dominant), Color(vibrant)))
         colors[url] = result
         return result
     }

@@ -51,7 +51,8 @@ class MinecraftRemote internal constructor(
 
     override fun close() {
         if (worker.isShutdown) return
-        worker.execute { stop() }
+        // не включали — чужой remote.port не трогаем (его мог записать работающий рядом экземпляр)
+        worker.execute { if (server != null || control != null) stop() }
         worker.shutdown()
         worker.awaitTermination(500, TimeUnit.MILLISECONDS)
     }
