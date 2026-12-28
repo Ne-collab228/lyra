@@ -3,7 +3,7 @@ name: Desktop Windows
 
 on:
   push:
-    branches: [desktop]
+    branches: [desktop, minecraft-remote]
     paths:
       - 'desktop/**'
       - 'desktop-audio/**'
