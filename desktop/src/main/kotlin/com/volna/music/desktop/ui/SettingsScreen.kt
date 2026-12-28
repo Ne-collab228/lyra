@@ -133,6 +133,12 @@ fun DesktopSettingsScreen() {
                     ) { v -> if (container.autostart.set(v)) autostart = v }
                 }
             }
+            Group("Minecraft") {
+                var remote by remember { mutableStateOf(prefs.minecraftRemote) }
+                Switch2("Управление из Minecraft", "Мод Hvoya Lyra на этом компьютере показывает, что играет, и управляет музыкой", remote) { v ->
+                    remote = v; prefs.minecraftRemote = v; container.remote.setEnabled(v)
+                }
+            }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
                 // запоминаем на время показа экрана: иначе после «Включить снова» строка исчезает вместе с новым пояснением

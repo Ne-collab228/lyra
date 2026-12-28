@@ -209,5 +209,6 @@ tasks.test {
 // Для проверок без Gradle-демона: путь к classpath приложения (java -cp "$(…)" com.volna.music.desktop.MainKt).
 tasks.register("printRuntimeClasspath") {
     val cp = sourceSets.main.get().runtimeClasspath
+    dependsOn(cp)
     doLast { println("CP=" + cp.files.joinToString(File.pathSeparator)) }
 }

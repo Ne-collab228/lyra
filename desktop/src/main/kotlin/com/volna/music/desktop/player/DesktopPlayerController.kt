@@ -320,6 +320,9 @@ class DesktopPlayerController(
 
     fun refreshOutputs() { scope.launch { refreshOutput(); publish() } }
 
+    /** Дождаться, пока выполнятся уже отданные команды и [state] их отразит (управление из Minecraft). */
+    suspend fun settle() { scope.launch {}.join() }
+
     // ───────────── Очередь и запуск ─────────────
 
     private fun isWave() = source is QueueSource.Wave

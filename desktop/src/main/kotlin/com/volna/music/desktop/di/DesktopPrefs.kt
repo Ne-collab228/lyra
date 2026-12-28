@@ -38,10 +38,15 @@ class DesktopPrefs(context: Context) {
         get() = store.data.lowPower
         set(v) = store.update { it.copy(lowPower = v) }
 
+    /** «Управление из Minecraft»: локальная связь с модом (см. пакет remote). */
+    var minecraftRemote: Boolean
+        get() = store.data.minecraftRemote
+        set(v) = store.update { it.copy(minecraftRemote = v) }
+
     fun flush() = store.flush()
 
     @Serializable
-    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100, val closeToTray: Boolean = false, val lowPower: String = "auto")
+    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100, val closeToTray: Boolean = false, val lowPower: String = "auto", val minecraftRemote: Boolean = true)
 
     internal class Store private constructor(private val file: File, private val log: (String) -> Unit, private val delayMs: Long) {
         @Volatile var data: Data = SafeFiles.readParsed(file, log) { Json { ignoreUnknownKeys = true }.decodeFromString(Data.serializer(), it) } ?: Data()

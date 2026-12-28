@@ -124,6 +124,8 @@ fun main(args: Array<String>) {
     // запись автозапуска, ведущая в никуда (программу переставили в другую папку), переписывается; новая не создаётся
     container.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { container.autostart.repair() }
 
+    container.remote.setEnabled(com.volna.music.desktop.di.DesktopPrefs(container.context).minecraftRemote)
+
     com.volna.music.desktop.debug.AutoDriver.startIfRequested()
     AppLog.i("Lyra", "Запускаю окно")
     StartupTrace.mark("запуск окна")
@@ -166,7 +168,10 @@ fun main(args: Array<String>) {
         }
         if (!opened) {
             // повторный щелчок по ярлыку; у открытого окна обработчик свой (ниже)
-            LaunchedEffect(Unit) { instance.onActivate { show() } }
+            LaunchedEffect(Unit) {
+                instance.onActivate { show() }
+                container.remote.onShow = { java.awt.EventQueue.invokeLater { show() } }
+            }
             return@application
         }
         remember { if (inTray) RenderMode.guardStart(); 0 }
@@ -237,12 +242,14 @@ fun main(args: Array<String>) {
             // проба графики, если её ещё не было: в фоне, чтобы не задерживать показ окна
             LaunchedEffect(Unit) { kotlinx.coroutines.delay(3000); RenderMode.startPendingProbe() }
             LaunchedEffect(Unit) {
-                instance.onActivate {
-                    // второй запуск: показать окно из трея и из свёрнутого состояния
+                // второй запуск и команда мода: показать окно из трея и из свёрнутого состояния
+                val reveal = {
                     visible = true
                     state.isMinimized = false
                     java.awt.EventQueue.invokeLater { window.isVisible = true; window.isMinimized = false; bringToFront(window) }
                 }
+                instance.onActivate(reveal)
+                container.remote.onShow = reveal
             }
             // пока в поле ввода идёт набор текста, пробел и Ctrl+стрелки/Ctrl+L остаются обычными клавишами текста
             InterceptPlatformTextInput(textInputCounter) {

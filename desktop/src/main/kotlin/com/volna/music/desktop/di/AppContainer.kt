@@ -235,6 +235,15 @@ class AppContainer(
     }
 
     val player: DesktopPlayerController get() = registry.get()
+    /** Локальное управление из мода Minecraft; включается в Main по настройке. */
+    val remote = com.volna.music.desktop.remote.MinecraftRemote(AppPaths.dataDir, { show -> remoteDeps(show) }, log)
+
+    private fun remoteDeps(show: () -> Boolean) = com.volna.music.desktop.remote.RemoteDeps(
+        player = player, music = registry.get(), settings = settings, auth = registry.get(), network = registry.get(),
+        likes = registry.get<LikeStateStore>().statuses,
+        rate = { track, status -> registry.get<com.volna.music.ui.navigation.UiCoordinator>().rate(track, status) },
+        show = show, appVersion = com.volna.music.BuildConfig.VERSION_NAME, log = log,
+    )
     private var mediaBridge: MediaControlsBridge? = null
     val auth: AuthRepositoryImpl get() = registry.get()
     val settings: SettingsRepository get() = registry.get()
@@ -290,6 +299,7 @@ class AppContainer(
             }
             // первым: скрытый браузер должен успеть закрыться до выхода процесса
             step("скрытый браузер") { sessionKeeper.close(1_200) }
+            step("управление из Minecraft") { remote.close() }
             step("мост медиа-клавиш") { mediaBridge?.close() }
             step("плеер и очередь") { player.close() }
             step("статистика") { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(1_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
