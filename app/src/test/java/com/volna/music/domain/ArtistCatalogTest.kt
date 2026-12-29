@@ -51,6 +51,14 @@ class ArtistCatalogTest {
         assertEquals(2, dedupeTracks(list).size)
     }
 
+    @Test fun clipVersionFromSongsIsMergedIntoAlbumTrack() {
+        val list = listOf(
+            DatedTrack(t("album", "Песня", 180), 0.0, 0),
+            DatedTrack(t("clip", "Песня", 181), 0.0, 1, fromSongs = true),
+        )
+        assertEquals(listOf("album"), dedupeTracks(list).map { it.track.videoId })
+    }
+
     @Test fun sortsByReleaseKeepingAlbumOrder() {
         val list = listOf(
             DatedTrack(t("n1", "Ёлка"), 0.0, 0), DatedTrack(t("n2", "Яблоко"), 0.0, 1),

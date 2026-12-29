@@ -31,7 +31,7 @@ import kotlin.math.abs
 enum class TrackSort(val label: String) { NEWEST("Сначала новые"), OLDEST("Сначала старые"), ALPHABET("По алфавиту") }
 
 /** Трек и его давность: [age] растёт к старым, null — дата неизвестна; [order] — порядок внутри равной давности. */
-data class DatedTrack(val track: Track, val age: Double?, val order: Int)
+data class DatedTrack(val track: Track, val age: Double?, val order: Int, val fromSongs: Boolean = false)
 
 /** Всё, что уже известно о треках артиста. */
 data class ArtistCatalog(
@@ -71,7 +71,7 @@ data class ArtistCatalog(
         }
         if (finished || settled) {
             val index = releases.withIndex().associate { it.value.id to it.index }
-            for (t in songs.orEmpty()) out += DatedTrack(t, songAge(t, index), out.size)
+            for (t in songs.orEmpty()) out += DatedTrack(t, songAge(t, index), out.size, fromSongs = true)
         }
         return dedupeTracks(out)
     }
@@ -128,7 +128,8 @@ fun dedupeTracks(tracks: List<DatedTrack>): List<DatedTrack> {
         val same = seen.getOrPut(key) { ArrayList() }
         val ms = d.track.durationMs
         val duplicate = ms != null && same.any { o ->
-            o.age != d.age && o.track.durationMs?.let { abs(it - ms) <= 2000 } == true
+            // в «Песнях» тот же трек своего альбома бывает клиповой версией с другим videoId; два трека одного выпуска не склеиваем
+            (d.fromSongs || o.age != d.age) && o.track.durationMs?.let { abs(it - ms) <= 2000 } == true
         }
         if (!duplicate) {
             same += d
