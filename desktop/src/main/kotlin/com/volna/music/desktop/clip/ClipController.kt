@@ -87,6 +87,9 @@ class ClipController(
         else -> outsideReason.value ?: hiddenBecause.value
     }
 
+    private fun away(): Boolean =
+        setting.value && hiddenBecause.value == null && (!windowActive.value || outsideReason.value in WINDOW_REASONS)
+
     /** Итог по треку; та же строка подряд не повторяется. */
     @Synchronized
     private fun report(trackId: String, outcome: String) {
@@ -104,7 +107,8 @@ class ClipController(
     }
 
     /** [expected] — трек есть и показу ничего не мешает: клип ему ещё могут найти, даже если он не запущен. */
-    private data class Want(val track: Track?, val blocked: Pair<String, String>?, val expected: Boolean)
+    /** [away] — клипу мешает только само окно: см. [ClipSurface.away]. */
+    private data class Want(val track: Track?, val blocked: Pair<String, String>?, val expected: Boolean, val away: Boolean)
 
     private val poller: Job = scope.launch(Dispatchers.IO) {
         while (isActive) {
@@ -126,10 +130,10 @@ class ClipController(
                 track.videoId == wanted?.videoId -> wanted
                 else -> track.takeIf { starting || audio().trackId == it.videoId }
             }
-            Want(wanted, if (track != null && blocker != null && starting) track.videoId to blocker else null, track != null && blocker == null)
-        }.distinctUntilChanged { a, b -> a.track?.videoId == b.track?.videoId && a.blocked == b.blocked }.collect { (track, blocked, expected) ->
+            Want(wanted, if (track != null && blocker != null && starting) track.videoId to blocker else null, track != null && blocker == null, track != null && away())
+        }.distinctUntilChanged { a, b -> a.track?.videoId == b.track?.videoId && a.blocked == b.blocked && a.away == b.away }.collect { (track, blocked, expected, away) ->
             current?.cancel()
-            surface.hide(searching = expected)
+            surface.hide(searching = expected, away = away)
             current = launch {
                 if (track != null) show(track) else {
                     delay(FADE_MS)

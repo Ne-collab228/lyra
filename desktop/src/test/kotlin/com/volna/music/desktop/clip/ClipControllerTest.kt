@@ -95,6 +95,43 @@ class ClipControllerTest {
         waitFor(what = "отказ") { "c" in resolved && !surface.searching && !surface.visible }
     }
 
+    /** Из-за самого окна клип убирается с пометкой «вернётся», из-за настройки — без неё. */
+    @Test fun windowReasonsAreRemembered() {
+        play("a")
+        assertPlaying()
+        controller.setWindowActive(false)
+        waitFor(what = "свёрнуто") { surface.away && !surface.visible }
+        controller.setWindowActive(true)
+        assertPlaying()
+        assertFalse(surface.away)
+        for (reason in WINDOW_REASONS) {
+            outside = reason
+            waitFor(what = reason) { surface.away && !surface.visible }
+            outside = null
+            assertPlaying()
+        }
+        outside = "лимитное подключение"
+        waitFor(what = "лимитная сеть") { !surface.visible }
+        assertFalse(surface.away)
+        outside = null
+        assertPlaying()
+        controller.setEnabled(false)
+        waitFor(what = "выключен") { !surface.visible }
+        assertFalse(surface.away)
+        assertFalse(surface.searching)
+    }
+
+    /** Клип кончился раньше песни: кадров нет, но они ещё могут быть (повтор, перемотка). */
+    @Test fun gapInClipCountsAsSearching() {
+        clip = { server.stream(it.videoId) }
+        play("a")
+        assertPlaying()
+        clock.seek(60_000)
+        waitFor(what = "пауза в клипе") { !surface.visible }
+        assertTrue(surface.searching)
+        assertFalse(surface.away)
+    }
+
     @Test fun windowAndSettingStopEverything() {
         play("a")
         assertPlaying()

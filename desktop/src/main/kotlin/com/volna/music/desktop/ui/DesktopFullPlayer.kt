@@ -82,28 +82,31 @@ import androidx.compose.material3.LocalContentColor
 enum class PlayerPanel(val title: String) { Queue("Очередь"), Lyrics("Текст") }
 
 /** Сколько чистый вид ждёт клип следующего трека. */
-internal const val CLEAN_HOLD_MS = 4_000L
+internal const val CLEAN_HOLD_MS = 8_000L
 
 /** Длительность перехода между обычным плеером и чистым видом. */
 internal const val CLEAN_FADE_MS = 600
 
 /**
  * Чистый вид развёрнутого плеера: идёт клип, и кроме меню слева и панели снизу на экране только он. Пропал клип —
- * обычный плеер возвращается сразу; сменился трек и клип ещё ищется — вид держится не дольше [CLEAN_HOLD_MS].
+ * обычный плеер возвращается сразу; сменился трек, в клипе пауза или он кончился — вид держится не дольше
+ * [CLEAN_HOLD_MS]; окна не видно ([ClipSurface.away]) — вид ждёт, пока оно вернётся и клип откроется снова.
  */
 @Composable
 internal fun rememberCleanView(surface: ClipSurface, playerOpen: Boolean): Boolean {
     val visible = surface.visible
     val searching = surface.searching
+    val away = surface.away
+    val round = surface.round
     var held by remember { mutableStateOf(false) }
-    LaunchedEffect(visible, searching) {
+    LaunchedEffect(visible, searching, away, round) {
         if (visible) held = true
-        else {
+        else if (!away) {
             if (searching && held) delay(CLEAN_HOLD_MS)
             held = false
         }
     }
-    return playerOpen && (visible || (held && searching))
+    return playerOpen && (visible || (held && (searching || away)))
 }
 
 /**
@@ -114,24 +117,28 @@ internal fun rememberCleanView(surface: ClipSurface, playerOpen: Boolean): Boole
 fun DesktopFullPlayer(
     onCollapse: () -> Unit, vm: PlayerViewModel = hiltViewModel(),
     clean: Boolean = false, panel: PlayerPanel? = null, onClosePanel: () -> Unit = {},
+    /** Вкладка справа в обычном плеере. */
+    tab: PlayerPanel = PlayerPanel.Queue, onTab: (PlayerPanel) -> Unit = {},
 ) {
     // Фон плеера тёмный во всех темах (как на телефоне), поэтому в светлой теме содержимое берёт тёмную схему.
-    if (MaterialTheme.volna.isDark) DarkFullPlayer(onCollapse, vm, clean, panel, onClosePanel)
+    if (MaterialTheme.volna.isDark) DarkFullPlayer(onCollapse, vm, clean, panel, onClosePanel, tab, onTab)
     else VolnaTheme(ThemeMode.AURA) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { DarkFullPlayer(onCollapse, vm, clean, panel, onClosePanel) }
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { DarkFullPlayer(onCollapse, vm, clean, panel, onClosePanel, tab, onTab) }
     }
 }
 
 @Composable
-private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel, clean: Boolean, panel: PlayerPanel?, onClosePanel: () -> Unit) {
+private fun DarkFullPlayer(
+    onCollapse: () -> Unit, vm: PlayerViewModel, clean: Boolean, panel: PlayerPanel?, onClosePanel: () -> Unit,
+    tab: PlayerPanel, onTab: (PlayerPanel) -> Unit,
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val container = LocalDesktopContainer.current
-    var tab by remember { mutableStateOf(0) }
     var sleep by remember { mutableStateOf(false) }
     val track = ui.track
     // длительность входит в ключ: тайминги LRCLIB сверяются с тем, что реально играет
-    val lyricsOpen = if (clean) panel == PlayerPanel.Lyrics else tab == 1
+    val lyricsOpen = (if (clean) panel else tab) == PlayerPanel.Lyrics
     LaunchedEffect(track?.videoId, lyricsOpen, ui.durationMs > 0) { if (lyricsOpen) vm.loadLyrics() }
     val cleanAmount = animateFloatAsState(if (clean) 1f else 0f, tween(CLEAN_FADE_MS), label = "clean")
 
@@ -180,12 +187,12 @@ private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel, clean: B
                   // правая колонка: очередь / текст
                   Column(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp)) {
                       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                          com.volna.music.ui.components.PillChip("Очередь", tab == 0, { tab = 0 }, height = 40.dp)
-                          com.volna.music.ui.components.PillChip("Текст", tab == 1, { tab = 1 }, height = 40.dp)
+                          com.volna.music.ui.components.PillChip("Очередь", tab == PlayerPanel.Queue, { onTab(PlayerPanel.Queue) }, height = 40.dp)
+                          com.volna.music.ui.components.PillChip("Текст", tab == PlayerPanel.Lyrics, { onTab(PlayerPanel.Lyrics) }, height = 40.dp)
                       }
                       Spacer(Modifier.height(8.dp))
                       Box(Modifier.weight(1f).fillMaxWidth()) {
-                          if (tab == 0) QueueSheetContent(ui, vm::playQueueItem, vm::removeFromQueue, vm::moveInQueue, vm::shake, Modifier.fillMaxSize())
+                          if (tab == PlayerPanel.Queue) QueueSheetContent(ui, vm::playQueueItem, vm::removeFromQueue, vm::moveInQueue, vm::shake, Modifier.fillMaxSize())
                           else LyricsSheetContent(ui, lyrics, vm::seekTo, { vm.loadLyrics(force = true) }, Modifier.fillMaxSize())
                       }
                   }

@@ -293,7 +293,7 @@ class CleanPlayerTest {
         frames(30)
         assertNormal("клипа нет")
 
-        // и не позже чем через несколько секунд, если поиск молчит
+        // и не позже чем через CLEAN_HOLD_MS, если поиск молчит
         clip()
         ui { surface.hide(searching = true) }
         val since = System.currentTimeMillis()
@@ -320,6 +320,75 @@ class CleanPlayerTest {
         assertTrue(close.right <= 960f && close.width >= 20f)
         assertTrue(bounds("Таймер сна").right <= bounds("Не нравится").left)
         shot("clean-min-queue")
+    }
+
+    /** Пауза в клипе и конец песни: вид держится, а если кадра так и нет — возвращается обычный плеер. */
+    @Test(timeout = 180_000) fun gapInClipDoesNotFlash() = stage(1600, 1000, 1.25f) {
+        clip()
+        ui { surface.hide(source) }
+        frames(12)
+        assertClean("в этом месте клипа нет")
+        // пока кадра нет — не чёрный экран, а градиент трека
+        frames(12)
+        val colors = listOf(400 to 150, 900 to 450, 1500 to 150, 1500 to 800).map { (x, y) -> pixel(x, y) and 0xFFFFFF }
+        assertTrue("вместо градиента чёрный: $colors", colors.any { it != 0 })
+        shot("clean-waiting")
+        clip()
+        assertClean("клип вернулся")
+
+        ui { surface.hide(source) }
+        val since = System.currentTimeMillis()
+        while (!has("Таймер сна")) { check(System.currentTimeMillis() - since < CLEAN_HOLD_MS + 3_000) { "чистый вид завис" }; frames(5) }
+        assertTrue(System.currentTimeMillis() - since >= CLEAN_HOLD_MS - 200)
+    }
+
+    /** Окно свернули или закрыли другим: после возврата обычный плеер не вспыхивает, пока клип открывается. */
+    @Test(timeout = 180_000) fun cleanViewSurvivesHiddenWindow() = stage(1600, 1000, 1.25f) {
+        clip()
+        ui { surface.hide(away = true) }
+        val since = System.currentTimeMillis()
+        while (System.currentTimeMillis() - since < CLEAN_HOLD_MS + 500) frames(5)
+        assertClean("окна не видно дольше срока ожидания")
+        ui { surface.hide(searching = true) }
+        frames(12)
+        assertClean("окно вернулось, клип открывается")
+        clip()
+        assertClean("клип открылся")
+        // настройка и меньшая нагрузка не держат
+        ui { surface.hide() }
+        frames(30)
+        assertNormal("клип выключен")
+    }
+
+    /** Вкладка обычного плеера и панель чистого вида связаны. */
+    @Test(timeout = 180_000) fun lyricsFollowBetweenViews() = stage(1600, 1000, 1.25f) {
+        fun queueShown() = labels().any { it.first.startsWith("Очередь · ") }
+        clip()
+        assertFalse("очередь по умолчанию сама не открывается", has("Закрыть панель"))
+        ui { surface.hide() }
+        frames(30)
+        click("Текст")
+        assertFalse(queueShown())
+        clip()
+        assertTrue("читали текст — он и открыт", has("Закрыть панель"))
+        assertFalse(queueShown())
+        click("Очередь")
+        assertTrue(queueShown())
+        ui { surface.hide() }
+        frames(30)
+        assertNormal("клип пропал")
+        assertTrue("в обычном плеере та же вкладка", queueShown())
+        click("Текст")
+        clip()
+        assertTrue(has("Закрыть панель"))
+        assertFalse(queueShown())
+        // закрытая панель снова не открывается
+        click("Закрыть панель")
+        ui { surface.hide() }
+        frames(30)
+        assertFalse("вкладка «Текст» осталась", queueShown())
+        clip()
+        assertFalse(has("Закрыть панель"))
     }
 
     @Test fun frameIsCroppedOnlySlightly() {

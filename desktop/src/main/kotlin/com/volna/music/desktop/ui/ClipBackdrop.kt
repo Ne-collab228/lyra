@@ -64,9 +64,9 @@ fun ClipBackdrop(
     Box(
         modifier.onGloballyPositioned { origin = it.positionInWindow() }.clipToBounds().graphicsLayer().drawBehind {
             val k = clean().coerceIn(0f, 1f)
-            // под кадром плеера в чистом виде — чёрный: поля вписанного кадра и пауза между клипами
-            if (fit && k > 0f) drawRect(Color.Black, alpha = k)
             val a = alpha
+            // чёрные поля вписанного кадра появляются вместе с ним; пока клипа нет, виден градиент трека под слоем
+            if (fit && k * a > 0f) drawRect(Color.Black, alpha = k * a)
             val frame = if (a <= 0f) null else {
                 surface.serial // новый кадр — повод перерисовать
                 surface.image?.takeUnless { it.isClosed }

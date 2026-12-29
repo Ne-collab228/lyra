@@ -255,7 +255,12 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     val clipSurface = LocalDesktopContainer.current.clips.surface
     val clean = rememberCleanView(clipSurface, playerOpen)
     var panel by remember { mutableStateOf<PlayerPanel?>(null) }
-    LaunchedEffect(playerOpen) { if (!playerOpen) panel = null }
+    // вкладка обычного плеера и панель связаны: читавшему «Текст» при появлении клипа открывается он же, а сама по себе
+    // «Очередь» поверх клипа не открывается
+    var tab by remember { mutableStateOf(PlayerPanel.Queue) }
+    var overlayTab by remember { mutableStateOf(PlayerPanel.Queue) }
+    if (playerOpen) overlayTab = tab
+    LaunchedEffect(playerOpen) { if (!playerOpen) { panel = null; tab = PlayerPanel.Queue } }
     androidx.activity.compose.BackHandler(enabled = clean && panel != null) { panel = null }
     val cleanAmount = animateFloatAsState(if (clean) 1f else 0f, tween(CLEAN_FADE_MS), label = "cleanRoot")
     // уезжающий при сворачивании плеер остаётся в том виде, в каком был
@@ -360,6 +365,8 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                                         DesktopFullPlayer(
                                             onCollapse = { playerOpen = false }, vm = playerVm,
                                             clean = if (playerOpen) clean else overlayClean, panel = panel, onClosePanel = { panel = null },
+                                            tab = if (playerOpen) tab else overlayTab,
+                                            onTab = { if (it != tab) { tab = it; panel = it.takeIf { t -> t == PlayerPanel.Lyrics } } },
                                         )
                                     }
                                 }
@@ -369,7 +376,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                             if (!online) OfflineBanner()
                             PlayerBar(
                                 playerVm, playerOpen, onTogglePlayer = { playerOpen = !playerOpen },
-                                panelButtons = clean, panel = panel, onPanel = { panel = if (panel == it) null else it },
+                                panelButtons = clean, panel = panel, onPanel = { if (panel == it) panel = null else { panel = it; tab = it } },
                             )
                         }
                     }

@@ -21,6 +21,14 @@ class ClipSurface(private val post: (Runnable) -> Unit = { javax.swing.SwingUtil
     var searching by mutableStateOf(false)
         private set
 
+    /** Клип убран из-за самого окна (свёрнуто, закрыто другим, блокировка, монитор) и откроется, когда окно вернётся. */
+    var away by mutableStateOf(false)
+        private set
+
+    /** Растёт с каждым [hide] контроллера (другой трек, другая обстановка): срок ожидания клипа начинается заново. */
+    var round by mutableIntStateOf(0)
+        private set
+
     /** Растёт с каждым новым кадром: читается при рисовании и перерисовывает только слой клипа. */
     var serial by mutableIntStateOf(0)
         private set
@@ -56,16 +64,27 @@ class ClipSurface(private val post: (Runnable) -> Unit = { javax.swing.SwingUtil
         serial++
         visible = true
         searching = false
+        away = false
     }
 
-    /** Показывать сейчас нечего (в этом месте песни клипа нет). */
-    fun hide(source: Any) = post { if (source === owner) visible = false }
+    /**
+     * Показывать сейчас нечего (в этом месте песни клипа нет, клип кончился). Кадр ещё может быть, поэтому это тоже
+     * [searching]: развёрнутый плеер не мигает в паузах клипа и в конце песни.
+     */
+    fun hide(source: Any) = post {
+        if (source === owner) {
+            visible = false
+            searching = true
+        }
+    }
 
-    /** Клип выключен или сменился трек; [searching] — для нового трека клип ещё будут искать. */
-    fun hide(searching: Boolean = false) {
+    /** Клип выключен или сменился трек; [searching] — для нового трека клип ещё будут искать, [away] — см. одноимённое. */
+    fun hide(searching: Boolean = false, away: Boolean = false) {
         owner = null
         post {
             this.searching = searching
+            this.away = away
+            round++
             if (owner == null) visible = false
         }
     }
@@ -74,7 +93,10 @@ class ClipSurface(private val post: (Runnable) -> Unit = { javax.swing.SwingUtil
     fun search() = post { searching = true }
 
     /** Для этого трека кадров не будет: клипа нет или он не открылся. */
-    fun giveUp() = post { searching = false }
+    fun giveUp() = post {
+        searching = false
+        away = false
+    }
 
     /**
      * Освободить кадр после затухания, если новый так и не появился. Ждущий показа кадр не трогается (на паузе он может быть
