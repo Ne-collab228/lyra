@@ -147,6 +147,8 @@ fun main(args: Array<String>) {
         // просьба завершить копию (Lyra.exe --quit, установщик): сохранить и выйти, даже если окно спрятано в трее
         LaunchedEffect(Unit) { instance.onExitRequest { quit() } }
         val windowActive = visible && !state.isMinimized && !com.volna.music.desktop.debug.AutoDriver.forceInactive
+        // свёрнутое и спрятанное окно: клип на фоне перестаёт качаться и декодироваться (кадры окна тут могут уже не идти)
+        LaunchedEffect(windowActive) { container.clips.setWindowActive(windowActive) }
         DesktopShortcuts.closeToTray = remember { com.volna.music.desktop.di.DesktopPrefs(container.context).closeToTray }
         val trayOk = remember { androidx.compose.ui.window.isTraySupported }
         // значок в трее ставится после первого кадра окна: до него он только задерживал бы окно

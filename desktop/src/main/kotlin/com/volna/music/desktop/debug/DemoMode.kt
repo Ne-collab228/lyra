@@ -8,6 +8,9 @@ import com.volna.music.desktop.di.AppContainer
 import com.volna.music.domain.model.Account
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
+import com.volna.music.domain.ClipResolver
+import com.volna.music.domain.ClipStream
+import com.volna.music.domain.QueueSource
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.StreamAttempt
 import com.volna.music.domain.StreamInfo
@@ -19,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -30,6 +35,9 @@ import kotlin.math.sin
  * Только для проверок и скриншотов: `-Dlyra.demo=1` подменяет сеть выдуманными данными (артисты, альбомы, плейлисты,
  * тексты, статистика), «вход» выдуманным локальным аккаунтом (`-Dlyra.demo=guest` — гость, `expired` — гость с истёкшим входом) и поток — синтезированным
  * звуком с локального адреса. Настоящие данные аккаунта не используются.
+ *
+ * `-Dlyra.demo.clip=<файл.mp4>` — подставной клип у любого трека (отдаётся тем же локальным сервером по Range),
+ * `-Dlyra.demo.play=1` — сразу начать играть (для замеров).
  */
 object DemoMode {
     val enabled: Boolean get() = System.getProperty("lyra.demo") != null
@@ -41,7 +49,9 @@ object DemoMode {
         if (!enabled) return
         val auth = DemoAuth(signedIn, expired)
         val repo = DemoMusic(offline) { auth.state.value is AuthState.Guest }
-        val server = DemoAudioServer().also { it.start() }
+        val clip = System.getProperty("lyra.demo.clip")?.let(::File)?.takeIf { it.isFile }
+        val server = DemoAudioServer(clip).also { it.start() }
+        if (clip != null) c.registry.bind<ClipResolver> { DemoClips(server.port, clip) }
         c.registry.bind<MusicRepository> { repo }
         if (offline) c.registry.bind<com.volna.music.domain.NetworkMonitor> { object : com.volna.music.domain.NetworkMonitor {
             override val isOnline = MutableStateFlow(false)
@@ -56,6 +66,7 @@ object DemoMode {
             if (System.getProperty("lyra.tour") == null) s.update { it.copy(tourDone = true) }
             if (theme != null) { kotlinx.coroutines.delay(2500); s.update { it.copy(theme = theme) } }
             seedStats(c.registry.get(), repo)
+            if (System.getProperty("lyra.demo.play") != null) c.player.playQueue(repo.allTracks.take(8), 0, QueueSource.Other)
         }
     }
 
@@ -111,8 +122,16 @@ private class DemoStreamResolver(private val port: Int) : StreamResolver {
     override suspend fun diagnose(videoId: String): List<StreamAttempt> = emptyList()
 }
 
-/** Отдаёт синтезированный звук (бас, аккорд, верха) по HTTP с поддержкой Range. */
-private class DemoAudioServer {
+private class DemoClips(private val port: Int, private val file: File) : ClipResolver {
+    override suspend fun clip(track: Track) = ClipStream(
+        trackId = track.videoId, clipVideoId = "demo-clip", url = "http://127.0.0.1:$port/clip.mp4", itag = 136, mimeType = "video/mp4",
+        width = 1280, height = 720, contentLength = file.length(), durationMs = null, expiresAtMs = System.currentTimeMillis() + 3_600_000L,
+    )
+    override fun invalidate(trackId: String) {}
+}
+
+/** Отдаёт синтезированный звук (бас, аккорд, верха) и подставной клип по HTTP с поддержкой Range. */
+private class DemoAudioServer(private val clip: File?) {
     var port = 0
     fun start() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -124,18 +143,21 @@ private class DemoAudioServer {
 
     private fun serve(ex: HttpExchange) {
         val id = ex.requestURI.path.trim('/').removeSuffix(".wav")
-        val total = totalBytes()
+        val video = clip?.takeIf { ex.requestURI.path == "/clip.mp4" }
+        val total = video?.length() ?: totalBytes()
         val range = ex.requestHeaders.getFirst("Range")?.removePrefix("bytes=")?.split("-")
         val from = range?.getOrNull(0)?.toLongOrNull() ?: 0L
         val to = (range?.getOrNull(1)?.toLongOrNull() ?: (total - 1)).coerceAtMost(total - 1)
-        val data = bytes(id, from, to)
-        ex.responseHeaders.add("Content-Type", "audio/wav")
+        val data = if (video == null) bytes(id, from, to) else RandomAccessFile(video, "r").use { f ->
+            ByteArray((to - from + 1).toInt()).also { f.seek(from); f.readFully(it) }
+        }
+        ex.responseHeaders.add("Content-Type", if (video == null) "audio/wav" else "video/mp4")
         ex.responseHeaders.add("Accept-Ranges", "bytes")
         if (range != null) {
             ex.responseHeaders.add("Content-Range", "bytes $from-$to/$total")
             ex.sendResponseHeaders(206, data.size.toLong())
         } else ex.sendResponseHeaders(200, data.size.toLong())
-        ex.responseBody.use { it.write(data) }
+        try { ex.responseBody.use { it.write(data) } } catch (_: java.io.IOException) { /* плеер прервал запрос */ }
     }
 
     private fun bytes(id: String, from: Long, to: Long): ByteArray {

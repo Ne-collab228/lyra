@@ -43,10 +43,15 @@ class DesktopPrefs(context: Context) {
         get() = store.data.minecraftRemote
         set(v) = store.update { it.copy(minecraftRemote = v) }
 
+    /** «Клип на фоне»: видео без звука вместо цветного фона. */
+    var clipBackground: Boolean
+        get() = store.data.clipBackground
+        set(v) = store.update { it.copy(clipBackground = v) }
+
     fun flush() = store.flush()
 
     @Serializable
-    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100, val closeToTray: Boolean = false, val lowPower: String = "auto", val minecraftRemote: Boolean = true)
+    internal data class Data(val normalize: Boolean = true, val output: String? = null, val volume: Int = 100, val closeToTray: Boolean = false, val lowPower: String = "auto", val minecraftRemote: Boolean = true, val clipBackground: Boolean = true)
 
     internal class Store private constructor(private val file: File, private val log: (String) -> Unit, private val delayMs: Long) {
         @Volatile var data: Data = SafeFiles.readParsed(file, log) { Json { ignoreUnknownKeys = true }.decodeFromString(Data.serializer(), it) } ?: Data()
