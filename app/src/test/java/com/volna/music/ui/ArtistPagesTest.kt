@@ -57,7 +57,7 @@ class ArtistPagesTest {
         rule.onRoot().captureRoboImage(File(dir, "$name.png").path)
     }
 
-    private fun bounds(text: String): Rect = rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
+    private fun bounds(text: String): Rect = rule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
     private val singles = (0 until 9).map { AlbumSummary("al$it", "Выпуск $it", year = "2025", type = "Сингл") }
 
