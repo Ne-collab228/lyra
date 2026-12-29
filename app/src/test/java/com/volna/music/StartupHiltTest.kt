@@ -147,6 +147,17 @@ class StartupHiltTest {
         assertTrue(!exists("Пропустить"))
     }
 
+    @Test fun notificationTapDoesNotRemoveTheTourBeingRead() {
+        updatedUser()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        launchWithIntent(Intent(context, MainActivity::class.java))
+        waitForText("Бесконечный поток")
+        controller!!.newIntent(Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_FROM_NOTIFICATION, true))
+        compose.waitForIdle()
+        waitForText("Бесконечный поток")
+        assertTrue(exists("Пропустить"))
+    }
+
     @Test fun tourOpensFromSettingsAndBackClosesIt() {
         finishOnboarding()
         launch()

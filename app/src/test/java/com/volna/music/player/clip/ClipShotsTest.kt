@@ -279,9 +279,11 @@ class ClipShotsTest {
             object : ClipAudio {
                 override val audioPositionMs = 0L
                 override val audioAdvancing = false
+                override val audioBufferedAheadMs = 0L
+                override val audioFullyBuffered = false
             },
             object : ClipEngine {
-                override fun createPlayer(audioStarved: () -> Boolean) = error("клипа нет")
+                override fun createPlayer(holdLoading: () -> Boolean) = error("клипа нет")
                 override fun mediaSource(stream: com.volna.music.domain.ClipStream) = error("клипа нет")
             },
             kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined), androidx.media3.common.util.Clock.DEFAULT,

@@ -34,10 +34,10 @@ internal const val CLIP_CHUNK_BYTES = 2L * 1024 * 1024
 /** Настоящий видеоплеер клипа: только видеорендерер, сеть кусками, мимо кэша стриминга и диска. */
 internal class ExoClipEngine(private val context: Context, private val client: Call.Factory) : ClipEngine {
 
-    override fun createPlayer(audioStarved: () -> Boolean): ExoPlayer =
+    override fun createPlayer(holdLoading: () -> Boolean): ExoPlayer =
         ExoPlayer.Builder(context, videoOnlyRenderers(context))
             .setLooper(Looper.getMainLooper())
-            .setLoadControl(ClipLoadControl(audioStarved))
+            .setLoadControl(ClipLoadControl(holdLoading))
             // фон не должен менять частоту обновления экрана
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             .build()
@@ -86,9 +86,9 @@ internal fun clipDataSourceFactory(client: Call.Factory, stream: ClipStream): Da
     )
 }
 
-/** Маленький буфер в памяти; пока звуку не хватает данных, видео не качает. */
+/** Маленький буфер в памяти; пока канал нужен звуку, видео не начинает и не продолжает качать. */
 internal class ClipLoadControl(
-    private val audioStarved: () -> Boolean,
+    private val holdLoading: () -> Boolean,
     private val delegate: DefaultLoadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
             /* minBufferMs = */ 4_000,
@@ -114,7 +114,7 @@ internal class ClipLoadControl(
     override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean = false
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = delegate.shouldStartPlayback(parameters)
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
-        !audioStarved() && delegate.shouldContinueLoading(parameters)
+        !holdLoading() && delegate.shouldContinueLoading(parameters)
     override fun shouldContinuePreloading(playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long): Boolean = false
 }
 

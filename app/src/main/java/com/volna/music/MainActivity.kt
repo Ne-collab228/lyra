@@ -40,12 +40,13 @@ class MainActivity : ComponentActivity() {
             if (coldStart) finish()
             return
         }
+        // Знакомство откладываем только при холодном запуске: уже показанное не должно пропадать из-под пальцев.
         if (intent?.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false) == true) {
-            root.tourDeferred = true
+            if (coldStart) root.tourDeferred = true
             intent.removeExtra(EXTRA_FROM_NOTIFICATION)
         }
         if (links.handle(intent)) {
-            root.tourDeferred = true
+            if (coldStart) root.tourDeferred = true
             setIntent(Intent(Intent.ACTION_MAIN))
         }
     }

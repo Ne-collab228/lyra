@@ -21,18 +21,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /** Звук, за которым следует картинка. Читается только на главном потоке. */
 interface ClipAudio {
     val audioPositionMs: Long
     /** Звук действительно идёт: не пауза и не буферизация. */
     val audioAdvancing: Boolean
+    /** Сколько звука уже загружено впереди. */
+    val audioBufferedAheadMs: Long
+    /** Трек загружен до конца: канал звуку больше не нужен. */
+    val audioFullyBuffered: Boolean
 }
 
 /** Как создавать видеоплеер и источник клипа (в тестах — поддельные). */
 internal interface ClipEngine {
-    /** Видеоплеер без звука; [audioStarved] — звук сейчас буферизуется, видео пока не качает. */
-    fun createPlayer(audioStarved: () -> Boolean): ExoPlayer
+    /** Видеоплеер без звука; [holdLoading] — сейчас канал нужен звуку, видео не качает. Читается с потока плеера. */
+    fun createPlayer(holdLoading: () -> Boolean): ExoPlayer
     fun mediaSource(stream: ClipStream): MediaSource
 }
 
@@ -43,6 +49,26 @@ internal interface ClipOutput {
 }
 
 internal data class ClipVideoSize(val width: Int, val height: Int, val pixelRatio: Float = 1f)
+
+/** Что не получилось. Живёт до конца процесса, а не экрана: слабый телефон не должен проходить это заново. */
+@Singleton
+class ClipHealth @Inject constructor() {
+    private val broken = HashSet<String>()
+    private val weak = HashSet<String>()
+
+    /** Клип этого трека больше не пробуем; после [MAX_WEAK_TRACKS] треков, не потянутых телефоном, — никакой. */
+    fun blocked(trackId: String) = weak.size >= MAX_WEAK_TRACKS || trackId in weak || trackId in broken
+
+    /** Файл клипа не разбирается. */
+    fun brokenStream(trackId: String) { broken += trackId }
+
+    /** Декодер не справился или теряются кадры. */
+    fun tooHeavy(trackId: String) { weak += trackId }
+
+    companion object {
+        const val MAX_WEAK_TRACKS = 3
+    }
+}
 
 /**
  * Клип играющего трека на фоне: отдельный ExoPlayer только с видеодорожкой. Не связан с MediaSession,
@@ -58,6 +84,7 @@ internal class ClipController(
     private val clock: Clock,
     looper: Looper,
     private val wallClockMs: () -> Long = System::currentTimeMillis,
+    private val health: ClipHealth = ClipHealth(),
 ) {
     private val handler = clock.createHandler(looper, null)
 
@@ -74,6 +101,10 @@ internal class ClipController(
         private set
     private var track: Track? = null
     private var buffering = false
+    /** Канал сейчас нужен звуку: видео не открываем и не догружаем. */
+    @Volatile private var loadingHeld = false
+    /** Остановленные плееры, ждущие освобождения. */
+    private val retired = ArrayList<ExoPlayer>()
     private var released = false
 
     private var resolvedFor: String? = null
@@ -98,8 +129,6 @@ internal class ClipController(
     private var rebuffers = 0
     private val drops = DropWatch()
 
-    /** Декодер не поднялся или телефон не тянет: этот клип до конца процесса не пробуем. */
-    private val disabled = HashSet<String>()
     /** Поток клипа подвёл (сеть, формат): молчим до смены трека или сети. */
     private var failedFor: String? = null
     private var refreshedFor: String? = null
@@ -149,6 +178,7 @@ internal class ClipController(
         released = true
         cancelResolve()
         closePlayer()
+        retired.toList().forEach(::dispose)
         handler.removeCallbacks(tick)
         handler.removeCallbacks(updateSoon)
         output = null
@@ -205,8 +235,11 @@ internal class ClipController(
 
     private fun update() {
         if (released) return
+        // на мобильной сети видео ждёт, пока у звука есть запас; на Wi-Fi — только пока звук не буферизуется
+        loadingHeld = buffering ||
+            (!conditions.wifi && !audio.audioFullyBuffered && audio.audioBufferedAheadMs < MOBILE_AUDIO_RESERVE_MS)
         val t = track
-        if (t == null || !conditions.allowed || t.videoId in disabled || failedFor == t.videoId) {
+        if (t == null || !conditions.allowed || health.blocked(t.videoId) || failedFor == t.videoId) {
             cancelResolve()
             closePlayer()
             return
@@ -230,7 +263,7 @@ internal class ClipController(
         val p = player
         if (p == null) {
             // пока звук ни разу не пошёл, ничего не качаем (восстановленная на паузе очередь)
-            if (target == null || (!advancing && openedFor != id)) return
+            if (target == null || (!advancing && openedFor != id) || loadingHeld) return
             if (expired(s) && refreshedFor != id) { // ссылку берём заново до того, как она откажет; только раз
                 refreshedFor = id
                 forget(id)
@@ -245,24 +278,25 @@ internal class ClipController(
             publish()
             return
         }
+        // Пока загрузку держим, а буфера нет, видео не «играет»: иначе ExoPlayer через 4 с сочтёт, что завис
+        val play = advancing && !(loadingHeld && p.playbackState != Player.STATE_READY)
         if (inGap) {
             inGap = false
             seek(p, target + if (advancing) leadMs else 0L)
-            p.playWhenReady = advancing
+            p.playWhenReady = play
             return
         }
         if (p.playbackState == Player.STATE_ENDED) {
             val end = p.duration
-            if (end > 0 && target < end - ClipSync.SEEK_MS) { // повтор трека или перемотка назад
-                firstFrame = false
-                seek(p, target)
-                p.playWhenReady = advancing
-            } else firstFrame = false
+            if (end > 0 && target < end - ClipSync.SEEK_MS) { // клип по кругу, повтор трека или перемотка назад
+                seek(p, target) // последний кадр остаётся на экране: без мелькания градиента и обложки
+                p.playWhenReady = play
+            } else if (end <= 0 || target > end + ClipSync.SEEK_MS) firstFrame = false // клип кончился раньше песни
             publish()
             return
         }
         if (p.playbackState != Player.STATE_READY) {
-            p.playWhenReady = advancing
+            p.playWhenReady = play
             return
         }
         val now = clock.elapsedRealtime()
@@ -287,7 +321,7 @@ internal class ClipController(
     }
 
     private fun open(id: String, s: ClipStream, target: Long) {
-        val p = engine.createPlayer { buffering }
+        val p = engine.createPlayer { loadingHeld }
         player = p
         playerFor = id
         openedFor = id
@@ -336,8 +370,16 @@ internal class ClipController(
         if (p != null) {
             p.removeListener(listener)
             p.removeAnalyticsListener(analytics)
-            p.release()
+            // stop() не ждёт: декодер и сеть останавливаются на потоке плеера. release() ждёт этот поток и держал бы
+            // главный на десятки мс посреди кроссфейда (шаги громкости), поэтому — когда тот уже свободен.
+            p.stop()
+            retired += p
+            handler.postDelayed({ dispose(p) }, RELEASE_DELAY_MS)
         }
+    }
+
+    private fun dispose(p: ExoPlayer) {
+        if (retired.remove(p)) p.release()
     }
 
     private fun publish() {
@@ -358,9 +400,14 @@ internal class ClipController(
                 seekIssuedAt = null
                 handler.removeCallbacks(updateSoon)
                 handler.post(updateSoon)
-            } else if (playbackState == Player.STATE_BUFFERING && firstFrame && seekIssuedAt == null && now - lastSeekAt > SETTLE_MS) {
-                // сеть не тянет видео: лучше градиент, чем бесконечные остановки и лишний трафик
-                if (++rebuffers >= MAX_REBUFFERS) handler.post { playerFor?.let { failedFor = it }; update() }
+            } else if (playbackState == Player.STATE_BUFFERING) {
+                handler.removeCallbacks(updateSoon)
+                handler.post(updateSoon)
+                // сеть не тянет видео: лучше градиент, чем бесконечные остановки и лишний трафик.
+                // Остановки, пока сами держим загрузку ради звука, не в счёт
+                if (firstFrame && !loadingHeld && seekIssuedAt == null && now - lastSeekAt > SETTLE_MS && ++rebuffers >= MAX_REBUFFERS) {
+                    handler.post { playerFor?.let { failedFor = it }; update() }
+                }
             }
         }
 
@@ -388,8 +435,10 @@ internal class ClipController(
                 refreshedFor = id
                 forget(id)
             }
-            // коды 4xxx — декодер, 3xxx — разбор файла: повторять бессмысленно
-            error.errorCode in 3000..4999 -> disabled += id
+            // коды 3xxx — разбор файла, 4xxx — декодер: повторять бессмысленно. Отобранный системой декодер — не в счёт
+            error.errorCode in 3000..3999 -> health.brokenStream(id)
+            error.errorCode in 4000..4999 && error.errorCode != PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ->
+                health.tooHeavy(id)
             else -> failedFor = id
         }
         update()
@@ -405,7 +454,7 @@ internal class ClipController(
         val now = clock.elapsedRealtime()
         if (!drops.add(now, count, now - lastSeekAt)) return
         Log.w(TAG, "клип выключен для $id: теряются кадры")
-        disabled += id
+        health.tooHeavy(id)
         handler.post(updateSoon)
     }
 
@@ -419,5 +468,8 @@ internal class ClipController(
         private const val SETTLE_MS = 2_000L
         private const val EXPIRY_MARGIN_MS = 60_000L
         const val MAX_REBUFFERS = 4
+        /** Запас звука, при котором на мобильной сети можно качать видео. */
+        const val MOBILE_AUDIO_RESERVE_MS = 10_000L
+        private const val RELEASE_DELAY_MS = 1_000L
     }
 }

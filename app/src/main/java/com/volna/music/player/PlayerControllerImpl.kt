@@ -257,6 +257,9 @@ class PlayerControllerImpl @Inject constructor(
 
     override val audioPositionMs: Long get() = player.currentPosition.coerceAtLeast(0)
     override val audioAdvancing: Boolean get() = player.isPlaying
+    override val audioBufferedAheadMs: Long get() = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0)
+    override val audioFullyBuffered: Boolean
+        get() = player.duration.let { it != C.TIME_UNSET && it > 0 && player.bufferedPosition >= it - 500 }
 
     // ───────────── PlayerController ─────────────
 

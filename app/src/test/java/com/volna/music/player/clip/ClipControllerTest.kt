@@ -29,6 +29,7 @@ import com.volna.music.domain.ClipStream
 import com.volna.music.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,6 +58,8 @@ class ClipControllerTest {
         private var playing = false
 
         override val audioAdvancing: Boolean get() = playing
+        override var audioBufferedAheadMs = 30_000L
+        override var audioFullyBuffered = false
         override val audioPositionMs: Long get() = if (playing) base + clock.elapsedRealtime() - since else base
 
         fun play() { if (!playing) { since = clock.elapsedRealtime(); playing = true } }
@@ -77,19 +80,28 @@ class ClipControllerTest {
     private val players = ArrayList<ExoPlayer>()
     private var videoDurationMs = 200_000L
     private var sourcesMade = 0
+    /** Что контроллер передал в LoadControl видеоплеера. */
+    private var held: () -> Boolean = { false }
+    /** Видео обрывается без конца потока: плеер пустеет и буферизуется, как при остановленной загрузке. */
+    private var videoRunsDryAtMs: Long? = null
+    private val health = ClipHealth()
     private val surface = Surface(SurfaceTexture(1))
 
     private val engine = object : ClipEngine {
-        override fun createPlayer(audioStarved: () -> Boolean): ExoPlayer =
-            TestExoPlayerBuilder(context).setClock(clock).build().also { players += it }
+        override fun createPlayer(holdLoading: () -> Boolean): ExoPlayer {
+            held = holdLoading
+            return TestExoPlayerBuilder(context).setClock(clock).build().also { players += it }
+        }
 
         override fun mediaSource(stream: ClipStream): MediaSource {
             sourcesMade++
             val window = FakeTimeline.TimelineWindowDefinition.Builder()
                 .setSeekable(true).setDurationUs(videoDurationMs * 1000).setWindowPositionInFirstPeriodUs(0).build()
             val frames = FakeMediaPeriod.TrackDataFactory { _, _ ->
-                (0 until videoDurationMs / 100).map { FakeSampleStream.FakeSampleStreamItem.oneByteSample(it * 100_000, C.BUFFER_FLAG_KEY_FRAME) } +
-                    FakeSampleStream.FakeSampleStreamItem.END_OF_STREAM_ITEM
+                val dry = videoRunsDryAtMs
+                val samples = (0 until (dry ?: videoDurationMs) / 100)
+                    .map { FakeSampleStream.FakeSampleStreamItem.oneByteSample(it * 100_000, C.BUFFER_FLAG_KEY_FRAME) }
+                if (dry == null) samples + FakeSampleStream.FakeSampleStreamItem.END_OF_STREAM_ITEM else samples
             }
             val format = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(1280).setHeight(720).build()
             return FakeMediaSource(FakeTimeline(window), DrmSessionManager.DRM_UNSUPPORTED, frames, format)
@@ -98,6 +110,7 @@ class ClipControllerTest {
 
     private val controller = ClipController(
         resolver, audio, engine, CoroutineScope(Dispatchers.Unconfined), clock, Looper.getMainLooper(), wallClockMs = { 1_000_000 },
+        health = health,
     ).also {
         it.attach(object : ClipOutput {
             override fun bind(player: Player) = player.setVideoSurface(surface)
@@ -260,7 +273,9 @@ class ClipControllerTest {
         audio.seek(0)
         controller.onAudio(b, false)
         assertFalse(controller.visible.value)
-        assertTrue("старый плеер освобождён сразу", first.isReleased)
+        assertEquals("старый плеер остановлен сразу", Player.STATE_IDLE, first.playbackState)
+        assertFalse("а освобождается позже, не задерживая кроссфейд", first.isReleased)
+        runUntil { first.isReleased }
         runUntil { controller.visible.value }
         assertNotSame(first, controller.player)
         assertEquals(listOf("a", "b"), resolver.asked)
@@ -287,7 +302,7 @@ class ClipControllerTest {
         startPlaying()
         val first = controller.player!!
         controller.setConditions { it.copy(foreground = false) }
-        assertTrue(first.isReleased)
+        assertEquals(Player.STATE_IDLE, first.playbackState)
         assertNull(controller.player)
         assertFalse(controller.visible.value)
         runFor(5_000)
@@ -306,14 +321,16 @@ class ClipControllerTest {
         val sources = sourcesMade
 
         controller.setConditions { it.copy(screenOn = false) }
-        // сразу, без ожиданий: декодер и загрузка остановлены вместе с плеером
-        assertTrue(first.isReleased)
+        // сразу, без ожиданий: stop() освобождает декодер и отменяет загрузку
+        assertEquals(Player.STATE_IDLE, first.playbackState)
+        assertFalse(first.isLoading)
         assertNull(controller.player)
         assertFalse(controller.visible.value)
         assertFalse(controller.active.value)
         // музыка идёт дальше, а клип ничего не ищет и не качает, даже когда песня сменилась
         val atOff = audio.audioPositionMs
         runFor(30_000)
+        assertTrue("и сам плеер освобождён", first.isReleased)
         controller.onAudio(a, true)
         controller.onAudio(a, false)
         controller.onAudio(b, false)
@@ -365,7 +382,7 @@ class ClipControllerTest {
         for (change in changes) {
             controller.setConditions(change)
             assertNull(controller.player)
-            assertTrue(players.last().isReleased)
+            assertEquals(Player.STATE_IDLE, players.last().playbackState)
             allow()
             runUntil { controller.visible.value }
         }
@@ -384,6 +401,7 @@ class ClipControllerTest {
         val field = ClipController::class.java.getDeclaredField("listener").apply { isAccessible = true }
         (field.get(controller) as Player.Listener).onPlayerError(error)
         runUntil { p.isReleased }
+        assertNotSame(p, controller.player)
     }
 
     @Test fun `expired link is refreshed once`() {
@@ -435,6 +453,104 @@ class ClipControllerTest {
         runFor(1_000)
         assertNull(controller.player)
         assertFalse(controller.visible.value)
+    }
+
+    @Test fun `after three tracks the phone could not handle there are no more clips`() {
+        startPlaying()
+        val tracks = listOf(a, b, Track("c", "C"), Track("d", "D"))
+        for ((i, t) in tracks.take(3).withIndex()) {
+            audio.seek(0)
+            controller.onAudio(t, false)
+            runUntil { controller.visible.value }
+            if (i == 1) {
+                fail(androidx.media3.exoplayer.ExoPlaybackException.createForUnexpected(RuntimeException(), PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+            } else {
+                runFor(5_000)
+                controller.onDroppedFrames(200)
+                runFor(1_000)
+            }
+            assertNull(controller.player)
+        }
+        val asked = resolver.asked.size
+        audio.seek(0)
+        controller.onAudio(tracks[3], false)
+        runFor(5_000)
+        assertNull("четвёртый трек уже не пробуем", controller.player)
+        assertEquals("и не ищем", asked, resolver.asked.size)
+        // до конца процесса: новый экран с тем же ClipHealth тоже без клипа
+        assertTrue(health.blocked("e"))
+    }
+
+    @Test fun `errors that are not the phone's fault do not count`() {
+        health.brokenStream("x")
+        health.brokenStream("y")
+        health.brokenStream("z")
+        assertFalse(health.blocked("a"))
+        startPlaying()
+        fail(androidx.media3.exoplayer.ExoPlaybackException.createForUnexpected(RuntimeException(), PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED))
+        assertFalse(health.blocked("b"))
+    }
+
+    private fun onMobile() = controller.setConditions {
+        ClipConditions(ClipMode.ALWAYS, online = true, wifi = false, foreground = true, surfaceVisible = true)
+    }
+
+    @Test fun `on mobile data the video starts only when the sound has a reserve`() {
+        onMobile()
+        audio.audioBufferedAheadMs = 4_000
+        audio.play()
+        controller.onAudio(a, false)
+        runFor(5_000)
+        assertNull("запаса звука мало — видео не открываем", controller.player)
+        assertEquals(0, sourcesMade)
+        audio.audioBufferedAheadMs = 12_000
+        runUntil { controller.visible.value }
+
+        // запас кончается — загрузка видео встаёт, восстановился — идёт дальше
+        assertFalse(held())
+        audio.audioBufferedAheadMs = 6_000
+        runFor(1_000)
+        assertTrue(held())
+        audio.audioFullyBuffered = true // хвост песни: всё уже загружено
+        runFor(1_000)
+        assertFalse(held())
+    }
+
+    @Test fun `on Wi-Fi only a buffering sound holds the video`() {
+        audio.audioBufferedAheadMs = 0
+        startPlaying()
+        assertFalse(held())
+        controller.onAudio(a, true)
+        assertTrue(held())
+        controller.onAudio(a, false)
+        assertFalse(held())
+    }
+
+    @Test fun `an empty buffer while loading is held does not break the clip`() {
+        videoRunsDryAtMs = 8_000
+        onMobile()
+        audio.play()
+        controller.onAudio(a, false)
+        runUntil { controller.visible.value }
+        val p = controller.player!!
+        audio.audioBufferedAheadMs = 2_000
+        runUntil { p.playbackState == Player.STATE_BUFFERING }
+        runFor(20_000)
+        assertNull("ошибки «завис» нет: ${p.playerError}", p.playerError)
+        assertTrue(controller.player === p)
+        assertFalse(p.playWhenReady)
+    }
+
+    @Test fun `a looping clip keeps the frame between rounds`() {
+        videoDurationMs = 20_000
+        resolver.answer = { t -> stream(t.videoId, (0..3L).map { ClipSegment(it * 20_800, 0, 20_800) }) }
+        startPlaying()
+        val seen = ArrayList<Boolean>()
+        val watch = CoroutineScope(Dispatchers.Unconfined).launch { controller.visible.collect { seen += it } }
+        runUntil(120_000) { audio.audioPositionMs > 50_000 }
+        watch.cancel()
+        assertEquals("ни одного провала в градиент за два круга", listOf(true), seen)
+        assertTrue("клип идёт с начала круга: ${controller.player!!.currentPosition}", controller.player!!.currentPosition < 15_000)
     }
 
     @Test fun `search error is silent and not repeated until the track is played again`() {

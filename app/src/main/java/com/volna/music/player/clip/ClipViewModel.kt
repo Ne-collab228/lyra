@@ -35,10 +35,12 @@ class ClipViewModel @Inject constructor(
     player: PlayerController,
     settings: SettingsRepository,
     network: NetworkMonitor,
+    health: ClipHealth,
 ) : ViewModel() {
 
     internal val controller = ClipController(
         resolver, player.asClipAudio(), ExoClipEngine(context, http), viewModelScope, Clock.DEFAULT, Looper.getMainLooper(),
+        health = health,
     )
 
     private val power = context.getSystemService(PowerManager::class.java)
@@ -97,4 +99,6 @@ internal fun watchScreen(context: Context, onChange: (Boolean) -> Unit): () -> U
 private fun PlayerController.asClipAudio(): ClipAudio = this as? ClipAudio ?: object : ClipAudio {
     override val audioPositionMs: Long get() = state.value.positionMs
     override val audioAdvancing: Boolean get() = state.value.isPlaying && !state.value.isBuffering
+    override val audioBufferedAheadMs: Long get() = state.value.let { it.bufferedMs - it.positionMs }.coerceAtLeast(0)
+    override val audioFullyBuffered: Boolean get() = state.value.let { it.durationMs > 0 && it.bufferedMs >= it.durationMs - 500 }
 }
