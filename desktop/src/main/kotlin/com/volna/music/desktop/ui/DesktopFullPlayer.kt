@@ -1,5 +1,10 @@
 package com.volna.music.desktop.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,12 +20,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material3.DropdownMenu
@@ -37,12 +44,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.volna.music.domain.RepeatMode
+import com.volna.music.desktop.clip.ClipSurface
+import com.volna.music.ui.screens.player.LyricsUi
+import com.volna.music.ui.screens.player.PlayerUi
+import com.volna.music.ui.theme.Motion
+import kotlinx.coroutines.delay
 import com.volna.music.ui.components.AuraBackground
 import com.volna.music.ui.components.Cover
 import com.volna.music.ui.components.LikeButton
@@ -64,99 +78,124 @@ import com.volna.music.domain.ThemeMode
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
 
-/** Полный плеер для широкого окна: слева обложка и управление, справа переключаемые «Очередь» и «Текст». */
+/** Панель поверх клипа в чистом виде плеера. */
+enum class PlayerPanel(val title: String) { Queue("Очередь"), Lyrics("Текст") }
+
+/** Сколько чистый вид ждёт клип следующего трека. */
+internal const val CLEAN_HOLD_MS = 4_000L
+
+/** Длительность перехода между обычным плеером и чистым видом. */
+internal const val CLEAN_FADE_MS = 600
+
+/**
+ * Чистый вид развёрнутого плеера: идёт клип, и кроме меню слева и панели снизу на экране только он. Пропал клип —
+ * обычный плеер возвращается сразу; сменился трек и клип ещё ищется — вид держится не дольше [CLEAN_HOLD_MS].
+ * В светлой теме плеер не меняется.
+ */
 @Composable
-fun DesktopFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel = hiltViewModel()) {
+internal fun rememberCleanView(surface: ClipSurface, playerOpen: Boolean, dark: Boolean): Boolean {
+    val visible = surface.visible
+    val searching = surface.searching
+    var held by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, searching) {
+        if (visible) held = true
+        else {
+            if (searching && held) delay(CLEAN_HOLD_MS)
+            held = false
+        }
+    }
+    return dark && playerOpen && (visible || (held && searching))
+}
+
+/**
+ * Полный плеер для широкого окна: слева обложка и управление, справа переключаемые «Очередь» и «Текст». В чистом виде
+ * ([clean]) всё это убрано, поверх клипа открывается только панель [panel].
+ */
+@Composable
+fun DesktopFullPlayer(
+    onCollapse: () -> Unit, vm: PlayerViewModel = hiltViewModel(),
+    clean: Boolean = false, panel: PlayerPanel? = null, onClosePanel: () -> Unit = {},
+) {
     // Фон плеера тёмный во всех темах (как на телефоне), поэтому в светлой теме содержимое берёт тёмную схему.
-    if (MaterialTheme.volna.isDark) DarkFullPlayer(onCollapse, vm)
+    if (MaterialTheme.volna.isDark) DarkFullPlayer(onCollapse, vm, clean, panel, onClosePanel)
     else VolnaTheme(ThemeMode.AURA) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { DarkFullPlayer(onCollapse, vm) }
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { DarkFullPlayer(onCollapse, vm, false, null, onClosePanel) }
     }
 }
 
 @Composable
-private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel) {
+private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel, clean: Boolean, panel: PlayerPanel?, onClosePanel: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val container = LocalDesktopContainer.current
     var tab by remember { mutableStateOf(0) }
     var sleep by remember { mutableStateOf(false) }
-    var outputMenu by remember { mutableStateOf(false) }
-    var outputs by remember { mutableStateOf<List<com.volna.music.desktop.audio.OutputDevice>>(emptyList()) }
     val track = ui.track
     // длительность входит в ключ: тайминги LRCLIB сверяются с тем, что реально играет
-    LaunchedEffect(track?.videoId, tab, ui.durationMs > 0) { if (tab == 1) vm.loadLyrics() }
-    LaunchedEffect(outputMenu) { if (outputMenu) outputs = runCatching { container.audio.outputs() }.getOrDefault(emptyList()) }
+    val lyricsOpen = if (clean) panel == PlayerPanel.Lyrics else tab == 1
+    LaunchedEffect(track?.videoId, lyricsOpen, ui.durationMs > 0) { if (lyricsOpen) vm.loadLyrics() }
+    val cleanAmount = animateFloatAsState(if (clean) 1f else 0f, tween(CLEAN_FADE_MS), label = "clean")
 
     val palette = rememberCoverPalette(track?.thumbnailUrl, track?.title ?: "lyra")
     val auraColors = listOf(palette.dominant.aura(), palette.vibrant.aura(), palette.dominant.aura(0.26f, 0.5f))
     AuraBackground(auraColors, soft = true, modifier = Modifier.fillMaxSize()) {
-      ClipBackdrop(container.clips.surface, ClipShadePlayer, Modifier.fillMaxSize())
+      ClipBackdrop(container.clips.surface, ClipShadePlayer, Modifier.fillMaxSize(), clean = { cleanAmount.value }, fit = true)
       androidx.compose.runtime.CompositionLocalProvider(com.volna.music.ui.screens.player.LocalQueueStyle provides com.volna.music.ui.screens.player.QueueStyle(androidx.compose.ui.graphics.Color.Transparent, true)) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth >= 900.dp
-            Row(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-                // левая колонка
-                Column(Modifier.weight(if (wide) 1f else 1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TipButton("Свернуть (Esc)", onCollapse) { Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть плеер") }
-                    }
-                    Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Cover(track?.thumbnailUrl, track?.videoId ?: "lyra", Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true).widthIn(max = 640.dp), RoundedCornerShape(24.dp))
-                    }
-                    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(track?.title ?: "Ничего не играет", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    track?.artistsText ?: "", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable(enabled = track != null) { onCollapse(); vm.openArtists() },
-                                )
-                            }
-                            if (track != null) {
-                                TipButton("Не нравится", vm::dislike) {
-                                    Icon(if (ui.like == com.volna.music.domain.model.LikeStatus.DISLIKE) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDownOffAlt, null, Modifier.size(28.dp),
-                                        tint = if (ui.like == com.volna.music.domain.model.LikeStatus.DISLIKE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                                }
-                                LikeButton(liked = ui.like.isLiked(), onClick = vm::toggleLike, size = 52.dp, iconSize = 30.dp)
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        ui.streamTech?.label()?.let {
-                            Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(8.dp))
-                        }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box {
-                                InfoChip(ui.audioOutput.icon, ui.audioOutput?.name ?: "Устройство вывода") { outputMenu = true }
-                                DropdownMenu(expanded = outputMenu, onDismissRequest = { outputMenu = false }) {
-                                    DropdownMenuItem(text = { Text("Как в Windows (по умолчанию)") }, onClick = { outputMenu = false; selectOutput(container, null) })
-                                    outputs.forEach { o -> DropdownMenuItem(text = { Text(o.name) }, onClick = { outputMenu = false; selectOutput(container, o.id) }) }
-                                }
-                            }
-                            val sleepOn = ui.sleepRemainingMs != null || ui.sleepEndOfTrack
-                            InfoChip(
-                                Icons.Rounded.Bedtime,
-                                if (sleepOn) (ui.sleepRemainingMs?.let { "Сон · ${formatDuration(it)}" } ?: "Сон · до конца трека") else "Таймер сна",
-                                active = sleepOn,
-                            ) { sleep = true }
-                        }
-                    }
-                }
-                // правая колонка: очередь / текст
-                Column(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        com.volna.music.ui.components.PillChip("Очередь", tab == 0, { tab = 0 }, height = 40.dp)
-                        com.volna.music.ui.components.PillChip("Текст", tab == 1, { tab = 1 }, height = 40.dp)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        if (tab == 0) QueueSheetContent(ui, vm::playQueueItem, vm::removeFromQueue, vm::moveInQueue, vm::shake, Modifier.fillMaxSize())
-                        else LyricsSheetContent(ui, lyrics, vm::seekTo, { vm.loadLyrics(force = true) }, Modifier.fillMaxSize())
-                    }
-                }
-            }
+        // погасшее содержимое не остаётся в композиции: его не нажать и фокус на нём не стоит
+        if (!clean || cleanAmount.value < 1f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - cleanAmount.value }) {
+          BoxWithConstraints(Modifier.fillMaxSize()) {
+              Row(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                  // левая колонка
+                  Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                          TipButton("Свернуть (Esc)", onCollapse) { Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть плеер") }
+                      }
+                      Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                          Cover(track?.thumbnailUrl, track?.videoId ?: "lyra", Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true).widthIn(max = 640.dp), RoundedCornerShape(24.dp))
+                      }
+                      Column(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Column(Modifier.weight(1f)) {
+                                  Text(track?.title ?: "Ничего не играет", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                  Text(
+                                      track?.artistsText ?: "", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                      modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable(enabled = track != null) { onCollapse(); vm.openArtists() },
+                                  )
+                              }
+                              if (track != null) {
+                                  DislikeButton(ui, vm::dislike)
+                                  LikeButton(liked = ui.like.isLiked(), onClick = vm::toggleLike, size = 52.dp, iconSize = 30.dp)
+                              }
+                          }
+                          Spacer(Modifier.height(12.dp))
+                          ui.streamTech?.label()?.let {
+                              Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                              Spacer(Modifier.height(8.dp))
+                          }
+                          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              OutputChip(ui)
+                              SleepChip(ui) { sleep = true }
+                          }
+                      }
+                  }
+                  // правая колонка: очередь / текст
+                  Column(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp)) {
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          com.volna.music.ui.components.PillChip("Очередь", tab == 0, { tab = 0 }, height = 40.dp)
+                          com.volna.music.ui.components.PillChip("Текст", tab == 1, { tab = 1 }, height = 40.dp)
+                      }
+                      Spacer(Modifier.height(8.dp))
+                      Box(Modifier.weight(1f).fillMaxWidth()) {
+                          if (tab == 0) QueueSheetContent(ui, vm::playQueueItem, vm::removeFromQueue, vm::moveInQueue, vm::shake, Modifier.fillMaxSize())
+                          else LyricsSheetContent(ui, lyrics, vm::seekTo, { vm.loadLyrics(force = true) }, Modifier.fillMaxSize())
+                      }
+                  }
+              }
+          }
+          // пока гаснет, мышь до кнопок уже не доходит
+          if (clean) Box(Modifier.fillMaxSize().pointerInput(Unit) {})
         }
+        CleanPanel(panel.takeIf { clean }, ui, vm, lyrics, onClosePanel) { sleep = true }
       }
     }
     if (sleep) {
@@ -165,6 +204,82 @@ private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel) {
             onStart = { vm.startSleep(it); sleep = false }, onEndOfTrack = { vm.startSleepEndOfTrack(); sleep = false },
             onCancelTimer = { vm.cancelSleep(); sleep = false }, onDismiss = { sleep = false },
         )
+    }
+}
+
+@Composable
+private fun OutputChip(ui: PlayerUi, modifier: Modifier = Modifier) {
+    val container = LocalDesktopContainer.current
+    var menu by remember { mutableStateOf(false) }
+    var outputs by remember { mutableStateOf<List<com.volna.music.desktop.audio.OutputDevice>>(emptyList()) }
+    LaunchedEffect(menu) { if (menu) outputs = runCatching { container.audio.outputs() }.getOrDefault(emptyList()) }
+    Box(modifier) {
+        InfoChip(ui.audioOutput.icon, ui.audioOutput?.name ?: "Устройство вывода") { menu = true }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Как в Windows (по умолчанию)") }, onClick = { menu = false; selectOutput(container, null) })
+            outputs.forEach { o -> DropdownMenuItem(text = { Text(o.name) }, onClick = { menu = false; selectOutput(container, o.id) }) }
+        }
+    }
+}
+
+@Composable
+private fun SleepChip(ui: PlayerUi, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val on = ui.sleepRemainingMs != null || ui.sleepEndOfTrack
+    Box(modifier) {
+        InfoChip(
+            Icons.Rounded.Bedtime,
+            if (on) (ui.sleepRemainingMs?.let { "Сон · ${formatDuration(it)}" } ?: "Сон · до конца трека") else "Таймер сна",
+            active = on, onClick = onClick,
+        )
+    }
+}
+
+@Composable
+private fun DislikeButton(ui: PlayerUi, onClick: () -> Unit) {
+    val disliked = ui.like == com.volna.music.domain.model.LikeStatus.DISLIKE
+    TipButton("Не нравится", onClick) {
+        Icon(
+            if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDownOffAlt, "Не нравится", Modifier.size(28.dp),
+            tint = if (disliked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+/** Панель «Очередь» или «Текст» справа поверх клипа; сверху то, что в обычном плеере стоит под обложкой. */
+@Composable
+private fun CleanPanel(
+    panel: PlayerPanel?, ui: PlayerUi, vm: PlayerViewModel, lyrics: LyricsUi,
+    onClose: () -> Unit, onSleep: () -> Unit,
+) {
+    var last by remember { mutableStateOf(panel ?: PlayerPanel.Queue) }
+    if (panel != null) last = panel
+    BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.CenterEnd) {
+        val width = minOf(420.dp, maxWidth)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = panel != null,
+            enter = fadeIn(tween(Motion.Short)) + slideInHorizontally(tween(Motion.Medium, easing = Motion.Emphasized)) { it / 4 },
+            exit = fadeOut(tween(Motion.Fast)),
+        ) {
+            Column(
+                Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.92f))
+                    .pointerInput(Unit) {}.padding(top = 8.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutputChip(ui, Modifier.weight(1f, fill = false))
+                        SleepChip(ui, onClick = onSleep)
+                    }
+                    Row {
+                        if (ui.track != null) DislikeButton(ui, vm::dislike)
+                        TipButton("Закрыть (Esc)", onClose) { Icon(Icons.Rounded.Close, "Закрыть панель") }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (last == PlayerPanel.Queue) QueueSheetContent(ui, vm::playQueueItem, vm::removeFromQueue, vm::moveInQueue, vm::shake, Modifier.fillMaxSize())
+                    else LyricsSheetContent(ui, lyrics, vm::seekTo, { vm.loadLyrics(force = true) }, Modifier.fillMaxSize())
+                }
+            }
+        }
     }
 }
 

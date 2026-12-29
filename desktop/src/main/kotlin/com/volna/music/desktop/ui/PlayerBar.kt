@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -58,7 +61,11 @@ import com.volna.music.ui.screens.player.SeekBar
 
 /** Нижняя панель плеера: трек слева, управление и перемотка по центру, громкость справа. */
 @Composable
-fun PlayerBar(vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Unit, modifier: Modifier = Modifier) {
+fun PlayerBar(
+    vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Unit, modifier: Modifier = Modifier,
+    /** Плеер в чистом виде: кнопки «Очередь» и «Текст» открывают панель поверх клипа. */
+    panelButtons: Boolean = false, panel: PlayerPanel? = null, onPanel: (PlayerPanel) -> Unit = {},
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val controller = LocalServiceRegistry.current.get<DesktopPlayerController>()
     val volume by controller.volume.collectAsStateWithLifecycle()
@@ -124,16 +131,44 @@ fun PlayerBar(vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Un
             }
         }
         // громкость и полный плеер
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            var lastVolume by remember { mutableStateOf(0.8f) }
-            TipButton("Выключить звук", onClick = { if (volume > 0f) { lastVolume = volume; controller.setVolume(0f) } else controller.setVolume(lastVolume) }) {
-                Icon(if (volume <= 0f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Громкость", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            VolumeSlider(volume, controller::setVolume, Modifier.width(110.dp))
-            TipButton(if (playerOpen) "Свернуть плеер" else "Открыть плеер", onClick = onTogglePlayer, enabled = track != null) {
-                Icon(if (playerOpen) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp, if (playerOpen) "Свернуть плеер" else "Открыть плеер")
+        BoxWithConstraints(Modifier.weight(1f)) {
+            // в узком окне подписи прячутся, кнопки остаются, ползунок становится короче
+            val labels = maxWidth >= 420.dp
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                if (panelButtons) {
+                    PanelButton(PlayerPanel.Queue, Icons.Rounded.QueueMusic, panel, labels, onPanel)
+                    PanelButton(PlayerPanel.Lyrics, Icons.Rounded.Lyrics, panel, labels, onPanel)
+                }
+                var lastVolume by remember { mutableStateOf(0.8f) }
+                TipButton("Выключить звук", onClick = { if (volume > 0f) { lastVolume = volume; controller.setVolume(0f) } else controller.setVolume(lastVolume) }) {
+                    Icon(if (volume <= 0f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Громкость", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                VolumeSlider(volume, controller::setVolume, Modifier.weight(1f, fill = false).width(110.dp))
+                TipButton(if (playerOpen) "Свернуть плеер" else "Открыть плеер", onClick = onTogglePlayer, enabled = track != null) {
+                    Icon(if (playerOpen) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp, if (playerOpen) "Свернуть плеер" else "Открыть плеер")
+                }
             }
         }
     }
 }
 
+@Composable
+private fun PanelButton(
+    target: PlayerPanel, icon: androidx.compose.ui.graphics.vector.ImageVector, open: PlayerPanel?, label: Boolean, onClick: (PlayerPanel) -> Unit,
+) {
+    val selected = open == target
+    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Tip(if (selected) "${target.title}: закрыть (Esc)" else target.title) {
+        Row(
+            Modifier.height(40.dp).clip(CircleShape).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                .clickable { onClick(target) }.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, target.title, Modifier.size(22.dp), tint = color)
+            if (label) {
+                Spacer(Modifier.width(6.dp))
+                Text(target.title, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+            }
+        }
+    }
+}

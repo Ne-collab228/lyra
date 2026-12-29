@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -250,6 +251,16 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     // «Назад»: Esc / Alt+←. Порядок регистрации важен: последний включённый обрабатывает первым.
     androidx.activity.compose.BackHandler(enabled = nav.canGoBack()) { nav.back() }
     androidx.activity.compose.BackHandler(enabled = playerOpen) { playerOpen = false }
+    // чистый вид плеера с клипом: панель «Очередь»/«Текст» помнится, пока плеер развёрнут; Esc сначала закрывает её
+    val clipSurface = LocalDesktopContainer.current.clips.surface
+    val clean = rememberCleanView(clipSurface, playerOpen, MaterialTheme.volna.isDark)
+    var panel by remember { mutableStateOf<PlayerPanel?>(null) }
+    LaunchedEffect(playerOpen) { if (!playerOpen) panel = null }
+    androidx.activity.compose.BackHandler(enabled = clean && panel != null) { panel = null }
+    val cleanAmount = animateFloatAsState(if (clean) 1f else 0f, tween(CLEAN_FADE_MS), label = "cleanRoot")
+    // уезжающий при сворачивании плеер остаётся в том виде, в каком был
+    var overlayClean by remember { mutableStateOf(false) }
+    if (playerOpen) overlayClean = clean
 
     val desktopPlayer = LocalServiceRegistry.current.get<com.volna.music.desktop.player.DesktopPlayerController>()
     androidx.compose.runtime.DisposableEffect(nav, playerVm) {
@@ -324,7 +335,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
             Box(Modifier.fillMaxSize()) {
                 if (isDark) {
                     AuraBackground(auraColors, Modifier.fillMaxSize())
-                    ClipBackdrop(clips.surface, ClipShadeMain, Modifier.fillMaxSize())
+                    ClipBackdrop(clips.surface, ClipShadeMain, Modifier.fillMaxSize(), clean = { cleanAmount.value })
                 }
                 run {
                     Column(Modifier.fillMaxSize()) {
@@ -346,14 +357,20 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                                 }
                                 PlayerOverlay(playerOpen) {
                                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                                        DesktopFullPlayer(onCollapse = { playerOpen = false }, vm = playerVm)
+                                        DesktopFullPlayer(
+                                            onCollapse = { playerOpen = false }, vm = playerVm,
+                                            clean = if (playerOpen) clean else overlayClean, panel = panel, onClosePanel = { panel = null },
+                                        )
                                     }
                                 }
                             }
                         }
                         if (chromeVisible) {
                             if (!online) OfflineBanner()
-                            PlayerBar(playerVm, playerOpen, onTogglePlayer = { playerOpen = !playerOpen })
+                            PlayerBar(
+                                playerVm, playerOpen, onTogglePlayer = { playerOpen = !playerOpen },
+                                panelButtons = clean, panel = panel, onPanel = { panel = if (panel == it) null else it },
+                            )
                         }
                     }
                 }

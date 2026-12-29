@@ -1,0 +1,295 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
+package com.volna.music.desktop
+
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import com.volna.music.desktop.debug.DemoMode
+import com.volna.music.desktop.debug.DemoMusic
+import com.volna.music.desktop.di.AppContainer
+import com.volna.music.desktop.ui.BackDispatcher
+import com.volna.music.desktop.ui.CLEAN_HOLD_MS
+import com.volna.music.desktop.ui.LyraRoot
+import com.volna.music.desktop.ui.cleanPlace
+import com.volna.music.domain.ClipResolver
+import com.volna.music.domain.ClipStream
+import com.volna.music.domain.model.Track
+import com.volna.music.domain.QueueSource
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Font
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.FontStyle
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Surface
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import javax.swing.SwingUtilities
+
+/**
+ * Развёрнутый плеер с клипом: всё, кроме меню слева и панели снизу, убрано; «Очередь» и «Текст» открываются панелью.
+ * Окна нет, кадры клипа подставляются прямо в поверхность; снимки ложатся в build/frames/clean-player.
+ */
+class CleanPlayerTest {
+    private var scene: ImageComposeScene? = null
+    private var frame = 0L
+    private var time = 0L
+    /** Верх нижней панели в пикселях (окно 1600×1000, плотность 1,25). */
+    private val barTop = 1000 - 92 * 1.25f
+
+    private fun ui(block: () -> Unit) = SwingUtilities.invokeAndWait(block)
+    private fun frames(n: Int = 40) = repeat(n) {
+        ui { frame += 50_000_000L; scene!!.render(frame) }
+        Thread.sleep(10)
+    }
+    private fun shot(name: String) = ui {
+        frame += 50_000_000L
+        val png = scene!!.render(frame).encodeToData(EncodedImageFormat.PNG)!!.bytes
+        File("build/frames/clean-player").apply { mkdirs() }.resolve("$name.png").writeBytes(png)
+    }
+
+    /** Все подписи на экране (тексты и описания значков) с их местами. */
+    private fun labels(): List<Pair<String, Rect>> {
+        val found = ArrayList<Pair<String, Rect>>()
+        fun walk(n: SemanticsNode) {
+            val texts = n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
+            val descriptions = n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            (texts + descriptions).forEach { found += it to n.boundsInRoot }
+            n.children.forEach(::walk)
+        }
+        ui { scene!!.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) } }
+        return found
+    }
+    private fun has(label: String) = labels().any { it.first == label }
+    private fun bounds(label: String): Rect = labels().first { it.first == label }.second
+
+    private fun click(at: Offset) {
+        for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
+            time += 20
+            ui { scene!!.sendPointerEvent(type, at, timeMillis = time, button = PointerButton.Primary) }
+            frames(2)
+        }
+    }
+    private fun click(label: String) {
+        click(bounds(label).center)
+        // мышь уводится в угол, чтобы подсказка кнопки не осталась на экране
+        ui { scene!!.sendPointerEvent(PointerEventType.Move, Offset(1f, 1f), timeMillis = 20.let { time += it; time }) }
+        frames(20)
+    }
+
+    /** Кадр «клипа»: фон, «лицо» посередине и надписи у краёв, по которым видно обрезку. */
+    private fun picture(background: Int, ink: Int): Image {
+        val surface = Surface.makeRasterN32Premul(1280, 720)
+        val c = surface.canvas
+        c.clear(background)
+        val paint = Paint().apply { color = ink }
+        c.drawCircle(640f, 330f, 150f, paint)
+        val font = Font(FontMgr.default.matchFamilyStyle("Arial", FontStyle.BOLD), 52f)
+        c.drawString("ЛЕВЫЙ ВЕРХ", 16f, 60f, font, paint)
+        c.drawString("ПРАВЫЙ ВЕРХ", 870f, 60f, font, paint)
+        c.drawString("НАДПИСЬ В КЛИПЕ ПОД ГЕРОЕМ", 230f, 640f, font, paint)
+        c.drawString("НИЗ", 16f, 704f, font, paint)
+        return surface.makeImageSnapshot().also { surface.close() }
+    }
+
+    private class Stage(val container: AppContainer, val back: BackDispatcher) {
+        val source = Any()
+        val surface get() = container.clips.surface
+    }
+
+    private fun Stage.clip(light: Boolean = false) {
+        surface.begin(source)
+        surface.publish(
+            source,
+            if (light) picture(0xFFF4F1EA.toInt(), 0xFF26333F.toInt()) else picture(0xFF10141C.toInt(), 0xFF5B86B0.toInt()),
+            if (light) 1f else 0.1f,
+        )
+        frames(40)
+    }
+
+    private fun stage(width: Int, height: Int, density: Float, block: Stage.() -> Unit) {
+        System.setProperty("lyra.demo", "guest")
+        System.setProperty("lyra.audio", "null")
+        val container = AppContainer()
+        // свой файл настроек: общий может быть ещё занят контейнером другого теста
+        val prefs = File.createTempFile("clean", ".preferences_pb").apply { delete(); deleteOnExit() }
+        container.registry.bind<DataStore<Preferences>> { PreferenceDataStoreFactory.create { prefs } }
+        try {
+            DemoMode.install(container)
+            container.registry.bind<ClipResolver> {
+                object : ClipResolver {
+                    override suspend fun clip(track: Track): ClipStream? = null
+                    override fun invalidate(trackId: String) {}
+                }
+            }
+            // настоящий поиск клипа выключен: кадрами управляет проверка
+            container.clips.setEnabled(false)
+            val back = BackDispatcher()
+            ui { scene = ImageComposeScene(width, height, Density(density)) { LyraRoot(container, back) } }
+            frames(20)
+            container.player.playQueue(DemoMusic().allTracks.take(8), 0, QueueSource.Other)
+            var waited = 0
+            while (!has("Открыть плеер") || container.player.state.value.current == null) { check(waited++ < 100); frames(5) }
+            frames(40)
+            click("Открыть плеер")
+            Stage(container, back).block()
+        } finally {
+            ui { scene?.close(); scene = null }
+            container.close()
+        }
+    }
+
+    /** Содержимое обычного плеера на экране, а кнопок панели внизу нет. */
+    private fun assertNormal(why: String) {
+        for (label in listOf("Таймер сна", "Не нравится")) assertTrue("$why: нет «$label»", has(label))
+        assertFalse("$why: кнопка панели в обычном виде", labels().any { it.first == "Очередь" && it.second.center.y > barTop })
+        assertEquals("$why: нет «свернуть» в плеере", 2, labels().count { it.first == "Свернуть плеер" })
+    }
+
+    private fun assertClean(why: String) {
+        assertEquals("$why: «свернуть» только в панели снизу", 1, labels().count { it.first == "Свернуть плеер" })
+        for (label in listOf("Таймер сна", "Не нравится")) assertFalse("$why: осталось «$label»", has(label))
+        assertTrue("$why: нет кнопок панели", has("Очередь") && has("Текст"))
+        assertTrue("$why: нет меню", has("Моя волна"))
+        assertTrue("$why: нет панели плеера", has("Свернуть плеер"))
+    }
+
+    @Test(timeout = 180_000) fun contentHidesAndPanelsWork() = stage(1600, 1000, 1.25f) {
+        assertNormal("без клипа")
+        shot("normal-without-clip")
+        clip(light = true)
+        assertClean("клип идёт")
+        shot("clean-light")
+        clip()
+        shot("clean-dark")
+
+        // щелчки по всей области над панелью и правее меню ничего не нажимают
+        val before = container.player.state.value
+        for (y in 20..860 step 40) for (x in 310..1580 step 70) {
+            ui {
+                val at = Offset(x.toFloat(), y.toFloat())
+                for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
+                    time += 20
+                    scene!!.sendPointerEvent(type, at, timeMillis = time, button = PointerButton.Primary)
+                }
+            }
+        }
+        frames(30)
+        val after = container.player.state.value
+        assertEquals(before.current, after.current)
+        assertEquals(before.isPlaying, after.isPlaying)
+        assertClean("после щелчков по клипу")
+
+        click("Очередь")
+        assertTrue(has("Закрыть панель"))
+        assertTrue("нет списка очереди", labels().any { it.first.startsWith("Очередь · ") })
+        for (label in listOf("Таймер сна", "Не нравится")) assertTrue("нет «$label» в панели", has(label))
+        shot("clean-queue")
+        click("Текст")
+        assertTrue(has("Закрыть панель"))
+        assertFalse(labels().any { it.first.startsWith("Очередь · ") })
+        frames(60)
+        shot("clean-lyrics")
+        click("Текст")
+        assertFalse("повторное нажатие закрывает", has("Закрыть панель"))
+
+        // панель помнится, пока плеер развёрнут: клип пропал и вернулся
+        click("Очередь")
+        ui { surface.hide() }
+        frames(40)
+        assertFalse(has("Закрыть панель"))
+        assertNormal("клип пропал")
+        clip()
+        assertTrue("панель не вернулась", has("Закрыть панель"))
+
+        // Esc: сначала панель, потом плеер
+        ui { back.dispatch() }
+        frames(30)
+        assertFalse(has("Закрыть панель"))
+        assertClean("первый Esc")
+        ui { back.dispatch() }
+        frames(30)
+        assertTrue("второй Esc не свернул плеер", has("Открыть плеер"))
+
+        // после сворачивания панель не помнится
+        click("Открыть плеер")
+        assertClean("развёрнут снова")
+        assertFalse(has("Закрыть панель"))
+
+        // без клипа Esc сразу сворачивает
+        click("Очередь")
+        ui { surface.hide() }
+        frames(30)
+        ui { back.dispatch() }
+        frames(30)
+        assertTrue(has("Открыть плеер"))
+    }
+
+    @Test(timeout = 180_000) fun nextTrackDoesNotFlashNormalPlayer() = stage(1600, 1000, 1.25f) {
+        clip()
+        ui { surface.hide(searching = true) }
+        frames(12)
+        assertClean("клип следующего трека ищется")
+        clip()
+        assertClean("клип следующего трека пошёл")
+
+        // клипа так и нет: вид возвращается по отказу поиска
+        ui { surface.hide(searching = true) }
+        frames(30)
+        ui { surface.giveUp() }
+        frames(30)
+        assertNormal("клипа нет")
+
+        // и не позже чем через несколько секунд, если поиск молчит
+        clip()
+        ui { surface.hide(searching = true) }
+        val since = System.currentTimeMillis()
+        frames(10)
+        assertClean("поиск только начался")
+        while (!has("Таймер сна")) { check(System.currentTimeMillis() - since < CLEAN_HOLD_MS + 3_000) { "чистый вид завис" }; frames(5) }
+        assertTrue(System.currentTimeMillis() - since >= CLEAN_HOLD_MS - 200)
+
+        // поиск без клипа перед этим чистый вид не включает
+        ui { surface.hide(searching = true) }
+        frames(30)
+        assertNormal("поиск из обычного вида")
+    }
+
+    @Test(timeout = 180_000) fun smallestWindowFits() = stage(960, 600, 1f) {
+        clip(light = true)
+        assertClean("узкое окно")
+        val row = listOf("Очередь", "Текст", "Громкость", "Свернуть плеер").map { bounds(it) }
+        row.zipWithNext().forEach { (a, b) -> assertTrue("кнопки наезжают: $row", a.right <= b.left) }
+        assertTrue("кнопка за краем: $row", row.last().right <= 960f && row.all { it.width >= 20f })
+        shot("clean-min")
+        click("Очередь")
+        val close = bounds("Закрыть панель")
+        assertTrue(close.right <= 960f && close.width >= 20f)
+        assertTrue(bounds("Таймер сна").right <= bounds("Не нравится").left)
+        shot("clean-min-queue")
+    }
+
+    @Test fun frameIsCroppedOnlySlightly() {
+        // почти те же пропорции: кадр заполняет область
+        val fill = cleanPlace(1280, 720, 1600f, 850f)
+        assertTrue(fill.width >= 1600f && fill.height >= 850f)
+        // область заметно уже кадра: кадр целиком, по центру
+        val fit = cleanPlace(1280, 720, 1000f, 800f)
+        assertEquals(1000f, fit.width, 0.5f)
+        assertEquals(562.5f, fit.height, 0.5f)
+        assertEquals((800f - 562.5f) / 2, fit.top, 0.5f)
+    }
+}

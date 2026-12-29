@@ -103,7 +103,8 @@ class ClipController(
         return e.javaClass.simpleName + if (text.isEmpty()) "" else " ($text)"
     }
 
-    private data class Want(val track: Track?, val blocked: Pair<String, String>?)
+    /** [expected] — трек есть и показу ничего не мешает: клип ему ещё могут найти, даже если он не запущен. */
+    private data class Want(val track: Track?, val blocked: Pair<String, String>?, val expected: Boolean)
 
     private val poller: Job = scope.launch(Dispatchers.IO) {
         while (isActive) {
@@ -125,10 +126,10 @@ class ClipController(
                 track.videoId == wanted?.videoId -> wanted
                 else -> track.takeIf { starting || audio().trackId == it.videoId }
             }
-            Want(wanted, if (track != null && blocker != null && starting) track.videoId to blocker else null)
-        }.distinctUntilChanged { a, b -> a.track?.videoId == b.track?.videoId && a.blocked == b.blocked }.collect { (track, blocked) ->
+            Want(wanted, if (track != null && blocker != null && starting) track.videoId to blocker else null, track != null && blocker == null)
+        }.distinctUntilChanged { a, b -> a.track?.videoId == b.track?.videoId && a.blocked == b.blocked }.collect { (track, blocked, expected) ->
             current?.cancel()
-            surface.hide()
+            surface.hide(searching = expected)
             current = launch {
                 if (track != null) show(track) else {
                     delay(FADE_MS)
@@ -181,6 +182,7 @@ class ClipController(
                 // по новой ссылке оказался другой файл: открываем его с того же места, один раз
                 if (!reopened && generateSequence(error) { it.cause }.any { it is ClipChangedException }) {
                     reopened = true
+                    surface.search()
                     continue
                 }
                 // остальное (403 и по обновлённой ссылке, обрыв сети, битый файл) по кругу не повторяем
@@ -188,12 +190,14 @@ class ClipController(
                 resolver().invalidate(id)
                 break
             }
+            surface.giveUp()
         } catch (e: CancellationException) {
             if (!told.get()) tell("не успел показаться: " + if (closed) "выход" else blocker() ?: "сменился трек")
             throw e
         } catch (e: Throwable) {
             // ошибка одного трека не должна остановить клипы насовсем
             tell("ошибка: ${reason(e)}")
+            surface.giveUp()
         }
     }
 

@@ -17,6 +17,10 @@ class ClipSurface(private val post: (Runnable) -> Unit = { javax.swing.SwingUtil
     var visible by mutableStateOf(false)
         private set
 
+    /** Клип для играющего трека ещё ищется: ни кадра, ни отказа пока не было. Развёрнутый плеер в это время не мигает. */
+    var searching by mutableStateOf(false)
+        private set
+
     /** Растёт с каждым новым кадром: читается при рисовании и перерисовывает только слой клипа. */
     var serial by mutableIntStateOf(0)
         private set
@@ -51,16 +55,26 @@ class ClipSurface(private val post: (Runnable) -> Unit = { javax.swing.SwingUtil
         brightness = frame.brightness
         serial++
         visible = true
+        searching = false
     }
 
     /** Показывать сейчас нечего (в этом месте песни клипа нет). */
     fun hide(source: Any) = post { if (source === owner) visible = false }
 
-    /** Клип выключен или сменился трек. */
-    fun hide() {
+    /** Клип выключен или сменился трек; [searching] — для нового трека клип ещё будут искать. */
+    fun hide(searching: Boolean = false) {
         owner = null
-        post { if (owner == null) visible = false }
+        post {
+            this.searching = searching
+            if (owner == null) visible = false
+        }
     }
+
+    /** Открытый клип открывается заново: кадр ещё будет. */
+    fun search() = post { searching = true }
+
+    /** Для этого трека кадров не будет: клипа нет или он не открылся. */
+    fun giveUp() = post { searching = false }
 
     /**
      * Освободить кадр после затухания, если новый так и не появился. Ждущий показа кадр не трогается (на паузе он может быть

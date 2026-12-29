@@ -79,6 +79,22 @@ class ClipControllerTest {
         waitFor(what = "кадры") { surface.visible && frames.size > count + 10 }
     }
 
+    /** «Клип ещё ищется» для развёрнутого плеера: держится при смене трека и снимается кадром или отказом. */
+    @Test fun searchingUntilFrameOrNoClip() {
+        play("a")
+        assertPlaying()
+        assertFalse(surface.searching)
+        server.delayMs = 500
+        play("b")
+        waitFor(what = "поиск") { surface.searching }
+        server.delayMs = 0
+        assertPlaying()
+        waitFor { !surface.searching }
+        clip = { null }
+        play("c")
+        waitFor(what = "отказ") { "c" in resolved && !surface.searching && !surface.visible }
+    }
+
     @Test fun windowAndSettingStopEverything() {
         play("a")
         assertPlaying()

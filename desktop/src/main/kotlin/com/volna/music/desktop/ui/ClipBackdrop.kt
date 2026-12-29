@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -38,10 +40,16 @@ import org.jetbrains.skia.Rect
  * Клип на месте фона: кадр растянут с обрезкой по центру на всё окно (в полном плеере виден тот же участок, что и вокруг),
  * поверх — затемнение [shade] по яркости клипа (тёмный виден, на белом читается текст), меняется за 1,5 с.
  * Новый кадр перерисовывает только этот слой.
+ *
+ * [clean] — доля «чистого вида» развёрнутого плеера (0..1). Слой плеера ([fit]) переводит кадр из всего окна в свои границы
+ * (справа от меню, над нижней панелью) и почти снимает затемнение; слой основного окна уходит в чёрный под меню и панелью.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun ClipBackdrop(surface: ClipSurface, shade: (brightness: Float) -> Brush, modifier: Modifier = Modifier) {
+fun ClipBackdrop(
+    surface: ClipSurface, shade: (brightness: Float) -> Brush, modifier: Modifier = Modifier,
+    clean: () -> Float = { 0f }, fit: Boolean = false,
+) {
     val alpha by rememberFade(surface.visible)
     val level = remember { Animatable(surface.brightness) }
     LaunchedEffect(surface) {
@@ -55,25 +63,32 @@ fun ClipBackdrop(surface: ClipSurface, shade: (brightness: Float) -> Brush, modi
     val paint = remember { Paint() }
     Box(
         modifier.onGloballyPositioned { origin = it.positionInWindow() }.clipToBounds().graphicsLayer().drawBehind {
+            val k = clean().coerceIn(0f, 1f)
+            // под кадром плеера в чистом виде — чёрный: поля вписанного кадра и пауза между клипами
+            if (fit && k > 0f) drawRect(Color.Black, alpha = k)
             val a = alpha
-            if (a <= 0f) return@drawBehind
-            surface.serial // новый кадр — повод перерисовать
-            val frame = surface.image?.takeUnless { it.isClosed } ?: return@drawBehind
-            // в проверках без окна размер окна неизвестен: тогда кадр ложится на сам слой
-            val w = window.containerSize.width.toFloat().takeIf { it > 0 } ?: size.width
-            val h = window.containerSize.height.toFloat().takeIf { it > 0 } ?: size.height
-            val scale = maxOf(w / frame.width, h / frame.height)
-            val left = (w - frame.width * scale) / 2 - origin.x
-            val top = (h - frame.height * scale) / 2 - origin.y
-            paint.alpha = (a * 255).toInt()
-            drawIntoCanvas {
-                it.nativeCanvas.drawImageRect(
-                    frame, Rect.makeWH(frame.width.toFloat(), frame.height.toFloat()),
-                    Rect.makeXYWH(left, top, frame.width * scale, frame.height * scale),
-                    FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE), paint, true,
-                )
+            val frame = if (a <= 0f) null else {
+                surface.serial // новый кадр — повод перерисовать
+                surface.image?.takeUnless { it.isClosed }
             }
-            drawRect(shade(level.value), alpha = a)
+            if (frame != null) {
+                // в проверках без окна размер окна неизвестен: тогда кадр ложится на сам слой
+                val w = window.containerSize.width.toFloat().takeIf { it > 0 } ?: size.width
+                val h = window.containerSize.height.toFloat().takeIf { it > 0 } ?: size.height
+                var target = clipPlace(frame.width, frame.height, w, h).translate(-origin)
+                if (fit && k > 0f) target = lerp(target, cleanPlace(frame.width, frame.height, size.width, size.height), k)
+                paint.alpha = (a * 255).toInt()
+                drawIntoCanvas {
+                    it.nativeCanvas.drawImageRect(
+                        frame, Rect.makeWH(frame.width.toFloat(), frame.height.toFloat()),
+                        Rect.makeXYWH(target.left, target.top, target.width, target.height),
+                        FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE), paint, true,
+                    )
+                }
+                drawRect(shade(level.value), alpha = if (fit) a * (1f - k) else a)
+                if (fit && k > 0f) drawRect(Color.Black, alpha = CLEAN_SHADE * a * k)
+            }
+            if (!fit && k > 0f) drawRect(Color.Black, alpha = k)
         },
     )
 }
@@ -93,3 +108,23 @@ val ClipShadePlayer: (Float) -> Brush = { level ->
     val right = Color.Black.copy(alpha = clipShade(level, limit = 0.28f, floor = 0.38f))
     Brush.horizontalGradient(0f to left, 0.45f to left, 0.62f to right, 1f to right)
 }
+
+/** Кадр [frameW]×[frameH] с обрезкой по центру на всю область. */
+internal fun clipPlace(frameW: Int, frameH: Int, areaW: Float, areaH: Float): androidx.compose.ui.geometry.Rect =
+    centered(frameW, frameH, areaW, areaH, maxOf(areaW / frameW, areaH / frameH))
+
+/** Кадр чистого вида: с обрезкой по центру, а если пришлось бы срезать больше [MAX_CROP] — целиком с полями. */
+internal fun cleanPlace(frameW: Int, frameH: Int, areaW: Float, areaH: Float): androidx.compose.ui.geometry.Rect {
+    val cover = maxOf(areaW / frameW, areaH / frameH)
+    val contain = minOf(areaW / frameW, areaH / frameH)
+    val crop = 1f - contain / cover
+    return centered(frameW, frameH, areaW, areaH, if (crop > MAX_CROP) contain else cover)
+}
+
+private fun centered(frameW: Int, frameH: Int, areaW: Float, areaH: Float, scale: Float) =
+    androidx.compose.ui.geometry.Rect(Offset((areaW - frameW * scale) / 2, (areaH - frameH * scale) / 2), Size(frameW * scale, frameH * scale))
+
+private const val MAX_CROP = 0.12f
+
+/** Затемнение клипа в чистом виде: текста поверх него нет. */
+private const val CLEAN_SHADE = 0.05f
