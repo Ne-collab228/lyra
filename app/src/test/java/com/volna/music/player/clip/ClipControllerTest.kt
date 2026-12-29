@@ -543,7 +543,8 @@ class ClipControllerTest {
 
     @Test fun `a looping clip keeps the frame between rounds`() {
         videoDurationMs = 20_000
-        resolver.answer = { t -> stream(t.videoId, (0..3L).map { ClipSegment(it * 20_800, 0, 20_800) }) }
+        // неточный клип; длина по метаданным чуть больше самой дорожки, как бывает у настоящих
+        resolver.answer = { t -> stream(t.videoId).copy(loose = true, durationMs = 20_800) }
         startPlaying()
         val seen = ArrayList<Boolean>()
         val watch = CoroutineScope(Dispatchers.Unconfined).launch { controller.visible.collect { seen += it } }
