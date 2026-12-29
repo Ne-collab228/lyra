@@ -182,7 +182,8 @@ internal class ClipBytes(
     }
 
     companion object {
-        const val CHUNK = 768 * 1024
-        const val AHEAD = 3
+        /** Размер Range-запроса; байты отдаются декодеру по мере прихода, так что на старт он не влияет. */
+        const val CHUNK = 2 * 1024 * 1024
+        const val AHEAD = 1
     }
 }

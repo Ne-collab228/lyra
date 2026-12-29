@@ -43,7 +43,7 @@ class ClipControllerTest {
     private val controller = ClipController(
         scope, { resolver }, OkHttpClient(), playback,
         audio = { EngineState(trackId = audible, status = if (clock.playing) EngineStatus.PLAYING else EngineStatus.PAUSED, positionMs = clock.position()) },
-        log = { println(it) }, surface = surface, startDelayMs = 20, retryDelayMs = 50, chunkSize = 8 * 1024,
+        log = { println(it) }, surface = surface, startDelayMs = 20, chunkSize = 8 * 1024,
         onFrame = { _, _ -> frames += ClipMedia.number(surface.image!!) },
     ).apply { setShown(true) }
 
@@ -135,13 +135,23 @@ class ClipControllerTest {
         assertEquals(frames.toList(), frames.sorted())
     }
 
-    @Test fun brokenServerFallsBackToTheGradientAfterAFewAttempts() {
+    @Test fun otherFileByTheNewLinkIsOpenedAgainFromTheSamePlace() {
+        clip = { server.stream(it.videoId, 1 + invalidated.size).copy(itag = 136 + invalidated.size) }
+        server.forbidFrom = 16 * 1024
+        play("a")
+        waitFor(10_000, "кадры из нового файла") { frames.isNotEmpty() && frames.last() > 80 }
+        assertPlaying()
+        // поиск: первый, обновление ссылки и повторное открытие
+        assertEquals(3, resolved.size)
+        assertEquals(1, invalidated.size)
+    }
+
+    @Test fun brokenServerFallsBackToTheGradientWithoutRetrying() {
         server.broken = true
         play("a")
-        waitFor(10_000, "три попытки") { resolved.size >= 3 }
+        waitFor(10_000, "отказ") { invalidated.size == 1 }
         Thread.sleep(600)
-        assertEquals(3, resolved.size)
-        assertEquals(3, invalidated.size)
+        assertEquals(1, resolved.size)
         assertIdle()
         // следующий трек получает клип как обычно
         server.broken = false
@@ -149,10 +159,18 @@ class ClipControllerTest {
         assertPlaying()
     }
 
-    @Test fun resolverErrorsAreNotFatal() {
-        var calls = 0
-        clip = { if (++calls < 3) throw java.io.IOException("нет сети") else server.stream(it.videoId) }
+    @Test fun searchErrorIsNotRepeatedUntilTheTrackIsStartedAgain() {
+        var fail = true
+        clip = { if (fail) throw java.io.IOException("нет сети") else server.stream(it.videoId) }
         play("a")
+        waitFor { resolved.size == 1 }
+        assertIdle()
+        assertEquals(1, resolved.size)
+        fail = false
+        play("b")
+        assertPlaying()
+        play("a")
+        waitFor { resolved.size == 3 }
         assertPlaying()
     }
 

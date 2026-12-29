@@ -40,7 +40,6 @@ class ClipController(
     enabled: Boolean = true,
     val surface: ClipSurface = ClipSurface(),
     private val startDelayMs: Long = 300,
-    private val retryDelayMs: Long = 3_000,
     private val chunkSize: Int = ClipBytes.CHUNK,
     private val onFrame: (ptsMs: Long, clipMs: Long) -> Unit = { _, _ -> },
 ) : AutoCloseable {
@@ -79,20 +78,19 @@ class ClipController(
         // прежний кадр нужен, пока гаснет
         launch { delay(FADE_MS); surface.release() }
         delay(startDelayMs) // быстрое перелистывание треков не должно запускать поиск на каждый
-        var failures = 0
-        while (failures < MAX_FAILURES) {
+        var reopened = false
+        while (true) {
+            // поиск не удался (сеть, «вы не бот») — градиент; следующая попытка при следующем включении трека
             val stream = try {
                 resolver().clip(track)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("клип: поиск не удался: ${e.javaClass.simpleName}")
-                delay(retryDelayMs * ++failures)
-                continue
+                null
             } ?: break
-            val started = System.nanoTime()
             val session = session(track, stream)
-            try {
+            val error = try {
                 session.start()
                 session.failed.await()
             } finally {
@@ -100,10 +98,14 @@ class ClipController(
                 session.close()
                 sessions.removeAll { it !== session && it.join(0) }
             }
-            // долго работавший клип (истекла ссылка, пропала сеть) получает все попытки заново
-            failures = if (session.shown && System.nanoTime() - started > 30_000_000_000L) 1 else failures + 1
+            // по новой ссылке оказался другой файл: открываем его с того же места, один раз
+            if (!reopened && generateSequence(error) { it.cause }.any { it is ClipChangedException }) {
+                reopened = true
+                continue
+            }
+            // остальное (403 и по обновлённой ссылке, обрыв сети, битый файл) по кругу не повторяем
             resolver().invalidate(track.videoId)
-            delay(retryDelayMs * failures)
+            break
         }
     }
 
@@ -116,7 +118,8 @@ class ClipController(
                 }
             }
             // другой файл по новой ссылке дочитывать с того же места нельзя: сеанс откроется заново
-            if (fresh == null || fresh.itag != stream.itag || fresh.contentLength != stream.contentLength) throw IOException("Ссылка на клип не обновилась")
+            if (fresh == null) throw IOException("Ссылка на клип не обновилась")
+            if (fresh.itag != stream.itag || fresh.contentLength != stream.contentLength) throw ClipChangedException()
             fresh.source()
         }
         val clock = AudioClock(track.videoId, audio)
@@ -134,8 +137,9 @@ class ClipController(
         sessions.clear()
     }
 
+    private class ClipChangedException : IOException("По новой ссылке другой файл")
+
     private companion object {
         const val FADE_MS = 800L
-        const val MAX_FAILURES = 3
     }
 }

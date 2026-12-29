@@ -14,6 +14,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -67,12 +69,12 @@ fun ClipBackdrop(surface: ClipSurface, shade: Brush, modifier: Modifier = Modifi
 private fun rememberFade(visible: Boolean) = animateFloatAsState(if (visible) 1f else 0f, tween(600), label = "clip")
 
 /** Затемнение клипа под основным окном: списки и боковая панель читаются и на белом кадре. */
-val ClipShadeMain: Brush = Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.72f), androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.76f)))
+val ClipShadeMain: Brush = SolidColor(Color.Black.copy(alpha = 0.75f))
 
 /** В полном плеере слабее: слева под обложкой клип виден лучше, справа под очередью и текстом темнее. */
 val ClipShadePlayer: Brush = Brush.horizontalGradient(
-    0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.50f),
-    0.45f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.56f),
-    0.62f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.68f),
-    1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.68f),
+    0f to Color.Black.copy(alpha = 0.60f),
+    0.45f to Color.Black.copy(alpha = 0.62f),
+    0.62f to Color.Black.copy(alpha = 0.72f),
+    1f to Color.Black.copy(alpha = 0.72f),
 )

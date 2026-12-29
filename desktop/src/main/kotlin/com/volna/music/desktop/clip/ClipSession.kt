@@ -78,7 +78,11 @@ internal class ClipSession(
         return !thread.isAlive
     }
 
+    private var frames = 0
+    private var skipped = 0
+
     private fun run() {
+        val started = System.nanoTime()
         val dec = VideoDecoder(bytes)
         decoder = dec
         try {
@@ -92,6 +96,7 @@ internal class ClipSession(
             }
         } finally {
             decoder = null
+            if (frames > 0) log("клип: показано кадров $frames, пропущено $skipped за ${(System.nanoTime() - started) / 1_000_000_000} с")
             runCatching { dec.close() }
             runCatching { bytes.close() }
         }
@@ -104,6 +109,7 @@ internal class ClipSession(
         var previous: Long? = null
         var seekAt = 0L
         var lagSeeks = 0
+        var drawn = -1_000L // время последнего показанного кадра
         while (!closed) {
             val track = position()
             if (track == null) { rest(30); continue }
@@ -126,6 +132,7 @@ internal class ClipSession(
                 last = target
                 pending = false
                 eof = false
+                drawn = -1_000L
                 continue
             }
             if (!pending) {
@@ -140,10 +147,13 @@ internal class ClipSession(
                 continue
             }
             val pts = dec.ptsMs
-            if (pts + dec.durationMs + LATE_MS < target) { pending = false; continue }
+            // опоздавший кадр и лишние кадры клипов на 50–60 к/с не переводятся в картинку и не рисуются
+            if (pts + dec.durationMs + LATE_MS < target || pts - drawn in 0 until MIN_GAP_MS) { pending = false; skipped++; continue }
             if (pts > target + EARLY_MS) { rest((pts - target).coerceAtMost(20)); continue }
             show(dec)
+            if (frames++ == 0) log("клип: ${dec.codecName} ${dec.width}×${dec.height}, первый кадр на ${pts / 1000} с")
             shown = true
+            drawn = pts
             pending = false
             onFrame(pts, target)
         }
@@ -166,6 +176,8 @@ internal class ClipSession(
     private fun rest(ms: Long) = LockSupport.parkNanos(this, ms.coerceAtLeast(1) * 1_000_000)
 
     private companion object {
+        /** Чаще этого кадры не показываются (не больше 30 в секунду). */
+        const val MIN_GAP_MS = 30L
         /** Кадр, опоздавший сильнее, не показывается. */
         const val LATE_MS = 40L
         /** Насколько раньше своего времени кадр отдаётся (задержка до экрана). */
