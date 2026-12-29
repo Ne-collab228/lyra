@@ -8,6 +8,7 @@
 +com/volna/music/data/auth/
 -com/volna/music/data/auth/di/
 +com/volna/music/data/likes/
++com/volna/music/data/lyrics/
 +com/volna/music/util/
 +com/volna/music/data/settings/
 +com/volna/music/ui/
