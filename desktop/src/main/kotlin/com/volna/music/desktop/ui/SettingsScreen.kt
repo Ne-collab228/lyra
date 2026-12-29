@@ -143,7 +143,7 @@ fun DesktopSettingsScreen() {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
                 Divider()
                 val clip by container.clips.enabled.collectAsStateWithLifecycle()
-                Switch2("Клип на фоне", "Видео без звука, около 15–30 МБ на песню" + if (LowPower.enabled) ". Сейчас не показывается: включена меньшая нагрузка" else "", clip) { v ->
+                Switch2("Клип на фоне", "Видео без звука, около 15–30 МБ на песню. На лимитном подключении не показывается" + if (LowPower.enabled) ". Сейчас не показывается: включена меньшая нагрузка" else "", clip) { v ->
                     prefs.clipBackground = v; container.clips.setEnabled(v)
                 }
                 // запоминаем на время показа экрана: иначе после «Включить снова» строка исчезает вместе с новым пояснением

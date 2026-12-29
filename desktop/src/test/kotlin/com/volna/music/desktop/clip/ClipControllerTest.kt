@@ -40,10 +40,14 @@ class ClipControllerTest {
         override fun invalidate(trackId: String) { invalidated += trackId }
     }
 
+    private val lines = CopyOnWriteArrayList<String>()
+    @Volatile private var outside: String? = null
+
     private val controller = ClipController(
         scope, { resolver }, OkHttpClient(), playback,
         audio = { EngineState(trackId = audible, status = if (clock.playing) EngineStatus.PLAYING else EngineStatus.PAUSED, positionMs = clock.position()) },
-        log = { println(it) }, surface = surface, startDelayMs = 20, chunkSize = 8 * 1024,
+        log = { println(it); lines += it }, surface = surface, startDelayMs = 20, chunkSize = 8 * 1024,
+        outside = { outside }, outsidePollMs = 30, watchdogMs = 600, blockedReportMs = 100,
         onFrame = { _, _ -> frames += ClipMedia.number(surface.image!!) },
     ).apply { setShown(true) }
 
@@ -171,6 +175,74 @@ class ClipControllerTest {
         assertPlaying()
         play("a")
         waitFor { resolved.size == 3 }
+        assertPlaying()
+    }
+
+    private fun line(part: String) = waitFor(8_000, "строка «$part», есть: $lines") { lines.any { part in it } }
+
+    @Test fun everyTrackGetsOneLineWithTheOutcome() {
+        clip = { if (it.videoId == "none") null else server.stream(it.videoId) }
+        play("a")
+        assertPlaying()
+        play("none")
+        line("клип none: клипа нет")
+        play("b")
+        assertPlaying()
+        line("клип b: показан (320×180 h264)")
+        Thread.sleep(800) // дольше сторожа: лишней строки после «показан» нет
+        assertEquals(listOf("клип a: показан (320×180 h264)", "клип none: клипа нет", "клип b: показан (320×180 h264)"), lines.toList())
+        assertTrue("адрес в журнале", lines.none { "127.0.0.1" in it })
+    }
+
+    @Test fun searchErrorIsNamedWithoutTheAddress() {
+        clip = { throw java.io.IOException("отказ https://rr1---sn-abc.googlevideo.com/videoplayback?sig=1 конец") }
+        play("a")
+        line("клип a: поиск не удался: IOException (отказ … конец)")
+    }
+
+    @Test fun nowhereToShowIsWrittenOnceTheTrackPlays() {
+        controller.setShown(false, "открыт вход")
+        play("a")
+        line("клип a: не показывается: открыт вход")
+        assertIdle()
+        assertEquals(1, lines.size)
+        controller.setShown(true)
+        assertPlaying()
+    }
+
+    @Test fun silenceIsExplainedByTheWatchdog() {
+        play("a")
+        audible = "another" // звук этого трека так и не пошёл
+        line("клип a: пока не показан: ждём звук этого трека")
+        audible = "a"
+        line("клип a: показан")
+    }
+
+    @Test fun cancelBeforeTheFirstFrameSaysWhy() {
+        server.delayMs = 10_000
+        play("a")
+        waitFor { server.requests.isNotEmpty() }
+        controller.setWindowActive(false)
+        line("клип a: не успел показаться: окно свёрнуто или в трее")
+        server.delayMs = 0
+    }
+
+    @Test fun whateverIsOutsideStopsAndItsEndResumes() {
+        play("a")
+        assertPlaying()
+        for (reason in listOf("компьютер заблокирован", "монитор выключен", "окно закрыто другим окном", "лимитное подключение")) {
+            outside = reason
+            assertIdle()
+            outside = null
+            assertPlaying()
+        }
+    }
+
+    @Test fun errorFromTheSearchDoesNotStopClipsForGood() {
+        clip = { if (it.videoId == "a") throw NoClassDefFoundError("нет класса") else server.stream(it.videoId) }
+        play("a")
+        line("клип a: ошибка: NoClassDefFoundError")
+        play("b")
         assertPlaying()
     }
 

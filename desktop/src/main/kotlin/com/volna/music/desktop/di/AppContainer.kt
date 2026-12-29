@@ -242,11 +242,16 @@ class AppContainer(
 
     val player: DesktopPlayerController get() = registry.get()
 
+    /** HWND окна (0, пока его нет): по нему видно, не закрыто ли окно другим. */
+    @Volatile var windowHandle = 0L
+    private val screenState = lazy { com.volna.music.desktop.platform.createScreenState(log) }
+
     /** Клип на фоне: один декодер на основное окно и полный плеер. Создаётся при первом обращении (окном). */
     private val clipsLazy = lazy {
         com.volna.music.desktop.clip.ClipController(
             scope = appScope, resolver = { registry.get<com.volna.music.domain.ClipResolver>() }, client = http,
             playback = player.state, audio = { audio.state.value }, log = log, enabled = DesktopPrefs(context).clipBackground,
+            outside = com.volna.music.desktop.clip.ClipSurroundings(screenState.value, { windowHandle })::reason,
         )
     }
     val clips: com.volna.music.desktop.clip.ClipController by clipsLazy
@@ -317,6 +322,7 @@ class AppContainer(
             step("управление из Minecraft") { remote.close() }
             step("мост медиа-клавиш") { mediaBridge?.close() }
             step("клип на фоне") { if (clipsLazy.isInitialized()) clips.close() }
+            step("наблюдение за экраном") { if (screenState.isInitialized()) screenState.value.close() }
             step("плеер и очередь") { player.close() }
             step("статистика") { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(1_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
             step("файл статистики") { registry.get<FileStatsDao>().close() }

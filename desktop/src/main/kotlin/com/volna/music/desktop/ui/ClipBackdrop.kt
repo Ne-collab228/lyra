@@ -1,13 +1,16 @@
 package com.volna.music.desktop.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -23,6 +26,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalWindowInfo
 import com.volna.music.desktop.clip.ClipSurface
+import com.volna.music.desktop.clip.clipShade
+import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.MipmapMode
@@ -31,12 +36,20 @@ import org.jetbrains.skia.Rect
 
 /**
  * Клип на месте фона: кадр растянут с обрезкой по центру на всё окно (в полном плеере виден тот же участок, что и вокруг),
- * поверх — затемнение [shade], чтобы белый текст читался и на белом клипе. Новый кадр перерисовывает только этот слой.
+ * поверх — затемнение [shade] по яркости клипа (тёмный виден, на белом читается текст), меняется за 1,5 с.
+ * Новый кадр перерисовывает только этот слой.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun ClipBackdrop(surface: ClipSurface, shade: Brush, modifier: Modifier = Modifier) {
+fun ClipBackdrop(surface: ClipSurface, shade: (brightness: Float) -> Brush, modifier: Modifier = Modifier) {
     val alpha by rememberFade(surface.visible)
+    val level = remember { Animatable(surface.brightness) }
+    LaunchedEffect(surface) {
+        snapshotFlow { surface.brightness }.collectLatest {
+            // пока клипа не видно, переходить не от чего
+            if (alpha <= 0.05f) level.snapTo(it) else level.animateTo(it, tween(1_500))
+        }
+    }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val window = LocalWindowInfo.current
     val paint = remember { Paint() }
@@ -60,7 +73,7 @@ fun ClipBackdrop(surface: ClipSurface, shade: Brush, modifier: Modifier = Modifi
                     FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE), paint, true,
                 )
             }
-            drawRect(shade, alpha = a)
+            drawRect(shade(level.value), alpha = a)
         },
     )
 }
@@ -68,13 +81,15 @@ fun ClipBackdrop(surface: ClipSurface, shade: Brush, modifier: Modifier = Modifi
 @Composable
 private fun rememberFade(visible: Boolean) = animateFloatAsState(if (visible) 1f else 0f, tween(600), label = "clip")
 
-/** Затемнение клипа под основным окном: списки и боковая панель читаются и на белом кадре. */
-val ClipShadeMain: Brush = SolidColor(Color.Black.copy(alpha = 0.75f))
+/**
+ * Затемнение клипа под основным окном: на белом кадре 75 %, на тёмном 40 %. Боковая и нижняя панели получаются плотнее
+ * за счёт своих подложек.
+ */
+val ClipShadeMain: (Float) -> Brush = { level -> SolidColor(Color.Black.copy(alpha = clipShade(level, limit = 0.25f, floor = 0.40f))) }
 
 /** В полном плеере слабее: слева под обложкой клип виден лучше, справа под очередью и текстом темнее. */
-val ClipShadePlayer: Brush = Brush.horizontalGradient(
-    0f to Color.Black.copy(alpha = 0.60f),
-    0.45f to Color.Black.copy(alpha = 0.62f),
-    0.62f to Color.Black.copy(alpha = 0.72f),
-    1f to Color.Black.copy(alpha = 0.72f),
-)
+val ClipShadePlayer: (Float) -> Brush = { level ->
+    val left = Color.Black.copy(alpha = clipShade(level, limit = 0.40f, floor = 0.30f))
+    val right = Color.Black.copy(alpha = clipShade(level, limit = 0.28f, floor = 0.38f))
+    Brush.horizontalGradient(0f to left, 0.45f to left, 0.62f to right, 1f to right)
+}
