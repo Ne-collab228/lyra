@@ -8,6 +8,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import com.volna.music.ui.components.ScrollingText
@@ -340,7 +344,9 @@ fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) 
         val active = synced.indexOfLast { it.startMs <= positionMs } // -1: вступление, ещё не поют
         var following by remember { mutableStateOf(true) }
         val dragged by state.interactionSource.collectIsDraggedAsState()
-        LaunchedEffect(dragged) {
+        // колесо мыши не даёт событий перетаскивания: считаем щелчки отдельно, каждый заново отсчитывает паузу
+        var wheel by remember { mutableIntStateOf(0) }
+        LaunchedEffect(dragged, wheel) {
             if (dragged) {
                 following = false
             } else if (!following) {
@@ -356,7 +362,17 @@ fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) 
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = state,
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("lyrics_lines"),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("lyrics_lines")
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Scroll) {
+                                    following = false
+                                    wheel++
+                                }
+                            }
+                        }
+                    },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {

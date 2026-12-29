@@ -21,10 +21,14 @@ import com.volna.music.domain.WaveMood
 import com.volna.music.domain.model.Account
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Lyrics
+import com.volna.music.domain.model.LyricLine
+import com.volna.music.domain.model.Track
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import com.volna.music.domain.model.PlaylistSummary
 import com.volna.music.domain.model.SearchFilter
 import com.volna.music.domain.model.SearchResults
-import com.volna.music.domain.model.Track
 import com.volna.music.player.SleepTimer
 import com.volna.music.ui.navigation.UiCoordinator
 import kotlinx.coroutines.CompletableDeferred
@@ -91,7 +95,9 @@ private class Music(private val inner: DemoMusic = DemoMusic()) : MusicRepositor
         })
     }
     override suspend fun rate(videoId: String, status: LikeStatus) { rated += videoId to status }
-    override suspend fun lyrics(videoId: String): Lyrics? = if (videoId == noLyrics) null else inner.lyrics(videoId)
+    override fun lyrics(track: Track): Flow<Lyrics?> = lyricsFlow ?: if (track.videoId == noLyrics) flowOf(null) else inner.lyrics(track)
+    /** Подменный ответ: сначала обычный текст, потом тайминги или сбой. */
+    @Volatile var lyricsFlow: Flow<Lyrics?>? = null
     override suspend fun libraryPlaylists(): List<PlaylistSummary> = inner.libraryPlaylists()
 }
 
@@ -344,6 +350,16 @@ class RemoteControlTest {
         error("not_found", client.call("lyrics", "\"track\":\"никогда\""))
         music.noLyrics = player.state.value.current!!.videoId
         error("not_found", client.call("lyrics"))
+        // обычный текст, затем тайминги: в ответ идут тайминги
+        val plain = Lyrics("обычный", null)
+        music.lyricsFlow = flowOf(plain, Lyrics("обычный", "LRCLIB", listOf(LyricLine(1_000L, "строка"))))
+        assertEquals(1_000L, client.call("lyrics").also(::ok).items("synced")[0].long("ms"))
+        // тайминги узнать не удалось: остаётся обычный текст
+        music.lyricsFlow = flow { emit(plain); throw java.io.IOException("LRCLIB не ответил") }
+        val text = client.call("lyrics").also(::ok)
+        assertEquals("обычный", text.getValue("text").jsonPrimitive.content)
+        music.lyricsFlow = flow { throw java.io.IOException("нет сети") }
+        error("offline", client.call("lyrics"))
         val cover = client.call("search", "\"query\":\"gl\",\"filter\":\"SONGS\"").items()[0].string("cover")!!
         val png = client.call("cover", "\"key\":\"$cover\",\"size\":128").also(::ok).string("png")!!
         val image = ImageIO.read(ByteArrayInputStream(Base64.getDecoder().decode(png)))

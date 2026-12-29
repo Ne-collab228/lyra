@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import com.volna.music.domain.model.LyricLine
@@ -53,6 +54,24 @@ class LyricsTest {
         position = 0
         rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithText("строка 0").assertDoesNotExist() // список не вырвали из рук
+
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.onNodeWithText("строка 0").assertExists()
+    }
+
+    @Test fun mouseWheelAlsoPausesFollowing() {
+        show()
+        position = 60_000
+        rule.waitForIdle()
+
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("lyrics_lines").performMouseInput { scroll(300f) }
+        rule.mainClock.advanceTimeBy(1_000)
+        position = 0
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("строка 0").assertDoesNotExist()
 
         rule.mainClock.advanceTimeBy(5_000)
         rule.mainClock.autoAdvance = true
