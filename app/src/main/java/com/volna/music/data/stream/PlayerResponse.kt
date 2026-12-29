@@ -53,6 +53,8 @@ data class ParsedPlayer(
     val hasSabr: Boolean,
     val hasHls: Boolean,
     val title: String?,
+    /** Возрастное ограничение (признак без перевода, в отличие от текста причины). */
+    val ageGate: Boolean = false,
 ) {
     val isOk: Boolean get() = status == "OK"
     val directAudio: List<PlayerFormat> get() = formats.filter { it.isAudio && it.url != null }
@@ -88,6 +90,7 @@ object PlayerResponseParser {
             hasSabr = !sd.str("serverAbrStreamingUrl").isNullOrEmpty(),
             hasHls = !sd.str("hlsManifestUrl").isNullOrEmpty(),
             title = vd.str("title"),
+            ageGate = ps?.get("desktopLegacyAgeGateReason") != null,
         )
     }
 

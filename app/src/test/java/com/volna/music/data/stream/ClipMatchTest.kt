@@ -1,6 +1,7 @@
 package com.volna.music.data.stream
 
 import com.volna.music.domain.ClipSegment
+import com.volna.music.domain.ClipStream
 import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.Track
 import kotlinx.serialization.json.Json
@@ -61,17 +62,20 @@ class ClipMatchTest {
         assertEquals(listOf(ClipSegment(0, 12_000, 100_000)), info.pair!!.segments)
     }
 
-    @Test fun pairWithoutSegmentMapNeedsSameLength() {
+    @Test fun pairWithoutSegmentMapIsExactOnlyWithSameLength() {
         val same = ClipPairs.parse(ClipJson.next(ClipJson.pair(ClipJson.video("song", atv), ClipJson.video("clip", omv, "3:22"))), "song")
         assertEquals("clip", same.pair!!.videoId)
         assertTrue(same.pair!!.segments.isEmpty())
+        assertFalse(same.pair!!.loose)
         val longer = ClipPairs.parse(ClipJson.next(ClipJson.pair(ClipJson.video("song", atv), ClipJson.video("clip", omv, "4:22"))), "song")
-        assertNull(longer.pair)
+        assertEquals(ClipCandidate("clip", loose = true), longer.pair)
     }
 
-    @Test fun unreadableSegmentMapAndStaticCounterpartAreNotClips() {
-        val broken = ClipPairs.parse(ClipJson.next(ClipJson.pair(ClipJson.video("song", atv), ClipJson.video("clip", omv), """{"segment":[{"foo":"1"}]}""")), "song")
-        assertNull(broken.pair)
+    @Test fun unreadableSegmentMapIsLooseAndStaticCounterpartIsNotAClip() {
+        for (map in listOf("""{"segment":[{"foo":"1"}]}""", """{}""", """{"segment":[${ClipJson.segment(0, 0, 9)},{"foo":"1"}]}""")) {
+            val broken = ClipPairs.parse(ClipJson.next(ClipJson.pair(ClipJson.video("song", atv), ClipJson.video("clip", omv, "4:22"), map)), "song")
+            assertEquals(ClipCandidate("clip", loose = true), broken.pair)
+        }
         val still = ClipPairs.parse(ClipJson.next(ClipJson.pair(ClipJson.video("song", atv), ClipJson.video("art", atv))), "song")
         assertNull(still.pair)
     }
@@ -124,6 +128,50 @@ class ClipMatchTest {
             "near",
             pick(ClipJson.row("far", "Blinding Lights", "The Weeknd", "3:23"), ClipJson.row("near", "Blinding Lights", "The Weeknd", "3:20")),
         )
+    }
+
+    @Test fun looseSearchKeepsEveryRuleExceptLength() {
+        fun loose(vararg rows: String, t: Track = track("Blinding Lights")) =
+            ClipSearch.pickLoose(t, ClipSearch.parse(ClipJson.search(*rows))).map { it.videoId }
+        assertEquals(listOf("clip"), loose(ClipJson.row("clip", "Blinding Lights (Official Video)", "The Weeknd", "4:22")))
+        assertEquals(emptyList<String>(), loose(ClipJson.row("teaser", "Blinding Lights", "The Weeknd", "0:30")))
+        assertEquals(emptyList<String>(), loose(ClipJson.row("teaser2", "Blinding Lights (Teaser)", "The Weeknd", "3:00")))
+        assertEquals(emptyList<String>(), loose(ClipJson.row("hour", "Blinding Lights", "The Weeknd", "1:00:00")))
+        assertEquals(emptyList<String>(), loose(ClipJson.row("live", "Blinding Lights (Live at Wembley)", "The Weeknd", "4:00")))
+        assertEquals(emptyList<String>(), loose(ClipJson.row("other", "Blinding Lights", "Teddy Swims", "4:22")))
+        assertEquals(emptyList<String>(), loose(ClipJson.row("ugc", "Blinding Lights", "The Weeknd", "4:22", "MUSIC_VIDEO_TYPE_UGC")))
+        for (mark in listOf("Lyric Video", "Official Audio", "Visualizer", "Sped Up", "Remix", "Cover", "Nightcore")) {
+            assertEquals(mark, emptyList<String>(), loose(ClipJson.row("v", "Blinding Lights ($mark)", "The Weeknd", "4:00")))
+        }
+        assertEquals(emptyList<String>(), loose(ClipJson.row("plain", "Solta", "NXGHT!", "3:00"), t = track("Solta (Slowed)", "NXGHT!", 180_000)))
+        // ближайшие по длине — первыми
+        assertEquals(
+            listOf("near", "far"),
+            loose(ClipJson.row("far", "Blinding Lights", "The Weeknd", "4:50"), ClipJson.row("near", "Blinding Lights", "The Weeknd", "4:22")),
+        )
+        // длина песни неизвестна: только разумные пределы
+        val unknown = Track("song", "Blinding Lights", listOf(ArtistRef(null, "The Weeknd")))
+        assertEquals(
+            listOf("ok"),
+            loose(
+                ClipJson.row("short", "Blinding Lights", "The Weeknd", "0:20"), ClipJson.row("ok", "Blinding Lights", "The Weeknd", "4:22"),
+                ClipJson.row("long", "Blinding Lights", "The Weeknd", "40:00"), t = unknown,
+            ),
+        )
+    }
+
+    @Test fun looseClipFollowsTrackAndLoops() {
+        val clip = ClipStream(
+            "song", "clip", "u", 136, "video/mp4", 1280, 720, contentLength = 1, durationMs = 90_000, expiresAtMs = 0, loose = true,
+        )
+        assertEquals(0L, clip.clipPositionMs(0))
+        assertEquals(89_999L, clip.clipPositionMs(89_999))
+        assertEquals(0L, clip.clipPositionMs(90_000))
+        assertEquals(20_000L, clip.clipPositionMs(200_000))
+        assertNull(clip.clipPositionMs(-1))
+        assertEquals(200_000L, clip.copy(durationMs = null).clipPositionMs(200_000))
+        // точный клип по кругу не идёт
+        assertNull(clip.copy(loose = false).clipPositionMs(200_000))
     }
 
     @Test fun formatPreference() {
