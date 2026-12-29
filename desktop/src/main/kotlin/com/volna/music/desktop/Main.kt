@@ -45,7 +45,7 @@ import java.io.File
 import kotlin.system.exitProcess
 
 /** Считает активные сессии ввода текста (поле с фокусом), чтобы горячие клавиши не мешали набору. */
-private val textInputCounter = object : PlatformTextInputInterceptor {
+internal val textInputCounter = object : PlatformTextInputInterceptor {
     override suspend fun interceptStartInputMethod(request: PlatformTextInputMethodRequest, nextHandler: PlatformTextInputSession): Nothing {
         DesktopShortcuts.textInputs.incrementAndGet()
         try { nextHandler.startInputMethod(request) } finally { DesktopShortcuts.textInputs.decrementAndGet() }
@@ -185,11 +185,10 @@ fun main(args: Array<String>) {
             state = state,
             title = "Lyra",
             icon = icon,
-            onKeyEvent = { e -> DesktopShortcuts.onKey(e) },
             onPreviewKeyEvent = { e ->
                 // Esc и Alt+← — «назад»
                 val isBack = e.type == KeyEventType.KeyDown && (e.key == Key.Escape || (e.isAltPressed && e.key == Key.DirectionLeft))
-                isBack && com.volna.music.ui.components.DesktopPopups.open == 0 && back.dispatch()
+                (isBack && com.volna.music.ui.components.DesktopPopups.open == 0 && back.dispatch()) || DesktopShortcuts.onPreviewKey(e)
             },
         ) {
             StartupTrace.mark("окно создано")
@@ -205,6 +204,7 @@ fun main(args: Array<String>) {
             // окно видно, но не в фокусе: декоративные анимации идут реже
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
             val lowPower = com.volna.music.desktop.ui.LowPower.enabled
+            LaunchedEffect(focused) { if (!focused) DesktopShortcuts.releaseKeys() }
             LaunchedEffect(focused, lowPower) {
                 com.volna.music.ui.components.DesktopMotion.fps = System.getProperty("lyra.motionFps")?.toIntOrNull() ?: com.volna.music.desktop.ui.LowPower.motionFps(focused, lowPower)
                 com.volna.music.ui.components.DesktopMotion.still = lowPower

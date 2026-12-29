@@ -267,6 +267,8 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
         }
         onDispose { DesktopShortcuts.handler = null }
     }
+    // за знакомством и выбором артистов пробел остаётся обычной клавишей интерфейса
+    androidx.compose.runtime.SideEffect { DesktopShortcuts.spaceBlocked = showOnboarding || showTour }
 
     val palette = rememberCoverPalette(currentTrack?.thumbnailUrl, currentTrack?.title ?: "lyra")
     val auraColors = if (currentTrack == null) BrandAura else listOf(palette.dominant.aura(), palette.vibrant.aura(), BrandAura[2])
