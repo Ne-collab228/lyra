@@ -241,6 +241,9 @@ interface DownloadRepository {
 /** DARK — устаревшее значение (до появления «Чёрной»), читается как BLACK. */
 enum class ThemeMode { DARK, LIGHT, SYSTEM, BLACK, AURA }
 
+/** Клип на фоне: 720p — это 15–30 МБ на песню, поэтому по умолчанию только по Wi-Fi. */
+enum class ClipMode { ALWAYS, WIFI_ONLY, OFF }
+
 data class AppSettings(
     val streamQualityWifi: AudioQuality = AudioQuality.HIGH,
     val streamQualityMobile: AudioQuality = AudioQuality.NORMAL,
@@ -260,6 +263,8 @@ data class AppSettings(
     val crossfadeSkipSameAlbum: Boolean = true,
     /** Экономия трафика на мобильной сети: буфер вперёд ≤15 с, мало предзагрузки. Выкл — на мобильной как на Wi-Fi. */
     val dataSaverMobile: Boolean = true,
+    /** Клип на фоне вместо градиента (Android). */
+    val clipMode: ClipMode = ClipMode.WIFI_ONLY,
 )
 
 interface SettingsRepository {

@@ -111,6 +111,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.AppSettings
+import com.volna.music.player.clip.ClipBackdrop
+import com.volna.music.player.clip.ClipVideo
+import com.volna.music.player.clip.ClipViewModel
+import com.volna.music.player.clip.rememberClipReveal
+import com.volna.music.player.clip.screensAlpha
+import com.volna.music.ui.components.LocalClipReveal
 import com.volna.music.domain.SettingsRepository
 import com.volna.music.ui.components.AuraBackground
 import com.volna.music.ui.components.BottomChromeScrim
@@ -234,6 +240,13 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val coverAccent = if (currentTrack == null) null else palette.toAccent()
     val isDark = MaterialTheme.volna.isDark
 
+    // Клип играющего трека на фоне вместо градиента: под экранами (кроме светлой темы) и под раскрытым плеером.
+    val clipVm: ClipViewModel = hiltViewModel()
+    // «Волна» и вход рисуют свой сплошной фон — под ними видео не нужно
+    val clipUnderScreens = isDark && !showOnboarding && nav.top != Route.Wave && nav.top != Route.Login
+    val clip = rememberClipReveal(clipVm.controller, surfaceVisible = expanded || clipUnderScreens)
+    val clipOn by remember(clip) { derivedStateOf { clip.value() > 0f } }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val heightPx = with(density) { maxHeight.toPx() }
 
@@ -243,16 +256,21 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             LocalReselectTick provides nav.reselectTick,
             LocalCoverAccent provides coverAccent,
         ) {
+            // слой клипа — ниже всего, вне источника стекла: видео не размывается и не перезаписывается
+            if (clip.needed) {
+                ClipBackdrop(clip.value, { expansion.value }, underScreens = isDark) { ClipVideo(clipVm.controller) }
+            }
             // Источник для размытия под стеклом навигации и мини-плеера: фон + контент экрана.
             // Стекло внутри самого контента слой не читает (иначе слой рисовался бы сам в себя).
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = screensAlpha(clip.value(), expansion.value) }.backdropSource(backdrop)) {
+                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize(), reveal = clip.value)
                 NavContent(nav, Modifier.fillMaxSize())
                 if (chromeVisible) BottomChromeScrim(bottomPadding)
             }
 
-            CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            Column(Modifier.align(Alignment.BottomCenter)) {
+            // поверх клипа стекло не размывает фон (видео в слой не попадает), а берёт плотную заливку
+            CompositionLocalProvider(LocalBackdrop provides backdrop.takeUnless { clipOn }) {
+            Column(Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = screensAlpha(clip.value(), expansion.value) }) {
         AnimatedVisibility(
             visible = !online && chromeVisible,
             enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(),
@@ -303,8 +321,12 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
         if (expanded) {
             PlayerSheetLayer(
                 expansion = expansion, navInset = navInset, track = currentTrack, motion = motion,
-                onExpand = { expand(it) }, onCollapse = { collapse(it) },
-            ) { exp, coverAlpha -> FullPlayer(onCollapse = { collapse() }, vm = playerVm, expansion = exp, coverAlpha = coverAlpha) }
+                onExpand = { expand(it) }, onCollapse = { collapse(it) }, clipReveal = clip.value,
+            ) { exp, coverAlpha ->
+                CompositionLocalProvider(LocalClipReveal provides clip.value) {
+                    FullPlayer(onCollapse = { collapse() }, vm = playerVm, expansion = exp, coverAlpha = coverAlpha)
+                }
+            }
         }
 
         SnackbarHost(

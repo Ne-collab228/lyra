@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.volna.music.domain.model.Track
 import com.volna.music.ui.components.Cover
+import com.volna.music.ui.components.NoClipReveal
 import com.volna.music.ui.components.stageOf
 import com.volna.music.ui.screens.player.fullPlayerCoverHeight
 import com.volna.music.ui.theme.Dimens
@@ -60,6 +62,8 @@ internal fun BoxWithConstraintsScope.PlayerSheetLayer(
     motion: Boolean,
     onExpand: (velocity: Float) -> Unit,
     onCollapse: (velocity: Float) -> Unit,
+    /** Клип под приложением (0..1): пока он виден, лист прозрачный и страницу не затемняет. */
+    clipReveal: () -> Float = NoClipReveal,
     content: @Composable (expansion: () -> Float, coverAlpha: () -> Float) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -72,11 +76,12 @@ internal fun BoxWithConstraintsScope.PlayerSheetLayer(
     val miniRadius = with(density) { 30.dp.toPx() }
 
     // затемнение страницы под плеером
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = (expansion.value * 0.75f).coerceIn(0f, 0.75f) }.background(Color.Black))
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = (expansion.value * 0.75f).coerceIn(0f, 0.75f) * (1f - clipReveal()) }.background(Color.Black))
 
     val dragState = rememberDraggableState { delta ->
         scope.launch { expansion.snapTo((expansion.value - delta / heightPx).coerceIn(0f, 1f)) }
     }
+    val sheetColor = MaterialTheme.colorScheme.background
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer {
@@ -99,7 +104,7 @@ internal fun BoxWithConstraintsScope.PlayerSheetLayer(
                     if (v > threshold || (v > -threshold && expansion.value < 0.75f)) onCollapse(ev) else onExpand(ev)
                 },
             )
-            .background(MaterialTheme.colorScheme.background),
+            .drawBehind { if (clipReveal() <= 0f) drawRect(sheetColor) },
     ) {
         content(
             { expansion.value.coerceIn(0f, 1f) },

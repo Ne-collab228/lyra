@@ -55,6 +55,7 @@ import com.volna.music.BuildConfig
 import com.volna.music.domain.model.Account
 import com.volna.music.domain.AppSettings
 import com.volna.music.domain.AuthState
+import com.volna.music.domain.ClipMode
 import com.volna.music.domain.ThemeMode
 import com.volna.music.domain.model.AudioQuality
 import com.volna.music.ui.components.Cover
@@ -100,7 +101,10 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), actions: ActionsView
 private val ThemeMode.label: String
     get() = when (this) { ThemeMode.DARK, ThemeMode.BLACK -> "Чёрная"; ThemeMode.AURA -> "Аура"; ThemeMode.LIGHT -> "Светлая"; ThemeMode.SYSTEM -> "Как в системе" }
 
-private enum class Dlg { StreamWifi, StreamMobile, Download, Theme, ResetWave, ResetStats, ExportStats, Logout }
+private val ClipMode.label: String
+    get() = when (this) { ClipMode.ALWAYS -> "Всегда"; ClipMode.WIFI_ONLY -> "Только по Wi-Fi"; ClipMode.OFF -> "Выключено" }
+
+private enum class Dlg { StreamWifi, StreamMobile, Clip, Download, Theme, ResetWave, ResetStats, ExportStats, Logout }
 
 @Composable
 fun SettingsContent(
@@ -144,6 +148,8 @@ fun SettingsContent(
                 ValueRow("Качество по Wi-Fi", s.streamQualityWifi.title) { dialog = Dlg.StreamWifi }
                 RowDivider()
                 ValueRow("Качество по мобильной сети", s.streamQualityMobile.title) { dialog = Dlg.StreamMobile }
+                RowDivider()
+                ValueRow("Клип на фоне", s.clipMode.label) { dialog = Dlg.Clip }
                 RowDivider()
                 CrossfadeRow(s.crossfadeSeconds) { v -> onUpdate { a -> a.copy(crossfadeSeconds = v) } }
                 if (s.crossfadeSeconds > 0) {
@@ -205,6 +211,7 @@ fun SettingsContent(
     when (dialog) {
         Dlg.StreamWifi -> ChoiceDialog("Качество по Wi-Fi", AudioQuality.entries.map { it to it.title }, s.streamQualityWifi, { onUpdate { a -> a.copy(streamQualityWifi = it) } }) { dialog = null }
         Dlg.StreamMobile -> ChoiceDialog("Качество по мобильной сети", AudioQuality.entries.map { it to it.title }, s.streamQualityMobile, { onUpdate { a -> a.copy(streamQualityMobile = it) } }) { dialog = null }
+        Dlg.Clip -> ChoiceDialog("Клип на фоне", ClipMode.entries.map { it to it.label }, s.clipMode, { onUpdate { a -> a.copy(clipMode = it) } }) { dialog = null }
         Dlg.Download -> ChoiceDialog(
             "Качество скачивания",
             AudioQuality.entries.map { it as AudioQuality? to it.title } + (null to "Спрашивать каждый раз"),

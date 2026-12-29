@@ -85,7 +85,7 @@ class PlayerControllerImpl @Inject constructor(
     private val likeResolver: com.volna.music.data.likes.LikeStatusResolver,
     private val stats: com.volna.music.data.stats.StatsRecorder,
     private val levelsProcessor: LevelsAudioProcessor,
-) : PlayerController {
+) : PlayerController, com.volna.music.player.clip.ClipAudio {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logExceptionHandler(TAG))
@@ -252,6 +252,11 @@ class PlayerControllerImpl @Inject constructor(
             .collect { eot -> safely(TAG) { player.pauseAtEndOfMediaItems = eot } } }
         restoreJob = scope.launch { restore() }
     }
+
+    // ───────────── Для клипа на фоне (только главный поток) ─────────────
+
+    override val audioPositionMs: Long get() = player.currentPosition.coerceAtLeast(0)
+    override val audioAdvancing: Boolean get() = player.isPlaying
 
     // ───────────── PlayerController ─────────────
 

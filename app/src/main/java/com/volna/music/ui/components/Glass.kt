@@ -218,6 +218,8 @@ fun AuraBackground(
     /** Мягкое приглушённое свечение у краёв, которое остаётся и в «Чёрной» теме (только плеер). */
     soft: Boolean = false,
     base: Color? = null,
+    /** Насколько фон уступает клипу под ним (см. [LocalClipReveal]): 1 — не рисуется совсем. */
+    reveal: () -> Float = NoClipReveal,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val volnaColors = LocalVolnaColors.current
@@ -232,13 +234,16 @@ fun AuraBackground(
     val c2 by animateColorAsState(colors.getOrElse(1) { colors.getOrElse(0) { BrandAura[1] } }, tween(700), label = "aura2")
     val c3 by animateColorAsState(colors.getOrElse(2) { colors.getOrElse(1) { BrandAura[2] } }, tween(700), label = "aura3")
     Box(
-        modifier.background(base).drawBehind {
+        modifier.drawBehind {
+            val keep = 1f - reveal().coerceIn(0f, 1f)
+            if (keep <= 0f) return@drawBehind
+            drawRect(base, alpha = keep)
             val w = size.width
             val h = size.height
             fun blob(color: Color, cx: Float, cy: Float, r: Float, a: Float) {
                 val center = Offset(w * cx, h * cy)
                 drawCircle(
-                    Brush.radialGradient(listOf(color.copy(alpha = a * intensity), Color.Transparent), center, r),
+                    Brush.radialGradient(listOf(color.copy(alpha = a * intensity * keep), Color.Transparent), center, r),
                     radius = r, center = center,
                 )
             }
@@ -254,7 +259,7 @@ fun AuraBackground(
                     blob(c3, 0.1f, 0.88f, w * 1.05f, 0.30f)
                 }
                 // затемнение к низу — под навигацией и мини-плеером фон почти чёрный
-                drawRect(Brush.verticalGradient(listOf(Color.Transparent, base.copy(alpha = 0.55f)), startY = h * 0.45f, endY = h))
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, base.copy(alpha = 0.55f * keep)), startY = h * 0.45f, endY = h))
             }
         },
         content = content,

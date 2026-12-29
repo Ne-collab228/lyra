@@ -108,6 +108,7 @@ import com.volna.music.ui.components.LikeBurst
 import com.volna.music.ui.components.LikeButton
 import com.volna.music.ui.components.AuraBackground
 import com.volna.music.ui.components.GlassCapsule
+import com.volna.music.ui.components.LocalClipReveal
 import com.volna.music.ui.components.aura
 import com.volna.music.ui.components.icon
 import com.volna.music.ui.components.openOutputSwitcher
@@ -242,6 +243,7 @@ fun FullPlayerContent(
     AuraBackground(
         auraColors,
         soft = true,
+        reveal = LocalClipReveal.current,
         modifier = modifier.fillMaxSize().semantics { contentDescription = "Плеер" },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
