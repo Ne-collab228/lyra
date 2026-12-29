@@ -2,6 +2,7 @@ package com.volna.music.data.stream
 
 import com.volna.music.data.innertube.InnertubeClient
 import com.volna.music.data.innertube.InnertubeConfig
+import com.volna.music.data.innertube.InnertubeHttpException
 import com.volna.music.data.innertube.body
 import com.volna.music.data.innertube.parse.PageParsers
 import com.volna.music.data.innertube.parse.get
@@ -45,20 +46,38 @@ interface ClipCatalog {
     suspend fun searchVideos(query: String): JsonElement?
 }
 
-/** Проверка ссылки реальными Range-запросами. */
+enum class ProbeResult {
+    OK,
+
+    /** Ссылка есть, но конец файла отдаёт 403: ограничение сессии. */
+    TAIL_REFUSED,
+
+    /** HTTP 429: YouTube просит остановиться. */
+    THROTTLED,
+    FAILED,
+}
+
+/** Проверка ссылки реальным Range-запросом. */
 fun interface ClipProbe {
-    suspend fun check(url: String, headers: Map<String, String>, contentLength: Long?): Boolean
+    suspend fun check(url: String, headers: Map<String, String>, contentLength: Long?): ProbeResult
 }
 
 /**
- * Начало и конец файла. Без PO Token часть сессий YouTube отдаёт только первый мегабайт, а дальше — 403,
- * поэтому проверка одного начала (или середины небольшого файла) ничего не доказывает.
+ * Один запрос конца файла. Без PO Token часть сессий YouTube отдаёт только первый мегабайт, а дальше — 403,
+ * поэтому проверка начала ничего не доказывает, а если отдаётся конец, то отдаётся и начало.
  */
 class RangeClipProbe(private val probe: RangeProbe) : ClipProbe {
-    override suspend fun check(url: String, headers: Map<String, String>, contentLength: Long?): Boolean {
-        if (probe.fetchRange(url, headers, 0, 1024).second <= 0) return false
+    override suspend fun check(url: String, headers: Map<String, String>, contentLength: Long?): ProbeResult {
         val tail = contentLength?.let { (it - 1024).coerceAtLeast(0) } ?: UNKNOWN_TAIL
-        return probe.fetchRange(url, headers, tail, 1024).second > 0
+        val (code, bytes) = probe.fetchRange(url, headers, tail, 1024)
+        return when {
+            bytes > 0 -> ProbeResult.OK
+            code == 429 -> ProbeResult.THROTTLED
+            code == 403 -> ProbeResult.TAIL_REFUSED
+            // размер неизвестен и файл короче — запрошенного места в нём просто нет
+            code == 416 && contentLength == null -> ProbeResult.OK
+            else -> ProbeResult.FAILED
+        }
     }
 
     private companion object { const val UNKNOWN_TAIL = 1_100_000L }
@@ -69,13 +88,15 @@ class ClipUnavailableException(message: String) : IOException(message)
 
 /**
  * Клип для трека: сам трек (если он видео) → официальная пара из `next` → поиск видео той же длины → тот же поиск
- * без совпадения длины (время приблизительное); затем ссылка на видеодорожку до 720p. Музыке не мешает: ждёт, пока звук получит ссылку, не трогает статистику клиентов и кэш звука.
- * Всё в памяти, на диск ничего не пишется.
+ * без совпадения длины (время приблизительное); затем ссылка на видеодорожку до 720p. Музыке не мешает: ждёт, пока
+ * звук получит ссылку, не трогает статистику клиентов и кэш звука. Отступает при отказах YouTube (429, «вы не бот»):
+ * блокировка сломала бы и музыку, поэтому цепочка сразу обрывается, а после [REFUSALS_TO_PAUSE] отказов подряд поиск
+ * клипов молчит [PAUSE_MS]. Входа для клипа не нужно. Всё в памяти, на диск ничего не пишется.
  */
 class ClipResolverImpl(
     private val catalog: ClipCatalog,
     private val player: PlayerFetcher,
-    /** Те же клиенты с новым visitorData: и «вы не бот», и ограничение «только первый мегабайт» привязаны к сессии. */
+    /** Те же клиенты с новым visitorData: только когда ссылка есть, а конец файла отдаёт 403 (раз на трек). */
     private val freshPlayer: PlayerFetcher?,
     private val newPipe: NewPipeFetcher,
     private val probe: ClipProbe,
@@ -102,7 +123,10 @@ class ClipResolverImpl(
         /** У этого видео нет подходящей картинки (или она статичная). */
         data object NoVideo : Attempt
 
-        class Failed(val reason: String, val needsLogin: Boolean = false) : Attempt
+        class Failed(val reason: String, val tailRefused: Boolean = false) : Attempt
+
+        /** 429 или «вы не бот»: дальше не спрашиваем. */
+        class Refused(val reason: String) : Attempt
     }
 
     private val cache = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
@@ -112,6 +136,37 @@ class ClipResolverImpl(
 
     /** trackId → (клиент → когда его ссылка отказала): такие идут в конец. */
     private val bad = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
+
+    /** Треки, для которых повтор с новым visitorData уже был. */
+    private val freshUsed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Отказов YouTube подряд; сбрасывается удачным ответом. */
+    private var refusals = 0
+    private var pausedUntilMs = 0L
+
+    @Synchronized
+    private fun checkPause() {
+        if (clock() < pausedUntilMs) throw ClipUnavailableException("Клип: пауза после отказов YouTube")
+    }
+
+    @Synchronized
+    private fun refused(reason: String): Nothing {
+        // счётчик не обнуляется по окончании паузы: ещё один отказ — и снова тишина
+        if (++refusals >= REFUSALS_TO_PAUSE) pausedUntilMs = clock() + PAUSE_MS
+        throw ClipUnavailableException("Клип: YouTube отказал ($reason)")
+    }
+
+    @Synchronized
+    private fun answered() {
+        refusals = 0
+    }
+
+    private suspend fun <T> catalogCall(block: suspend () -> T): T = try {
+        block()
+    } catch (e: InnertubeHttpException) {
+        if (e.code == 429) refused("HTTP 429")
+        throw e
+    }
 
     private fun entry(id: String): Entry? = synchronized(cache) { cache[id] }
 
@@ -131,9 +186,11 @@ class ClipResolverImpl(
     override suspend fun clip(track: Track): ClipStream? {
         val id = track.videoId
         cached(id).let { (stream, hit) -> if (hit) return stream }
+        checkPause()
         awaitAudio(id)
         return locks.getOrPut(id) { Mutex() }.withLock {
             cached(id).let { (stream, hit) -> if (hit) return@withLock stream }
+            checkPause()
             try {
                 withTimeout(timeoutMs) { find(track) }
             } catch (e: TimeoutCancellationException) {
@@ -151,7 +208,9 @@ class ClipResolverImpl(
                 return
             }
             // 403 на ещё не истёкшей ссылке — в следующий раз сначала другой клиент
-            if (stream.expiresAtMs > clock() && e.client != null) bad.getOrPut(trackId) { ConcurrentHashMap() }[e.client] = clock()
+            if (stream.expiresAtMs > clock() && e.client != null) {
+                bad.getOrPut(trackId) { ConcurrentHashMap() }[e.client.removeSuffix(FRESH)] = clock()
+            }
             cache[trackId] = Entry(e.source, null, null, e.savedAtMs, e.loggedIn)
         }
     }
@@ -168,7 +227,7 @@ class ClipResolverImpl(
             val self = ClipCandidate(id)
             resolve(track, self)?.let { return remember(id, self, it, logged) }
         } else {
-            val info = ClipPairs.parse(catalog.watch(id), id)
+            val info = ClipPairs.parse(catalogCall { catalog.watch(id) }, id)
             // в выдаче и на полках длительность бывает не указана — берём из ответа next
             val timed = if (track.durationMs != null) track else track.copy(durationMs = info.selfDurationMs)
             val direct = listOfNotNull(ClipCandidate(id).takeIf { info.selfType in ClipTypes.SELF_VIDEO }, info.pair?.takeIf { !it.loose })
@@ -194,27 +253,22 @@ class ClipResolverImpl(
 
     private suspend fun search(track: Track): List<VideoHit> {
         if (track.artists.isEmpty()) return emptyList()
-        val response = catalog.searchVideos((track.artistsText + " " + track.title).trim()) ?: return emptyList()
+        val response = catalogCall { catalog.searchVideos((track.artistsText + " " + track.title).trim()) } ?: return emptyList()
         return ClipSearch.parse(response)
     }
 
     /** null — у этого видео картинки для фона нет. Бросает [ClipUnavailableException], если ссылку получить не вышло. */
     private suspend fun resolve(track: Track, source: ClipCandidate, sameLength: Boolean = false): Attempt.Ok? {
-        val keys = buildList {
-            add(Clients.VISIONOS.key)
-            add(Clients.IOS_PRODUCER.key)
-            if (freshPlayer != null) addAll(listOf(Clients.VISIONOS.key + FRESH, Clients.IOS_PRODUCER.key + FRESH))
-            add(Clients.NEWPIPE)
-            if (loggedIn()) addAll(listOf("VISIONOS+auth", "TV_SAMSUNG+auth"))
-        }
         val badNow = bad[track.videoId]?.filterValues { clock() - it < BAD_TTL_MS }?.keys.orEmpty()
+        val keys = ArrayDeque(listOf(Clients.VISIONOS.key, Clients.IOS_PRODUCER.key, Clients.NEWPIPE).sortedBy { it in badNow })
         val failures = ArrayList<String>()
-        var needsLogin = false
-        for (key in keys.sortedBy { it in badNow }) {
-            // с cookie ходим, только если гостю отказано во входе
-            if (key.endsWith("+auth") && !needsLogin) continue
+        while (keys.isNotEmpty()) {
+            checkPause()
+            val key = keys.removeFirst()
             when (val a = attempt(key, track.videoId, source)) {
+                is Attempt.Refused -> refused("$key: ${a.reason}")
                 is Attempt.Ok -> {
+                    answered()
                     val expected = track.durationMs
                     val actual = a.stream.durationMs
                     if (sameLength && expected != null && actual != null && abs(expected - actual) > ClipTypes.DURATION_TOLERANCE_MS) return null
@@ -222,10 +276,14 @@ class ClipResolverImpl(
                     if (source.loose && actual != null && !ClipTypes.plausibleLength(actual, expected)) return null
                     return a
                 }
-                Attempt.NoVideo -> return null
+                Attempt.NoVideo -> {
+                    answered()
+                    return null
+                }
                 is Attempt.Failed -> {
                     if (a.reason.isNotEmpty()) failures += "$key: ${a.reason}"
-                    needsLogin = needsLogin || a.needsLogin
+                    val plain = key != Clients.NEWPIPE && !key.endsWith(FRESH)
+                    if (a.tailRefused && plain && freshPlayer != null && freshUsed.add(track.videoId)) keys.addFirst(key + FRESH)
                 }
             }
         }
@@ -243,19 +301,28 @@ class ClipResolverImpl(
             } else {
                 val variant = Clients.variant(key.removeSuffix(FRESH))!!
                 val call = (if (key.endsWith(FRESH)) freshPlayer!! else player).fetch(variant, videoId)
+                if (call.http == 429) return Attempt.Refused("HTTP 429")
                 val p = call.parsed ?: return Attempt.Failed(call.error ?: "нет ответа")
                 when {
                     p.isOk -> accept(key, trackId, source, p.formats, p.durationMs, p.expiresInSeconds, variant.spec.userAgent)
-                    // «вы не бот» / возраст: вошедшему может помочь запрос с cookie
-                    p.status == "LOGIN_REQUIRED" -> Attempt.Failed(p.status, needsLogin = true)
-                    p.status == "AGE_VERIFICATION_REQUIRED" -> Attempt.Failed("", needsLogin = true)
+                    // возрастное ограничение и закрытое видео: клипа просто нет; остальное «войдите» — это «вы не бот»
+                    p.status == "AGE_VERIFICATION_REQUIRED" -> Attempt.NoVideo
+                    p.status == "LOGIN_REQUIRED" -> if (p.ageGate || NOT_FOR_GUEST.containsMatchIn(p.reason.orEmpty()) &&
+                        !BOT.containsMatchIn(p.reason.orEmpty())
+                    ) Attempt.NoVideo else Attempt.Refused("вы не бот")
                     else -> Attempt.Failed("")
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Attempt.Failed(e.javaClass.simpleName)
+            val what = e.javaClass.simpleName
+            val text = what + " " + e.message.orEmpty()
+            when {
+                "ReCaptcha" in what || "NotBot" in what || BOT.containsMatchIn(text) -> Attempt.Refused(what)
+                "AgeRestricted" in what -> Attempt.NoVideo
+                else -> Attempt.Failed(what)
+            }
         }
     }
 
@@ -271,7 +338,12 @@ class ClipResolverImpl(
         if (ClipFormats.isStatic(f, duration)) return Attempt.NoVideo
         val url = js.materialize(source.videoId, f) ?: return Attempt.Failed("не удалось расшифровать URL")
         val headers = mapOf("User-Agent" to userAgent)
-        if (!probe.check(url, headers, f.contentLength)) return Attempt.Failed("Range: отказ")
+        when (probe.check(url, headers, f.contentLength)) {
+            ProbeResult.OK -> Unit
+            ProbeResult.TAIL_REFUSED -> return Attempt.Failed("конец файла: 403", tailRefused = true)
+            ProbeResult.THROTTLED -> return Attempt.Refused("HTTP 429")
+            ProbeResult.FAILED -> return Attempt.Failed("Range: отказ")
+        }
         val stream = ClipStream(
             trackId = trackId, clipVideoId = source.videoId, url = url, itag = f.itag, mimeType = f.mimeType,
             width = f.width, height = f.height, contentLength = f.contentLength, durationMs = duration,
@@ -289,6 +361,10 @@ class ClipResolverImpl(
         private const val LOOSE_TRIES = 3
         private const val NO_CLIP_TTL_MS = 6 * 3600_000L
         private const val BAD_TTL_MS = 10 * 60_000L
+        const val REFUSALS_TO_PAUSE = 2
+        const val PAUSE_MS = 30 * 60_000L
+        private val BOT = Regex("""not a bot|\bbot\b|\bбот\b|не бот|\b429\b|too many requests""", RegexOption.IGNORE_CASE)
+        private val NOT_FOR_GUEST = Regex("""\bage\b|возраст|inappropriate|private|ограниченн""", RegexOption.IGNORE_CASE)
         const val TIMEOUT_MS = 25_000L
         private const val AUDIO_SETTLE_MS = 1_000L
         private const val AUDIO_WAIT_MS = StreamResolverImpl.RESOLVE_TIMEOUT_MS
@@ -384,13 +460,18 @@ fun createClipResolver(
     json: Json,
     auth: AuthRepository,
     config: InnertubeConfig,
-    client: InnertubeClient,
     player: PlayerApi,
     js: JsPlayer,
     /** null — ждать звук не нужно (живые проверки). */
     streams: StreamResolverImpl?,
 ): ClipResolver = ClipResolverImpl(
-    catalog = InnertubeClipCatalog(client, InnertubeClient(http, json, GuestAuth(auth, http, json, fresh = false), config)),
+    // свои клиенты без повторов: на 429 запрос не повторяется
+    catalog = config.copy(maxAttempts = 1).let { once ->
+        InnertubeClipCatalog(
+            InnertubeClient(http, json, auth, once),
+            InnertubeClient(http, json, GuestAuth(auth, http, json, fresh = false), once),
+        )
+    },
     player = player,
     freshPlayer = { variant, videoId ->
         PlayerApi(http, json, GuestAuth(auth, http, json, fresh = true), NoPoTokenProvider, js).fetch(variant, videoId)

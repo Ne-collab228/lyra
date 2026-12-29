@@ -72,7 +72,7 @@ class ClipLiveTest {
         music = InnertubeMusicRepository(client, auth)
         val js = NewPipeJsPlayer(http)
         // та же сборка, что в приложении, только звук ждать не от кого
-        resolver = createClipResolver(http, json, auth, config, client, PlayerApi(http, json, auth, NoPoTokenProvider, js), js, null)
+        resolver = createClipResolver(http, json, auth, config, PlayerApi(http, json, auth, NoPoTokenProvider, js), js, null)
     }
 
     /** Читает дорожку с [from] до конца; возвращает число байт. */
