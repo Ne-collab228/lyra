@@ -17,13 +17,15 @@ data class ClipConditions(
     val wifi: Boolean = false,
     /** Режим энергосбережения системы. */
     val powerSave: Boolean = false,
-    /** Приложение на экране (экран погашен — тоже «нет»). */
+    /** Приложение на экране. */
     val foreground: Boolean = false,
+    /** Экран горит: с погашенным ни декодера, ни сети. */
+    val screenOn: Boolean = true,
     /** Есть где показывать: раскрыт плеер или под основными экранами виден фон. */
     val surfaceVisible: Boolean = false,
 ) {
     val allowed: Boolean
-        get() = foreground && surfaceVisible && !powerSave && online && when (mode) {
+        get() = foreground && screenOn && surfaceVisible && !powerSave && online && when (mode) {
             ClipMode.ALWAYS -> true
             ClipMode.WIFI_ONLY -> wifi
             ClipMode.OFF -> false

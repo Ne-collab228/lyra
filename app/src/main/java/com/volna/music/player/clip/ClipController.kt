@@ -89,6 +89,8 @@ internal class ClipController(
     internal var player: ExoPlayer? = null
         private set
     private var playerFor: String? = null
+    /** Трек, клип которого уже показывали: после возврата на экран кадр нужен и на паузе. */
+    private var openedFor: String? = null
     private var output: ClipOutput? = null
 
     private var firstFrame = false
@@ -130,6 +132,7 @@ internal class ClipController(
             stream = null
             failedFor = null
             refreshedFor = null
+            openedFor = null
             rebuffers = 0
         }
         track = current
@@ -229,7 +232,8 @@ internal class ClipController(
             return
         }
         if (resolvedFor != t.videoId) {
-            resolve(t.videoId)
+            // восстановленную на паузе очередь не ищем: запрос нужен, только когда трек действительно слушают
+            if (audio.audioAdvancing || openedFor == t.videoId) resolve(t.videoId)
             return
         }
         val s = stream ?: return // клипа нет
@@ -245,9 +249,10 @@ internal class ClipController(
         val advancing = audio.audioAdvancing
         val p = player
         if (p == null) {
-            // пока звук не пошёл, ничего не качаем (восстановленная на паузе очередь)
-            if (!advancing || target == null) return
-            if (expired(s)) { // ссылку берём заново до того, как она откажет
+            // пока звук ни разу не пошёл, ничего не качаем (восстановленная на паузе очередь)
+            if (target == null || (!advancing && openedFor != id)) return
+            if (expired(s) && refreshedFor != id) { // ссылку берём заново до того, как она откажет; только раз
+                refreshedFor = id
                 forget(id)
                 update()
             } else open(id, s, target)
@@ -305,6 +310,7 @@ internal class ClipController(
         val p = engine.createPlayer { buffering }
         player = p
         playerFor = id
+        openedFor = id
         firstFrame = false
         inGap = false
         aligning = true
@@ -318,7 +324,7 @@ internal class ClipController(
         val now = clock.elapsedRealtime()
         seekIssuedAt = now
         lastSeekAt = now
-        p.setMediaSource(engine.mediaSource(s), (target + leadMs).coerceAtLeast(0))
+        p.setMediaSource(engine.mediaSource(s), (target + if (audio.audioAdvancing) leadMs else 0L).coerceAtLeast(0))
         p.playWhenReady = audio.audioAdvancing
         p.prepare()
     }

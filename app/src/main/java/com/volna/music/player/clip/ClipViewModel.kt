@@ -46,7 +46,10 @@ class ClipViewModel @Inject constructor(
         override fun onReceive(context: Context?, intent: Intent?) = applyPowerSave()
     }
 
+    private val stopWatchingScreen: () -> Unit
+
     init {
+        stopWatchingScreen = watchScreen(context) { on -> controller.setConditions { it.copy(screenOn = on) } }
         ContextCompat.registerReceiver(
             context, powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
@@ -71,8 +74,23 @@ class ClipViewModel @Inject constructor(
 
     override fun onCleared() {
         runCatching { context.unregisterReceiver(powerReceiver) }
+        runCatching { stopWatchingScreen() }
         controller.release()
     }
+}
+
+/**
+ * Погашенный экран: [onChange] вызывается сразу с текущим состоянием и на каждое изменение, не дожидаясь,
+ * пока система остановит экран приложения. Возвращает отписку.
+ */
+internal fun watchScreen(context: Context, onChange: (Boolean) -> Unit): () -> Unit {
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = onChange(intent?.action != Intent.ACTION_SCREEN_OFF)
+    }
+    val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+    ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    onChange(context.getSystemService(PowerManager::class.java)?.isInteractive != false)
+    return { context.unregisterReceiver(receiver) }
 }
 
 /** Точная позиция есть у настоящего плеера; у подмен в тестах — из состояния. */

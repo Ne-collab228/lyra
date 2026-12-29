@@ -13,9 +13,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
@@ -27,7 +31,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.ui.components.stageOf
 import com.volna.music.ui.theme.LocalMotionEnabled
 import com.volna.music.ui.theme.Motion
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Затемнение под списками экранов: белый текст читается и на белом клипе. */
 private const val DIM_SCREENS = 0.68f
@@ -57,20 +63,27 @@ internal class ClipReveal(
  */
 @Composable
 internal fun rememberClipReveal(controller: ClipController, surfaceVisible: Boolean): ClipReveal {
+    val reveal = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var stops by remember { mutableIntStateOf(0) }
     // onStop приходит и при погашенном экране: плеер освобождается сразу, без ожидания рекомпозиции
     LifecycleStartEffect(controller) {
         controller.setConditions { it.copy(foreground = true) }
-        onStopOrDispose { controller.setConditions { it.copy(foreground = false) } }
+        onStopOrDispose {
+            controller.setConditions { it.copy(foreground = false) }
+            stops++
+            // кадра после возврата не будет, пока плеер не откроется заново: начинаем с градиента
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { reveal.snapTo(0f) }
+        }
     }
     LaunchedEffect(controller, surfaceVisible) {
         if (!surfaceVisible) delay(SURFACE_LINGER_MS)
         controller.setConditions { it.copy(surfaceVisible = surfaceVisible) }
     }
-    val visible by controller.visible.collectAsStateWithLifecycle()
+    val visible by controller.visible.collectAsState()
     val active by controller.active.collectAsStateWithLifecycle()
     val motion = LocalMotionEnabled.current
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(visible, motion) {
+    LaunchedEffect(visible, motion, stops) {
         val target = if (visible) 1f else 0f
         if (motion) reveal.animateTo(target, tween(Motion.Medium * 2)) else reveal.snapTo(target)
     }

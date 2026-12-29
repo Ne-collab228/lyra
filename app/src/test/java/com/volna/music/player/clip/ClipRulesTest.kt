@@ -1,5 +1,7 @@
 package com.volna.music.player.clip
 
+import com.volna.music.data.settings.toSettings
+import com.volna.music.data.settings.write
 import com.volna.music.domain.ClipMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +15,7 @@ class ClipRulesTest {
     @Test fun `clip is allowed only with screen, network and setting`() {
         assertTrue(ok.allowed)
         assertFalse(ok.copy(foreground = false).allowed)
+        assertFalse("экран погашен", ok.copy(screenOn = false).allowed)
         assertFalse(ok.copy(surfaceVisible = false).allowed)
         assertFalse(ok.copy(powerSave = true).allowed)
         assertFalse(ok.copy(online = false).allowed)
@@ -25,6 +28,17 @@ class ClipRulesTest {
 
     private fun plan(drift: Long, advancing: Boolean = true, since: Long = 10_000, correcting: Boolean = false, aligning: Boolean = false) =
         ClipSync.plan(drift, advancing, since, correcting, aligning)
+
+    @Test fun `clip setting survives storage, unknown value means default`() {
+        val prefs = androidx.datastore.preferences.core.mutablePreferencesOf()
+        assertEquals(ClipMode.WIFI_ONLY, prefs.toSettings().clipMode)
+        for (mode in ClipMode.entries) {
+            prefs.write(com.volna.music.domain.AppSettings(clipMode = mode))
+            assertEquals(mode, prefs.toSettings().clipMode)
+        }
+        prefs[androidx.datastore.preferences.core.stringPreferencesKey("clip_mode")] = "???"
+        assertEquals(ClipMode.WIFI_ONLY, prefs.toSettings().clipMode)
+    }
 
     @Test fun `small drift keeps normal speed`() {
         assertEquals(ClipSync.Plan.Play(1f), plan(0))

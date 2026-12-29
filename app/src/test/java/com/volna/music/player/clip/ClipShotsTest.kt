@@ -28,11 +28,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.volna.music.domain.AudioOutput
 import com.volna.music.domain.AudioOutputKind
-import com.volna.music.domain.BrowseEndpoint
-import com.volna.music.domain.BrowseItem
+import com.volna.music.domain.model.BrowseEndpoint
+import com.volna.music.domain.model.BrowseItem
 import com.volna.music.domain.NoClips
 import com.volna.music.domain.QueueSource
-import com.volna.music.domain.Section
+import com.volna.music.domain.model.Section
 import com.volna.music.domain.StreamTech
 import com.volna.music.domain.ThemeMode
 import com.volna.music.domain.model.LikeStatus
@@ -196,6 +196,24 @@ class ClipShotsTest {
         val values = FloatArray(9).also { view.getTransform(null).getValues(it) }
         assertEquals(coverScale(1080, 2400, 1280, 720).first, values[android.graphics.Matrix.MSCALE_X], 1e-3f)
         assertEquals(1f, values[android.graphics.Matrix.MSCALE_Y], 1e-3f)
+    }
+
+    @Test fun screenOffAndOnReachTheClipImmediately() {
+        val context: android.content.Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+        val power = org.robolectric.Shadows.shadowOf(context.getSystemService(android.os.PowerManager::class.java))
+        fun broadcast(action: String) {
+            context.sendBroadcast(android.content.Intent(action))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
+        val seen = ArrayList<Boolean>()
+        power.turnScreenOn(true)
+        val stop = watchScreen(context) { seen += it }
+        broadcast(android.content.Intent.ACTION_SCREEN_OFF)
+        broadcast(android.content.Intent.ACTION_SCREEN_ON)
+        assertEquals(listOf(true, false, true), seen)
+        stop()
+        broadcast(android.content.Intent.ACTION_SCREEN_OFF)
+        assertEquals("после отписки тишина", 3, seen.size)
     }
 
     @Test fun screenTellsTheControllerWhenItIsVisible() {

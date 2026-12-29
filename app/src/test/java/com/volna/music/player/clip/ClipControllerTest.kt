@@ -76,6 +76,7 @@ class ClipControllerTest {
     private val resolver = FakeResolver()
     private val players = ArrayList<ExoPlayer>()
     private var videoDurationMs = 200_000L
+    private var sourcesMade = 0
     private val surface = Surface(SurfaceTexture(1))
 
     private val engine = object : ClipEngine {
@@ -83,6 +84,7 @@ class ClipControllerTest {
             TestExoPlayerBuilder(context).setClock(clock).build().also { players += it }
 
         override fun mediaSource(stream: ClipStream): MediaSource {
+            sourcesMade++
             val window = FakeTimeline.TimelineWindowDefinition.Builder()
                 .setSeekable(true).setDurationUs(videoDurationMs * 1000).setWindowPositionInFirstPeriodUs(0).build()
             val frames = FakeMediaPeriod.TrackDataFactory { _, _ ->
@@ -115,7 +117,19 @@ class ClipControllerTest {
         ClipConditions(mode, online = true, wifi = true, foreground = true, surfaceVisible = true)
     }
 
-    private fun runUntil(timeoutMs: Long = 60_000, what: () -> Boolean) = RobolectricUtil.runMainLooperUntil({ what() }, timeoutMs, clock)
+    /** FakeClock идёт только по запланированным сообщениям: без плеера их нет, поэтому пока ждём, тикаем сами. */
+    private fun runUntil(timeoutMs: Long = 60_000, what: () -> Boolean) {
+        val handler = clock.createHandler(Looper.getMainLooper(), null)
+        val beat = object : Runnable {
+            override fun run() { handler.postDelayed(this, 50) }
+        }
+        handler.post(beat)
+        try {
+            RobolectricUtil.runMainLooperUntil({ what() }, timeoutMs, clock)
+        } finally {
+            handler.removeCallbacks(beat)
+        }
+    }
 
     private fun runFor(ms: Long) {
         val until = clock.elapsedRealtime() + ms
@@ -157,6 +171,7 @@ class ClipControllerTest {
         runFor(5_000)
         assertNull(controller.player)
         assertFalse(controller.visible.value)
+        assertTrue("и не ищем", resolver.asked.isEmpty())
         audio.play()
         controller.onAudio(a, true)
         controller.onAudio(a, false)
@@ -284,6 +299,60 @@ class ClipControllerTest {
         assertEquals("клип второй раз не ищем", listOf("a"), resolver.asked)
     }
 
+    @Test fun `screen off stops video and network at once, screen on picks the clip up where the song is`() {
+        startPlaying()
+        runFor(5_000)
+        val first = controller.player!!
+        val sources = sourcesMade
+
+        controller.setConditions { it.copy(screenOn = false) }
+        // сразу, без ожиданий: декодер и загрузка остановлены вместе с плеером
+        assertTrue(first.isReleased)
+        assertNull(controller.player)
+        assertFalse(controller.visible.value)
+        assertFalse(controller.active.value)
+        // музыка идёт дальше, а клип ничего не ищет и не качает, даже когда песня сменилась
+        val atOff = audio.audioPositionMs
+        runFor(30_000)
+        controller.onAudio(a, true)
+        controller.onAudio(a, false)
+        controller.onAudio(b, false)
+        audio.seek(0)
+        runFor(30_000)
+        assertEquals(1, players.size)
+        assertEquals(sources, sourcesMade)
+        assertEquals(listOf("a"), resolver.asked)
+        assertTrue(audio.audioAdvancing && atOff > 0)
+
+        controller.setConditions { it.copy(screenOn = true) }
+        runUntil { controller.visible.value }
+        runFor(5_000)
+        assertTrue("клип с того места, где песня: ${drift()}", abs(drift()) <= 300)
+        assertEquals(listOf("a", "b"), resolver.asked)
+    }
+
+    @Test fun `after screen on the clip continues from the current place of the same song`() {
+        startPlaying()
+        controller.setConditions { it.copy(screenOn = false) }
+        runFor(60_000)
+        controller.setConditions { it.copy(screenOn = true) }
+        assertTrue("плеер открывается сразу на текущем месте", controller.player!!.currentPosition >= 60_000)
+        runUntil { controller.visible.value }
+        runFor(5_000)
+        assertTrue("расхождение ${drift()}", abs(drift()) <= 300)
+
+        // погасили на паузе — после включения кадр того же места
+        audio.pause()
+        controller.onAudio(a, false)
+        controller.setConditions { it.copy(screenOn = false) }
+        controller.setConditions { it.copy(screenOn = true) }
+        runUntil { controller.visible.value }
+        runFor(3_000)
+        assertFalse(controller.player!!.isPlaying)
+        assertTrue("расхождение ${drift()}", abs(drift()) <= 300)
+        assertEquals("клип второй раз не ищем", listOf("a"), resolver.asked)
+    }
+
     @Test fun `power saving, mobile network, offline and hidden surface release the player`() {
         startPlaying()
         val changes = listOf<(ClipConditions) -> ClipConditions>(
@@ -335,6 +404,15 @@ class ClipControllerTest {
         startPlaying()
         assertEquals(listOf("a"), resolver.invalidated)
         assertEquals(2, resolver.asked.size)
+        assertEquals(1, players.size)
+    }
+
+    @Test fun `a link that always looks expired does not loop`() {
+        resolver.answer = { stream(it.videoId).copy(expiresAtMs = 1_000) }
+        startPlaying()
+        runFor(10_000)
+        assertEquals(2, resolver.asked.size)
+        assertEquals(listOf("a"), resolver.invalidated)
         assertEquals(1, players.size)
     }
 
