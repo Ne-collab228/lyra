@@ -302,9 +302,14 @@ object RenderMode {
         return names.any { name -> name.isNotBlank() && bad.none { name.contains(it, ignoreCase = true) } }
     }
 
+    /** Окно рисуется процессором: тяжёлому фону (клипу) там не место. */
+    var softwareRendering = false
+        private set
+
     /** Окно создано; если Skiko всё же выбрал программное рисование, выключаем эффекты до первого кадра. */
     fun onWindowReady(renderApi: String) {
         AppLog.i("Lyra", "Рисование: $renderApi")
+        softwareRendering = renderApi.startsWith("SOFTWARE", ignoreCase = true)
         if (System.getProperty("lyra.effects") == "force") return // только для проверок падения: эффекты и на программном рисовании
         if (renderApi.equals("SOFTWARE", true) || renderApi.equals("SOFTWARE_FAST", true) || renderApi.equals("SOFTWARE_COMPAT", true)) {
             if (android.os.Build.VERSION.SDK_INT > 30) AppLog.i("Lyra", "Рисование программное ($renderApi): эффекты выключены")

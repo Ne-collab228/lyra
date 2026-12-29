@@ -72,7 +72,7 @@ class ClipLiveTest {
         music = InnertubeMusicRepository(client, auth)
         val js = NewPipeJsPlayer(http)
         // та же сборка, что в приложении, только звук ждать не от кого
-        resolver = createClipResolver(http, json, auth, config, client, PlayerApi(http, json, auth, NoPoTokenProvider, js), js, null)
+        resolver = createClipResolver(http, json, auth, config, PlayerApi(http, json, auth, NoPoTokenProvider, js), js, null)
     }
 
     /** Читает дорожку с [from] до конца; возвращает число байт. */
@@ -143,7 +143,7 @@ class ClipLiveTest {
         assertTrue("прочитано целиком только $done клипа", done >= 3)
     }
 
-    /** Песни-обложки (ATV): клип либо с тем же названием, артистом и длиной, либо никакого. */
+    /** Песни-обложки (ATV): клип только с тем же названием и артистом (другой длины — приблизительный), либо никакого. */
     @Test fun songs_find_clip_or_nothing(): Unit = runBlocking {
         val found = listOf("a-ha take on me", "NXGHT SOLTA slowed").mapNotNull { q ->
             music.search(q, SearchFilter.ALL).sections.flatMap { it.items }

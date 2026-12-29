@@ -1,5 +1,6 @@
 package com.volna.music.data.stream
 
+import com.volna.music.data.innertube.InnertubeHttpException
 import com.volna.music.domain.ClipSegment
 import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.Track
@@ -13,7 +14,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -32,6 +38,10 @@ class ClipResolverImplTest {
     private var found: JsonElement? = null
     private var players: suspend (String, String) -> ParsedPlayer? = { _, _ -> ok() }
     private var probeOk: (String) -> Boolean = { true }
+    private var probeStatus: ProbeResult? = null
+    private var probes = 0
+    private var playerHttp = 200
+    private var newPipe: NewPipeFetcher = NewPipeFetcher { calls += "np"; throw IOException("np off") }
     private var fresh = false
     private var awaitAudio: suspend (String) -> Unit = {}
 
@@ -62,11 +72,14 @@ class ClipResolverImplTest {
         player = { v, id ->
             calls += "$id:${v.key}"
             val p = players(v.key, id)
-            PlayerCallResult(if (p == null) 0 else 200, p, if (p == null) "IOException" else null)
+            PlayerCallResult(if (p == null) 0 else playerHttp, p.takeIf { playerHttp == 200 }, if (p == null) "IOException" else null)
         },
         freshPlayer = if (fresh) PlayerFetcher { v, id -> calls += "$id:fresh"; PlayerCallResult(200, ok(), null) } else null,
-        newPipe = { throw IOException("np off") },
-        probe = { url, _, _ -> probeOk(url + "|" + calls.last()) },
+        newPipe = { newPipe.fetch(it) },
+        probe = { url, _, _ ->
+            probes++
+            probeStatus ?: if (probeOk(url + "|" + calls.last())) ProbeResult.OK else ProbeResult.TAIL_REFUSED
+        },
         js = NoJsPlayer,
         loggedIn = { logged },
         awaitAudio = { awaitAudio(it) },
@@ -109,10 +122,58 @@ class ClipResolverImplTest {
         assertEquals(0, searches)
     }
 
-    @Test fun searchResultMustKeepLengthAccordingToPlayerToo() = runTest {
+    @Test fun searchResultIsExactOnlyIfPlayerConfirmsLength() = runTest {
         found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "3:20"))
-        assertEquals("omv", resolver().clip(track())!!.clipVideoId)
+        assertFalse(resolver().clip(track())!!.loose)
         players = { _, _ -> ok(durationMs = 210_000) }
+        assertTrue(resolver().clip(track())!!.loose)
+    }
+
+    @Test fun longerOfficialClipIsShownLoosely() = runTest {
+        found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "4:22"))
+        players = { _, _ -> ok(durationMs = 262_000) }
+        val r = resolver()
+        val s = r.clip(track())!!
+        assertEquals("omv", s.clipVideoId)
+        assertTrue(s.loose)
+        assertEquals(150_000L, s.clipPositionMs(150_000))
+        assertEquals(1, searches)
+        // после отказа ссылки клип остаётся неточным и не ищется заново
+        r.invalidate("song")
+        assertTrue(r.clip(track())!!.loose)
+        assertEquals(1, searches)
+    }
+
+    @Test fun sameLengthWinsOverLoosePairAndOverOtherLengths() = runTest {
+        watch = { ClipJson.next(ClipJson.pair(ClipJson.video("song", ClipTypes.ATV), ClipJson.video("pair", ClipTypes.OMV, "4:22"))) }
+        found = ClipJson.search(
+            ClipJson.row("long", "Blinding Lights", "The Weeknd", "4:22"), ClipJson.row("same", "Blinding Lights", "The Weeknd", "3:21"),
+        )
+        val s = resolver().clip(track())!!
+        assertEquals("same", s.clipVideoId)
+        assertFalse(s.loose)
+    }
+
+    @Test fun loosePairComesBeforeLooseSearch() = runTest {
+        watch = { ClipJson.next(ClipJson.pair(ClipJson.video("song", ClipTypes.ATV), ClipJson.video("pair", ClipTypes.OMV, "4:30"))) }
+        found = ClipJson.search(ClipJson.row("hit", "Blinding Lights", "The Weeknd", "4:22"))
+        players = { _, _ -> ok(durationMs = 270_000) }
+        val s = resolver().clip(track())!!
+        assertEquals("pair", s.clipVideoId)
+        assertTrue(s.loose)
+    }
+
+    @Test fun staticLooseCandidateGivesWayToTheNextOne() = runTest {
+        found = ClipJson.search(
+            ClipJson.row("art", "Blinding Lights", "The Weeknd", "3:30"), ClipJson.row("omv", "Blinding Lights", "The Weeknd", "4:22"),
+        )
+        players = { _, id -> if (id == "art") ok(video(bitrate = 60_000), durationMs = 210_000) else ok(durationMs = 262_000) }
+        assertEquals("omv", resolver().clip(track())!!.clipVideoId)
+    }
+
+    @Test fun looseTeaserFoundByPlayerLengthIsDropped() = runTest {
+        watch = { ClipJson.next(ClipJson.pair(ClipJson.video("song", ClipTypes.ATV), ClipJson.video("pair", ClipTypes.OMV, "4:30"))) }
+        players = { _, _ -> ok(durationMs = 30_000) }
         assertNull(resolver().clip(track()))
     }
 
@@ -167,10 +228,8 @@ class ClipResolverImplTest {
 
     @Test fun unplayableVideoIsSimplyNoClip() = runTest {
         players = { _, _ -> status("ERROR") }
-        val r = ClipResolverImpl(
-            catalog, { v, id -> calls += "$id:${v.key}"; PlayerCallResult(200, status("ERROR"), null) }, null,
-            { NewPipeResult(emptyList(), null, "ua") }, { _, _, _ -> true }, NoJsPlayer, { false },
-        )
+        newPipe = NewPipeFetcher { NewPipeResult(emptyList(), null, "ua") }
+        val r = resolver()
         assertNull(r.clip(track(video = true)))
         assertNull(r.clip(track(video = true)))
         assertEquals(2, calls.size)
@@ -190,31 +249,156 @@ class ClipResolverImplTest {
         assertEquals("song:fresh", calls.last())
     }
 
-    @Test fun allGuestClientsAreTriedBeforeGivingUp() = runTest {
-        fresh = true
-        probeOk = { false }
+    private suspend fun failure(r: ClipResolverImpl, t: Track): ClipUnavailableException {
         try {
-            resolver().clip(track(video = true))
-            fail("ожидалась ошибка")
+            r.clip(t)
         } catch (e: ClipUnavailableException) {
-            assertTrue(e.message!!.contains("IOS_PRODUCER"))
+            return e
         }
-        assertEquals(listOf("song:VISIONOS", "song:IOS_PRODUCER", "song:fresh", "song:fresh"), calls)
+        throw AssertionError("ожидалась ошибка")
     }
 
-    @Test fun cookieClientsOnlyWhenGuestIsRefused() = runTest {
-        logged = true
-        players = { key, _ -> if (key.endsWith("+auth")) ok() else status("LOGIN_REQUIRED") }
-        assertNotNull(resolver().clip(track(video = true)))
-        assertEquals("song:VISIONOS+auth", calls.last())
+    @Test fun freshVisitorIsUsedOncePerTrackAndOnlyForRefusedTail() = runTest {
+        fresh = true
+        probeOk = { false }
+        val r = resolver()
+        failure(r, track(video = true))
+        assertEquals(listOf("song:VISIONOS", "song:fresh", "song:IOS_PRODUCER", "np"), calls)
         calls.clear()
-        players = { _, _ -> null }
-        try {
-            resolver().clip(track(video = true))
-            fail("ожидалась ошибка")
-        } catch (_: IOException) {
+        failure(r, track(video = true))
+        assertEquals(listOf("song:VISIONOS", "song:IOS_PRODUCER", "np"), calls)
+        // другая ошибка (не 403 на хвосте) нового visitorData не заслуживает
+        calls.clear()
+        probeStatus = ProbeResult.FAILED
+        failure(r, track("other", video = true))
+        assertTrue(calls.none { it.endsWith(":fresh") })
+    }
+
+    @Test fun botCheckStopsTheChainAtOnce() = runTest {
+        fresh = true
+        logged = true
+        players = { _, _ -> status("LOGIN_REQUIRED").copy(reason = "Войдите в аккаунт, чтобы подтвердить, что вы не бот") }
+        failure(resolver(), track(video = true))
+        assertEquals(listOf("song:VISIONOS"), calls)
+    }
+
+    @Test fun throttlingStopsTheChainAtOnce() = runTest {
+        fresh = true
+        playerHttp = 429
+        failure(resolver(), track(video = true))
+        assertEquals(listOf("song:VISIONOS"), calls)
+        calls.clear()
+        playerHttp = 200
+        probeStatus = ProbeResult.THROTTLED
+        failure(resolver(), track(video = true))
+        assertEquals(listOf("song:VISIONOS"), calls)
+        // на поиске пары и клипа тоже
+        calls.clear()
+        watch = { throw InnertubeHttpException(429, "") }
+        val r = resolver()
+        failure(r, track("a"))
+        failure(r, track("b"))
+        failure(r, track("c"))
+        assertEquals(2, watches)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun newPipeBotCheckCountsAsRefusal() = runTest {
+        players = { _, _ -> status("UNPLAYABLE") }
+        newPipe = NewPipeFetcher { calls += "np"; throw IOException("Sign in to confirm that you're not a bot") }
+        val r = resolver()
+        failure(r, track("a", video = true))
+        failure(r, track("b", video = true))
+        calls.clear()
+        failure(r, track("c", video = true))
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun twoRefusalsInARowPauseSearchForHalfAnHour() = runTest {
+        val r = resolver()
+        assertNotNull(r.clip(track("cached", video = true)))
+        var refuse = true
+        players = { _, _ -> if (refuse) status("LOGIN_REQUIRED") else ok() }
+        failure(r, track("a", video = true))
+        failure(r, track("b", video = true))
+        calls.clear()
+        refuse = false
+        now += ClipResolverImpl.PAUSE_MS - 1
+        failure(r, track("c", video = true))
+        failure(r, track("song"))
+        assertTrue(calls.isEmpty())
+        assertEquals(0, watches)
+        // готовое из кэша отдаётся и во время паузы
+        assertNotNull(r.clip(track("cached", video = true)))
+        assertTrue(calls.isEmpty())
+        now += 2
+        refuse = true
+        // после паузы первый же отказ включает её снова
+        failure(r, track("c", video = true))
+        calls.clear()
+        refuse = false
+        failure(r, track("d", video = true))
+        assertTrue(calls.isEmpty())
+        now += ClipResolverImpl.PAUSE_MS
+        assertNotNull(r.clip(track("d", video = true)))
+    }
+
+    @Test fun successResetsTheRefusalCount() = runTest {
+        var refuse = true
+        players = { _, _ -> if (refuse) status("LOGIN_REQUIRED") else ok() }
+        val r = resolver()
+        failure(r, track("a", video = true))
+        refuse = false
+        assertNotNull(r.clip(track("b", video = true)))
+        refuse = true
+        failure(r, track("c", video = true))
+        refuse = false
+        assertNotNull(r.clip(track("d", video = true)))
+    }
+
+    @Test fun ageRestrictionIsSimplyNoClip() = runTest {
+        logged = true
+        val restricted = listOf(
+            status("AGE_VERIFICATION_REQUIRED"),
+            status("LOGIN_REQUIRED").copy(reason = "Sign in to confirm your age"),
+            status("LOGIN_REQUIRED").copy(reason = "Anmelden", ageGate = true),
+        )
+        val r = resolver()
+        restricted.forEachIndexed { i, p ->
+            players = { _, _ -> p }
+            assertNull(r.clip(track("v$i", video = true)))
+            assertNull(r.clip(track("v$i", video = true)))
         }
-        assertTrue(calls.none { it.endsWith("+auth") })
+        assertEquals(listOf("v0:VISIONOS", "v1:VISIONOS", "v2:VISIONOS"), calls)
+    }
+
+    @Test fun ordinaryTrackCostsFewRequests() = runTest {
+        resolver().clip(track("video", video = true))
+        assertEquals(listOf("video:VISIONOS"), calls)
+        assertEquals(1, probes)
+        calls.clear()
+        probes = 0
+        found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "3:20"))
+        resolver().clip(track())
+        assertEquals(listOf("omv:VISIONOS"), calls)
+        assertEquals(listOf(1, 1, 1), listOf(watches, searches, probes))
+    }
+
+    @Test fun rangeProbeAsksOnlyForTheTail() = runTest {
+        val ranges = mutableListOf<String?>()
+        var code = 206
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            ranges += chain.request().header("Range")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("x")
+                .body((if (code == 206) "data" else "").toResponseBody()).build()
+        }.build()
+        val probe = RangeClipProbe(RangeProbe(http))
+        val expected = mapOf(206 to ProbeResult.OK, 403 to ProbeResult.TAIL_REFUSED, 429 to ProbeResult.THROTTLED, 500 to ProbeResult.FAILED)
+        for ((status, result) in expected) {
+            code = status
+            assertEquals(result, probe.check("https://g/v", emptyMap(), 5_000_000))
+        }
+        assertEquals(List(4) { "bytes=4998976-4999999" }, ranges)
     }
 
     @Test fun invalidateGivesNewLinkFromAnotherClientWithoutSearchingAgain() = runTest {

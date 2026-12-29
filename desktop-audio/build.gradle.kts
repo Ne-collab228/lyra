@@ -11,8 +11,8 @@ java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaV
  * Нативы FFmpeg/JavaCPP.
  *
  * Модуль тянет только Java-классы (javacpp, ffmpeg без -platform), а нативы подключаются отдельно и обрезаются
- * до аудио: остаются avcodec, avformat, avutil, swresample и их JNI-обёртки; без avfilter, swscale, avdevice,
- * postproc и ffmpeg/ffprobe. Приложению нужна ровно одна конфигурация (классификатор windows-x86_64):
+ * до нужного: остаются avcodec, avformat, avutil, swresample, swscale (кадры клипа на фоне) и их JNI-обёртки;
+ * без avfilter, avdevice, postproc и ffmpeg/ffprobe. Приложению нужна ровно одна конфигурация (классификатор windows-x86_64):
  *
  *     // desktop/build.gradle.kts
  *     implementation(project(":desktop-audio"))
@@ -43,21 +43,21 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-/** Всё, что не нужно для декодирования звука. */
-val videoOnlyPatterns = listOf(
-    "**/*avfilter*", "**/*swscale*", "**/*avdevice*", "**/*postproc*",
+/** Всё, что не нужно для декодирования звука и видео клипа. */
+val unusedNativePatterns = listOf(
+    "**/*avfilter*", "**/*avdevice*", "**/*postproc*",
     "**/ffmpeg.exe", "**/ffprobe.exe", "**/ffmpeg", "**/ffprobe",
 )
 
 fun slimNatives(name: String, classifier: String, raw: Configuration) = tasks.register<Jar>(name) {
     group = "build"
-    description = "Нативы FFmpeg+JavaCPP для $classifier только с аудиочастью."
+    description = "Нативы FFmpeg+JavaCPP для $classifier только с нужными библиотеками."
     archiveBaseName.set("desktop-audio-natives")
     archiveClassifier.set(classifier)
     destinationDirectory.set(layout.buildDirectory.dir("natives"))
     isPreserveFileTimestamps = false
     from({ raw.files.map { zipTree(it) } }) {
-        exclude(videoOnlyPatterns)
+        exclude(unusedNativePatterns)
         exclude("META-INF/MANIFEST.MF", "META-INF/maven/**")
     }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE

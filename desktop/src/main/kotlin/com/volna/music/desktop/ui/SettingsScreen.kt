@@ -141,6 +141,11 @@ fun DesktopSettingsScreen() {
             }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
+                Divider()
+                val clip by container.clips.enabled.collectAsStateWithLifecycle()
+                Switch2("Клип на фоне", "Видео без звука, около 15–30 МБ на песню" + if (LowPower.enabled) ". Сейчас не показывается: включена меньшая нагрузка" else "", clip) { v ->
+                    prefs.clipBackground = v; container.clips.setEnabled(v)
+                }
                 // запоминаем на время показа экрана: иначе после «Включить снова» строка исчезает вместе с новым пояснением
                 val showSafe = remember { com.volna.music.desktop.RenderMode.safeMode }
                 if (showSafe) {

@@ -2798,6 +2798,9 @@ jdk/internal/reflect/UnsafeIntegerFieldAccessorImpl
 android/os/Build$VERSION
 com/volna/music/desktop/di/AppContainer
 com/volna/music/desktop/di/AppContainer$Companion
+com/volna/music/desktop/clip/ClipController
+com/volna/music/desktop/clip/ClipSurface
+com/volna/music/desktop/ui/ClipBackdropKt
 com/volna/music/desktop/platform/SecretStoreImplKt
 com/sun/jna/platform/win32/Crypt32Util
 com/sun/jna/platform/win32/WinCrypt$DATA_BLOB
