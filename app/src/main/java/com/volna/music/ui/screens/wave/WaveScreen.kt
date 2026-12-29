@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -99,6 +101,8 @@ import kotlinx.coroutines.flow.map
 class WaveCallbacks(
     val back: () -> Unit = {},
     val openPlayer: () -> Unit = {},
+    /** Страница артиста; если артистов несколько — шторка выбора. */
+    val openArtists: () -> Unit = {},
     val openSettings: () -> Unit = {},
     val playPause: () -> Unit = {},
     val like: () -> Unit = {},
@@ -135,6 +139,7 @@ fun WaveScreen(
         style = wave.settings.activeLabels().joinToString(" · ").ifBlank { "Обычная волна" },
         cb = WaveCallbacks(
             back = nav.back, openPlayer = nav.openPlayer, openSettings = { sheet = true },
+            openArtists = playerVm::openArtists,
             playPause = playerVm::playPause, like = playerVm::toggleLike, dislike = playerVm::dislike,
             skipTo = playerVm::skipToIndex, next = playerVm::next,
             previous = if (LocalWaveLogoFit.current) playerVm::previous else null,
@@ -232,19 +237,31 @@ fun WaveScreenContent(
             Spacer(Modifier.height(24.dp))
             val title = ui.track?.title ?: "Запускаем волну…"
             val artist = ui.track?.artistsDisplay?.ifBlank { null } ?: " "
-            Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp).clickable(onClick = cb.openPlayer), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().clickable(onClick = cb.openPlayer).testTag("waveTitle"), contentAlignment = Alignment.Center) {
                 AnimatedContent(title, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "waveTitle") { t ->
                     Text(
                         t, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, lineHeight = 30.sp),
                         color = c.onMedia, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                }
+                // артист — своя область нажатия: сразу на страницу артиста, а не в плеер
+                Box(
+                    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                        .clickable(
+                            enabled = ui.track?.artists?.any { it.id != null } == true,
+                            onClickLabel = "Перейти к исполнителю", role = Role.Button, onClick = cb.openArtists,
+                        )
+                        .padding(horizontal = 16.dp).testTag("waveArtist"),
+                    contentAlignment = Alignment.Center,
+                ) {
                 AnimatedContent(artist, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "waveArtist") { a ->
                     Text(
                         a, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                         color = c.onMediaVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     )
+                }
                 }
             }
             }

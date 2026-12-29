@@ -3,6 +3,17 @@ package com.volna.music.ui.screens.player
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
 import com.volna.music.ui.theme.DarkScheme
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import com.volna.music.ui.components.ScrollingText
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
@@ -303,12 +314,12 @@ fun LyricsSheetContent(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (lyrics) {
-                    LyricsUi.Idle, LyricsUi.Loading -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        repeat(6) { SkeletonBox(Modifier.fillMaxWidth(if (it % 2 == 0) 0.9f else 0.65f).height(28.dp)) }
-                    }
+                    LyricsUi.Idle, LyricsUi.Loading -> LyricsSkeleton()
                     LyricsUi.Missing -> EmptyState(Icons.Rounded.Lyrics, "Текста нет", "Для этого трека текст песни не найден")
                     is LyricsUi.Error -> ErrorState(lyrics.message, onRetry)
-                    is LyricsUi.Ready -> LyricsView(lyrics, ui.positionMs, onSeek)
+                    is LyricsUi.Ready ->
+                        if (lyrics.videoId != null && lyrics.videoId != ui.track?.videoId) LyricsSkeleton()
+                        else key(lyrics.videoId, lyrics.lyrics.synced != null) { LyricsView(lyrics, ui.positionMs, onSeek) }
                 }
             }
         }
@@ -316,40 +327,82 @@ fun LyricsSheetContent(
 }
 
 @Composable
+private fun LyricsSkeleton() {
+    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        repeat(6) { SkeletonBox(Modifier.fillMaxWidth(if (it % 2 == 0) 0.9f else 0.65f).height(28.dp)) }
+    }
+}
+
+/** Сколько после ручной прокрутки не возвращать список к текущей строке. */
+internal const val LYRICS_FOLLOW_PAUSE_MS = 4_000L
+
+@Composable
 fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) {
     val synced = ready.lyrics.synced
     val state = rememberLazyListState()
     if (!synced.isNullOrEmpty()) {
-        val active = synced.indexOfLast { it.startMs <= positionMs }.coerceAtLeast(0)
-        LaunchedEffect(active) {
-            val vh = state.layoutInfo.viewportSize.height
-            state.animateScrollToItem(active, scrollOffset = -(vh / 3))
-        }
-        LazyColumn(
-            state = state,
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            itemsIndexed(synced) { i, line ->
-                val color by animateColorAsState(
-                    if (i == active) Color.White else Color.White.copy(alpha = 0.45f), label = "lyric",
-                )
-                Text(
-                    line.text.ifBlank { "♪" }, style = LyricsStyle, color = color,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onSeek(line.startMs) },
-                )
+        val active = synced.indexOfLast { it.startMs <= positionMs } // -1: вступление, ещё не поют
+        var following by remember { mutableStateOf(true) }
+        val dragged by state.interactionSource.collectIsDraggedAsState()
+        // колесо мыши не даёт событий перетаскивания: считаем щелчки отдельно, каждый заново отсчитывает паузу
+        var wheel by remember { mutableIntStateOf(0) }
+        LaunchedEffect(dragged, wheel) {
+            if (dragged) {
+                following = false
+            } else if (!following) {
+                delay(LYRICS_FOLLOW_PAUSE_MS)
+                following = true
             }
         }
+        LaunchedEffect(active, following) {
+            if (!following) return@LaunchedEffect
+            val vh = snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
+            state.animateScrollToItem(active.coerceAtLeast(0), scrollOffset = -(vh / 3))
+        }
+        Column(Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = state,
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("lyrics_lines")
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Scroll) {
+                                    following = false
+                                    wheel++
+                                }
+                            }
+                        }
+                    },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                itemsIndexed(synced) { i, line ->
+                    val color by animateColorAsState(
+                        if (i == active) Color.White else Color.White.copy(alpha = 0.45f), label = "lyric",
+                    )
+                    Text(
+                        line.text.ifBlank { "♪" }, style = LyricsStyle, color = color,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .clickable(onClickLabel = "Перемотать к этой строке") { following = true; onSeek(line.startMs) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            ready.lyrics.source?.let { LyricsSource(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) }
+        }
     } else {
-        LazyColumn(contentPadding = PaddingValues(24.dp)) {
+        LazyColumn(state = state, contentPadding = PaddingValues(24.dp)) {
             item {
                 Text(ready.lyrics.text, style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp), color = Color.White.copy(alpha = 0.92f))
-                ready.lyrics.source?.let {
-                    Text("Источник: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.volna.onMediaVariant, modifier = Modifier.padding(top = 24.dp))
-                }
+                ready.lyrics.source?.let { LyricsSource(it, Modifier.padding(top = 24.dp)) }
             }
         }
     }
+}
+
+@Composable
+private fun LyricsSource(source: String, modifier: Modifier = Modifier) {
+    Text("Источник: $source", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.volna.onMediaVariant, modifier = modifier)
 }
 
 // ───────────── Таймер сна ─────────────

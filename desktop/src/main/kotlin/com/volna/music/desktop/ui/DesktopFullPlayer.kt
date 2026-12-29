@@ -84,7 +84,8 @@ private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel) {
     var outputMenu by remember { mutableStateOf(false) }
     var outputs by remember { mutableStateOf<List<com.volna.music.desktop.audio.OutputDevice>>(emptyList()) }
     val track = ui.track
-    LaunchedEffect(track?.videoId, tab) { if (tab == 1) vm.loadLyrics() }
+    // длительность входит в ключ: тайминги LRCLIB сверяются с тем, что реально играет
+    LaunchedEffect(track?.videoId, tab, ui.durationMs > 0) { if (tab == 1) vm.loadLyrics() }
     LaunchedEffect(outputMenu) { if (outputMenu) outputs = runCatching { container.audio.outputs() }.getOrDefault(emptyList()) }
 
     val palette = rememberCoverPalette(track?.thumbnailUrl, track?.title ?: "lyra")

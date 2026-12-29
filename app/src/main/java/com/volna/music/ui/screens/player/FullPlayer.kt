@@ -195,7 +195,7 @@ fun FullPlayer(
         )
     }
     if (lyricsOpen) {
-        LaunchedEffect(ui.track?.videoId) { vm.loadLyrics() }
+        LaunchedEffect(ui.track?.videoId, ui.durationMs > 0) { vm.loadLyrics() }
         LyricsSheet(ui, lyrics, onSeek = vm::seekTo, onRetry = { vm.loadLyrics(force = true) }, onDismiss = { lyricsOpen = false })
     }
     if (sleep) {
