@@ -86,6 +86,9 @@ object StreamModule {
     fun resolver(impl: StreamResolverImpl): StreamResolver = impl
 
     @Provides @Singleton
+    fun clips(): com.volna.music.domain.ClipResolver = com.volna.music.domain.NoClips
+
+    @Provides @Singleton
     fun resolverExtras(impl: StreamResolverImpl): StreamResolverExtras = impl
 
     @Provides @Singleton

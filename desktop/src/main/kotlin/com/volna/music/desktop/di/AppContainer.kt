@@ -163,6 +163,7 @@ class AppContainer(
             )
         }
         bind<StreamResolver> { get<StreamResolverImpl>() }
+        bind<com.volna.music.domain.ClipResolver> { com.volna.music.domain.NoClips }
         bind<StreamResolverExtras> { get<StreamResolverImpl>() }
         bind<PlaybackReporter> { PlaybackReporterImpl(innerTubeClient(), get<PlayerApi>(), get<AuthRepository>()) }
 

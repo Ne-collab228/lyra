@@ -40,3 +40,9 @@ interface ClipResolver {
     /** Ссылка перестала работать (403, истекла): следующий [clip] получит новую. */
     fun invalidate(trackId: String)
 }
+
+/** Клипов нет: заглушка для тестов и до подключения настоящего поиска. */
+object NoClips : ClipResolver {
+    override suspend fun clip(track: Track): ClipStream? = null
+    override fun invalidate(trackId: String) = Unit
+}
