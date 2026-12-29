@@ -182,6 +182,52 @@ class InnertubeMusicRepository @Inject constructor(
             putIfNotNull("params", endpoint.params)
         }))
 
+    override suspend fun browsePage(endpoint: BrowseEndpoint, continuation: String?): Page<Section> {
+        if (continuation == null) {
+            val resp = client.post("browse", body {
+                put("browseId", endpoint.browseId)
+                putIfNotNull("params", endpoint.params)
+            })
+            return Page(PageParsers.pageSections(resp), ShelfParser.responseContinuation(resp))
+        }
+        val resp = client.post("browse", JsonObject(emptyMap()), continuation)
+        return nextPage(PageParsers.pageSections(resp), resp)
+    }
+
+    /**
+     * Выпуски берутся с общей страницы релизов артиста (`MPAD<канал>`) с сортировкой «По давности»: это единственный
+     * порядок, который держится по всем страницам (порядок по умолчанию после первой сотни перемешан). Точной даты
+     * YouTube не отдаёт, только год.
+     */
+    override suspend fun artistReleases(artistId: String, continuation: String?): Page<AlbumSummary> {
+        if (continuation != null) {
+            val resp = client.post("browse", JsonObject(emptyMap()), continuation)
+            return nextPage(releasesOf(resp), resp)
+        }
+        val first = try {
+            client.post("browse", body { put("browseId", "MPAD" + artistId.removePrefix("MPLA")) })
+        } catch (e: InnertubeHttpException) {
+            if (e.code == 400 || e.code == 404) return Page(emptyList()) else throw e
+        }
+        val byDate = PageParsers.releaseDateSortToken(first)
+        if (byDate == null) {
+            // сортировки нет (мало выпусков): упорядочиваем по году, внутри года как у YouTube
+            val items = releasesOf(first).sortedByDescending { it.year?.toIntOrNull() ?: 0 }
+            return Page(items, ShelfParser.responseContinuation(first))
+        }
+        val sorted = client.post("browse", JsonObject(emptyMap()), byDate)
+        return nextPage(releasesOf(sorted), sorted)
+    }
+
+    private fun releasesOf(resp: JsonElement): List<AlbumSummary> =
+        PageParsers.pageSections(resp).flatMap { it.items }.mapNotNull { (it as? BrowseItem.AlbumItem)?.album }
+
+    /** Вместо продолжения YouTube может ответить «Произошла ошибка» с кодом 200: это не конец списка. */
+    private fun <T> nextPage(items: List<T>, resp: JsonElement): Page<T> {
+        if (items.isEmpty()) throw InnertubeOperationException("YouTube Music не отдал продолжение списка")
+        return Page(items, ShelfParser.responseContinuation(resp))
+    }
+
     // ───────── Радио / очередь / связанное ─────────
 
     override suspend fun radio(videoId: String?, playlistId: String?, continuation: String?): Page<Track> {

@@ -110,6 +110,22 @@ class InnertubeLiveTest {
         println("moods: " + repo.moodsAndGenres().size)
     }
 
+    @Test fun artist_releases_by_date_and_all_tracks() = runBlocking {
+        val macan = "UCV0KDpkCCF44lcF7mg9hltw"
+        val state = kotlinx.coroutines.flow.MutableStateFlow(com.volna.music.domain.ArtistCatalog())
+        com.volna.music.domain.ArtistCatalogLoader(repo).load(macan, state)
+        val c = state.value
+        val years = c.releases.map { it.year?.toIntOrNull() ?: 0 }
+        val tracks = com.volna.music.domain.sortTracks(c.datedTracks(), com.volna.music.domain.TrackSort.NEWEST)
+        println("releases=${c.releases.size} types=${c.releases.groupingBy { it.type }.eachCount()} failed=${c.failed.size} songs=${c.songs?.size} foreign=${c.foreignYears.size} tracks=${tracks.size}")
+        println("first: " + tracks.take(5).map { "${it.title} (${it.album?.title})" })
+        println("last: " + tracks.takeLast(5).map { "${it.title} (${it.album?.title})" })
+        assertTrue(c.releases.size > 20)
+        assertEquals(years.sortedDescending(), years)
+        assertTrue(c.failed.isEmpty() && !c.listFailed && !c.songsFailed)
+        assertTrue(tracks.size >= c.releases.size / 2)
+    }
+
     @Test fun artist_and_playlist_pages() = runBlocking {
         val artists = repo.search("daft punk", SearchFilter.ARTISTS).sections.flatMap { it.items }.filterIsInstance<BrowseItem.ArtistItem>()
         val a = repo.artist(artists.first().artist.id)

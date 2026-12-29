@@ -14,6 +14,7 @@ sealed interface Route {
     val hidesChrome: Boolean get() = false
 
     @Serializable data class Artist(val id: String) : Route
+    @Serializable data class ArtistTracks(val id: String) : Route
     @Serializable data class Album(val id: String) : Route
     @Serializable data class Playlist(val id: String) : Route
     @Serializable data class Browse(val browseId: String, val params: String? = null, val title: String = "") : Route

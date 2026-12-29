@@ -101,6 +101,12 @@ interface MusicRepository {
     suspend fun playlist(id: String, continuation: String? = null): Playlist
     /** Страница «Ещё» у полки. */
     suspend fun browse(endpoint: BrowseEndpoint): List<Section>
+    /** Страница «Ещё» постранично: без [continuation] первая страница, с ним следующая. */
+    suspend fun browsePage(endpoint: BrowseEndpoint, continuation: String? = null): Page<Section> =
+        Page(if (continuation == null) browse(endpoint) else emptyList())
+
+    /** Все выпуски артиста (альбомы, синглы, EP), новые первыми. Пустой ответ: отдельной страницы выпусков нет. */
+    suspend fun artistReleases(artistId: String, continuation: String? = null): Page<AlbumSummary> = Page(emptyList())
 
     /** Радио: next с playlistId (RDAMVM<videoId>, радио артиста и т.п.). Основа кандидатов «Моей волны». */
     suspend fun radio(videoId: String? = null, playlistId: String? = null, continuation: String? = null): Page<Track>
