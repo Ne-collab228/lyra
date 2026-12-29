@@ -111,6 +111,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.domain.AppSettings
+import com.volna.music.player.clip.ClipBackdrop
+import com.volna.music.player.clip.ClipVideo
+import com.volna.music.player.clip.ClipViewModel
+import com.volna.music.player.clip.rememberClipReveal
+import com.volna.music.player.clip.screensAlpha
+import com.volna.music.ui.components.LocalClipReveal
 import com.volna.music.domain.SettingsRepository
 import com.volna.music.ui.components.AuraBackground
 import com.volna.music.ui.components.BottomChromeScrim
@@ -137,7 +143,12 @@ import com.volna.music.ui.screens.collection.LikedScreen
 import com.volna.music.ui.screens.diagnostics.DiagnosticsScreen
 import com.volna.music.ui.screens.home.HomeScreen
 import com.volna.music.ui.screens.login.LoginScreen
+import com.volna.music.ui.screens.onboarding.LocalOpenTour
 import com.volna.music.ui.screens.onboarding.OnboardingScreen
+import com.volna.music.ui.screens.onboarding.TourScreen
+import com.volna.music.ui.screens.onboarding.shouldShowTour
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.viewModelScope
 import com.volna.music.ui.screens.player.FullPlayer
 import com.volna.music.ui.screens.player.MiniPlayer
 import com.volna.music.ui.screens.player.PlayerViewModel
@@ -153,13 +164,20 @@ import javax.inject.Inject
 
 @HiltViewModel
 class RootViewModel @Inject constructor(
-    settingsRepo: SettingsRepository,
+    private val settingsRepo: SettingsRepository,
     val coordinator: UiCoordinator,
     network: com.volna.music.domain.NetworkMonitor,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsRepo.settings
     val settingsLoaded: StateFlow<Boolean> = settingsRepo.loaded
     val isOnline: StateFlow<Boolean> = network.isOnline
+
+    /** Приложение открыто по ссылке или из уведомления: знакомство не должно это перекрывать (см. shouldShowTour). */
+    var tourDeferred by mutableStateOf(false)
+
+    fun finishTour() {
+        if (!settings.value.tourDone) viewModelScope.launch { settingsRepo.update { it.copy(tourDone = true) } }
+    }
 }
 
 @Composable
@@ -188,7 +206,10 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val hasTrack by playerVm.hasTrack.collectAsStateWithLifecycle()
     val currentTrack by playerVm.currentTrack.collectAsStateWithLifecycle()
     val downloadStarted by coordinator.downloadStarted.collectAsStateWithLifecycle()
-    com.volna.music.ui.components.NotificationPermissionPrompt(ready = !showOnboarding && (hasTrack || downloadStarted))
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var tourRequested by rememberSaveable { mutableStateOf(false) }
+    val showTour = tourRequested || shouldShowTour(settings, vm.tourDeferred)
+    com.volna.music.ui.components.NotificationPermissionPrompt(ready = !showOnboarding && !showTour && (hasTrack || downloadStarted))
     val backdrop = rememberBackdrop()
     val scope = rememberCoroutineScope()
     val expansion = remember { Animatable(0f) }
@@ -235,6 +256,13 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val coverAccent = if (currentTrack == null) null else palette.toAccent()
     val isDark = MaterialTheme.volna.isDark
 
+    // Клип играющего трека на фоне вместо градиента: под экранами (кроме светлой темы) и под раскрытым плеером.
+    val clipVm: ClipViewModel = hiltViewModel()
+    // «Волна» и вход рисуют свой сплошной фон — под ними видео не нужно
+    val clipUnderScreens = isDark && !showOnboarding && nav.top != Route.Wave && nav.top != Route.Login
+    val clip = rememberClipReveal(clipVm.controller, surfaceVisible = expanded || clipUnderScreens)
+    val clipOn by remember(clip) { derivedStateOf { clip.value() > 0f } }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val heightPx = with(density) { maxHeight.toPx() }
 
@@ -243,17 +271,23 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             LocalChromeBottomPadding provides bottomPadding,
             LocalReselectTick provides nav.reselectTick,
             LocalCoverAccent provides coverAccent,
+            LocalOpenTour provides { tourRequested = true },
         ) {
+            // слой клипа — ниже всего, вне источника стекла: видео не размывается и не перезаписывается
+            if (clip.needed) {
+                ClipBackdrop(clip.value, { expansion.value }, underScreens = isDark) { ClipVideo(clipVm.controller) }
+            }
             // Источник для размытия под стеклом навигации и мини-плеера: фон + контент экрана.
             // Стекло внутри самого контента слой не читает (иначе слой рисовался бы сам в себя).
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = screensAlpha(clip.value(), expansion.value) }.backdropSource(backdrop)) {
+                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize(), reveal = clip.value)
                 NavContent(nav, Modifier.fillMaxSize())
                 if (chromeVisible) BottomChromeScrim(bottomPadding)
             }
 
-            CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            Column(Modifier.align(Alignment.BottomCenter)) {
+            // поверх клипа стекло не размывает фон (видео в слой не попадает), а берёт плотную заливку
+            CompositionLocalProvider(LocalBackdrop provides backdrop.takeUnless { clipOn }) {
+            Column(Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = screensAlpha(clip.value(), expansion.value) }) {
         AnimatedVisibility(
             visible = !online && chromeVisible,
             enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(),
@@ -304,8 +338,12 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
         if (expanded) {
             PlayerSheetLayer(
                 expansion = expansion, navInset = navInset, track = currentTrack, motion = motion,
-                onExpand = { expand(it) }, onCollapse = { collapse(it) },
-            ) { exp, coverAlpha -> FullPlayer(onCollapse = { collapse() }, vm = playerVm, expansion = exp, coverAlpha = coverAlpha) }
+                onExpand = { expand(it) }, onCollapse = { collapse(it) }, clipReveal = clip.value,
+            ) { exp, coverAlpha ->
+                CompositionLocalProvider(LocalClipReveal provides clip.value) {
+                    FullPlayer(onCollapse = { collapse() }, vm = playerVm, expansion = exp, coverAlpha = coverAlpha)
+                }
+            }
         }
 
         SnackbarHost(
@@ -319,7 +357,8 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             )
         }
 
-        if (showOnboarding) {
+        // выбор артистов — после знакомства
+        if (showOnboarding && !showTour) {
             var login by remember { mutableStateOf(false) }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (login) {
@@ -341,6 +380,11 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val prompt by coordinator.downloadPrompt.collectAsStateWithLifecycle()
     prompt?.let {
         DownloadQualityDialog(it.tracks, it.title, onConfirm = coordinator::confirmDownload, onDismiss = coordinator::dismissDownloadPrompt)
+    }
+
+    // Последним: поверх всего, и его «назад» главнее остальных.
+    if (showTour) {
+        TourScreen(fromSettings = tourRequested, onClose = { vm.finishTour(); tourRequested = false })
     }
 }
 

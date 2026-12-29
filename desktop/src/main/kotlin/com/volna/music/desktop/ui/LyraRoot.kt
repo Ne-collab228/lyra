@@ -84,7 +84,13 @@ import com.volna.music.ui.screens.collection.CollectionScreen
 import com.volna.music.ui.screens.collection.LikedScreen
 import com.volna.music.ui.screens.home.HomeScreen
 import com.volna.music.ui.screens.home.WaveViewModel
+import com.volna.music.ui.screens.onboarding.LocalOpenTour
 import com.volna.music.ui.screens.onboarding.OnboardingScreen
+import com.volna.music.ui.screens.onboarding.TourScreen
+import com.volna.music.ui.screens.onboarding.shouldShowTour
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.viewModelScope
 import com.volna.music.ui.screens.player.FullPlayer
 import com.volna.music.ui.screens.player.PlayerViewModel
 import com.volna.music.ui.screens.playlist.PlaylistScreen
@@ -101,13 +107,17 @@ import androidx.compose.ui.input.pointer.isBackPressed
 
 /** Состояние корня для общих ViewModel-механизмов (настройки и координатор интерфейса). */
 class DesktopRootViewModel @Inject constructor(
-    settingsRepo: SettingsRepository,
+    private val settingsRepo: SettingsRepository,
     val coordinator: UiCoordinator,
     network: com.volna.music.domain.NetworkMonitor,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsRepo.settings
     val settingsLoaded: StateFlow<Boolean> = settingsRepo.loaded
     val isOnline: StateFlow<Boolean> = network.isOnline
+
+    fun finishTour() {
+        if (!settings.value.tourDone) viewModelScope.launch { settingsRepo.update { it.copy(tourDone = true) } }
+    }
 }
 
 /** Жизненный цикл окна для общего кода экранов: RESUMED, пока окно видно, иначе CREATED. */
@@ -213,6 +223,11 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     var playerOpen by remember { mutableStateOf(false) }
     var onboardingLogin by remember { mutableStateOf(false) }
     val searchFocus = remember { com.volna.music.ui.SearchFocusRequest() }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var tourRequested by rememberSaveable { mutableStateOf(false) }
+    // запуск в трей окна не создаёт, поэтому знакомство дожидается первого открытия сам по себе
+    val showTour = tourRequested || shouldShowTour(settings, deferred = false)
+    val tourShown by rememberUpdatedState(showTour)
 
     val navigator = remember(nav) {
         Navigator(push = nav::push, selectTab = nav::select, back = { nav.back() }, openPlayer = { playerOpen = true })
@@ -238,7 +253,8 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
 
     val desktopPlayer = LocalServiceRegistry.current.get<com.volna.music.desktop.player.DesktopPlayerController>()
     androidx.compose.runtime.DisposableEffect(nav, playerVm) {
-        DesktopShortcuts.handler = { a ->
+        DesktopShortcuts.handler = handler@{ a ->
+            if (tourShown) return@handler // за знакомством ничего не должно играть и переключаться
             when (a) {
                 DesktopShortcuts.Action.PlayPause -> playerVm.playPause()
                 DesktopShortcuts.Action.Next -> playerVm.next()
@@ -262,7 +278,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     val sidebarVisible = chromeVisible || onWave // на «Волне» боковая панель остаётся, нижней панели плеера нет
     val screenColor = MaterialTheme.colorScheme.background // читать до when, см. LyraRoot
     val bareBottom = when {
-        showOnboarding -> screenColor
+        showOnboarding || showTour -> screenColor
         chromeVisible -> null
         onWave && !playerOpen -> Color.Black // «Волна» чёрная в любой теме
         else -> screenColor
@@ -283,6 +299,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
         com.volna.music.ui.LocalSearchFocusRequest provides searchFocus,
         LocalReselectTick provides nav.reselectTick,
         LocalCoverAccent provides coverAccent,
+        LocalOpenTour provides { tourRequested = true },
         com.volna.music.ui.components.LocalHoverPrepare provides { id: String -> desktopPlayer.prepare(id) },
         com.volna.music.ui.screens.wave.LocalWaveLogoFit provides true,
         com.volna.music.ui.screens.wave.LocalWaveLevelsOverride provides DebugWave.levels,
@@ -342,7 +359,8 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                     actionColor = MaterialTheme.colorScheme.inversePrimary,
                 )
             }
-            if (showOnboarding) {
+            // выбор артистов — после знакомства
+            if (showOnboarding && !showTour) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (onboardingLogin) {
                         LoginScreen(onDone = { onboardingLogin = false }, modifier = Modifier.fillMaxSize())
@@ -359,6 +377,8 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
         }
         TrackMenuHost()
         ArtistPickerHost(coordinator)
+        // последним: поверх всего, и его «назад» главнее остальных
+        if (showTour) TourScreen(fromSettings = tourRequested, onClose = { vm.finishTour(); tourRequested = false })
     }
 }
 

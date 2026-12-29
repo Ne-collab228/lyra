@@ -108,6 +108,7 @@ import com.volna.music.ui.components.LikeBurst
 import com.volna.music.ui.components.LikeButton
 import com.volna.music.ui.components.AuraBackground
 import com.volna.music.ui.components.GlassCapsule
+import com.volna.music.ui.components.LocalClipReveal
 import com.volna.music.ui.components.aura
 import com.volna.music.ui.components.icon
 import com.volna.music.ui.components.openOutputSwitcher
@@ -238,10 +239,14 @@ fun FullPlayerContent(
     val auraColors = listOf(palette.dominant.aura(), palette.vibrant.aura(), palette.dominant.aura(0.26f, 0.5f))
     var heartTick by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
+    val clipReveal = LocalClipReveal.current
+    // на телефоне обложка уступает клипу весь экран; жесты по её области (перелистывание, двойное касание) остаются
+    val coverGivesWay = !com.volna.music.ui.LocalDesktopUi.current
 
     AuraBackground(
         auraColors,
         soft = true,
+        reveal = clipReveal,
         modifier = modifier.fillMaxSize().semantics { contentDescription = "Плеер" },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -255,7 +260,10 @@ fun FullPlayerContent(
             // обложка во всю ширину, снизу растворяется в фон
             Box(
                 Modifier.fillMaxWidth().height(coverH)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = coverAlpha() }
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = coverAlpha() * (if (coverGivesWay) 1f - clipReveal() else 1f)
+                    }
                     .drawWithContent {
                         drawContent()
                         drawRect(

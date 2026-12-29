@@ -34,6 +34,7 @@ object DownloadNotifications {
             .setProgress(100, progress ?: 0, progress == null)
         if (waiting > 0) b.setSubText(context.getString(R.string.player_download_left, waiting))
         context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+            it.putExtra(com.volna.music.MainActivity.EXTRA_FROM_NOTIFICATION, true)
             b.setContentIntent(
                 android.app.PendingIntent.getActivity(context, 1, it, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT),
             )
