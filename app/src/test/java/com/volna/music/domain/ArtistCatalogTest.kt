@@ -1,5 +1,6 @@
 package com.volna.music.domain
 
+import com.volna.music.data.innertube.InnertubeHttpException
 import com.volna.music.domain.model.AlbumRef
 import com.volna.music.domain.model.Album
 import com.volna.music.domain.model.AlbumSummary
@@ -68,6 +69,8 @@ class ArtistCatalogTest {
         val running = AtomicInteger()
         @Volatile var peak = 0
         val broken = HashSet<String>()
+        @Volatile var blocked: (Int) -> Boolean = { false }
+        val songCalls = AtomicInteger()
         var gate: CompletableDeferred<Unit>? = null
 
         private fun summary(i: Int) = AlbumSummary("r$i", "Выпуск $i", listOf(me), (2026 - i).toString())
@@ -93,6 +96,7 @@ class ArtistCatalogTest {
         }
 
         override suspend fun playlist(id: String, continuation: String?): Playlist = tracked {
+            songCalls.incrementAndGet()
             if (continuation == null) Playlist(id, "Песни", tracks = listOf(t("t0", "Трек 0", album = "r0")), continuation = "2")
             else Playlist(id, "", tracks = listOf(t("feat", "Фит", album = "чужой"), t("s0", "Хит")))
         }
@@ -109,6 +113,7 @@ class ArtistCatalogTest {
             if (id == "r5") gate?.await()
             if (id in broken) throw java.io.IOException("нет сети")
             val n = id.drop(1).toInt()
+            if (blocked(n)) throw InnertubeHttpException(429, "")
             Album(id, null, id, listOf(me), tracks = listOf(t("t$n", "Трек $n")))
         }
     }
@@ -143,6 +148,57 @@ class ArtistCatalogTest {
         loader.load("UC1", state)
         assertTrue(state.value.failed.isEmpty())
         assertEquals("повторяется только неудавшийся выпуск", 11, music.albumCalls.get())
+    }
+
+    @Test fun releasesLoadInBatches() = runTest {
+        val music = Music(count = 450, pageSize = 100)
+        val state = MutableStateFlow(ArtistCatalog())
+        val loader = ArtistCatalogLoader(music)
+        loader.load("UC1", state)
+        assertEquals(450, state.value.releases.size)
+        assertEquals(200, music.albumCalls.get())
+        assertEquals(200, state.value.loadedReleases)
+        assertTrue(state.value.failed.isEmpty())
+        assertTrue(state.value.datedTracks().none { it.track.videoId == "t200" })
+
+        state.value = state.value.copy(limit = state.value.limit + RELEASE_BATCH, finished = false)
+        assertTrue("«Песни» не пропадают на время догрузки", state.value.datedTracks().any { it.track.videoId == "s0" })
+        loader.load("UC1", state)
+        assertEquals(400, music.albumCalls.get())
+        state.value = state.value.copy(limit = state.value.limit + RELEASE_BATCH, finished = false)
+        loader.load("UC1", state)
+        assertEquals(450, music.albumCalls.get())
+        assertEquals(450, state.value.loadedReleases)
+    }
+
+    @Test fun refusalsStopLoadingAndRetryContinues() = runTest {
+        val music = Music(count = 60, pageSize = 100)
+        music.blocked = { it >= 10 }
+        val state = MutableStateFlow(ArtistCatalog())
+        val loader = ArtistCatalogLoader(music)
+        loader.load("UC1", state)
+        assertTrue(state.value.stopped && state.value.finished)
+        assertEquals(10, state.value.loadedReleases)
+        assertEquals(50, state.value.failed.size)
+        // пять отказов и те запросы, что уже были в пути
+        assertTrue("запросов ${music.albumCalls.get()}", music.albumCalls.get() <= 10 + 5 + 3)
+        assertEquals("«Песни» после остановки не спрашиваем", 0, music.songCalls.get())
+
+        music.blocked = { false }
+        state.value = state.value.copy(finished = false)
+        loader.load("UC1", state)
+        assertTrue(!state.value.stopped && state.value.failed.isEmpty())
+        assertEquals(60, state.value.loadedReleases)
+        assertTrue(music.songCalls.get() > 0)
+    }
+
+    @Test fun scatteredRefusalsDoNotStop() = runTest {
+        val music = Music(count = 60, pageSize = 100)
+        music.blocked = { it % 7 == 0 }
+        val state = MutableStateFlow(ArtistCatalog())
+        ArtistCatalogLoader(music).load("UC1", state)
+        assertTrue(!state.value.stopped)
+        assertEquals(60, music.albumCalls.get())
     }
 
     @Test fun cancelStopsAndReopenContinuesFromMemory() = runTest {

@@ -1,5 +1,7 @@
 package com.volna.music.domain
 
+import com.volna.music.data.innertube.InnertubeHttpException
+import com.volna.music.domain.model.Album
 import com.volna.music.domain.model.AlbumRef
 import com.volna.music.domain.model.AlbumSummary
 import com.volna.music.domain.model.Artist
@@ -48,6 +50,12 @@ data class ArtistCatalog(
     /** Годы чужих выпусков, в которых вышли треки из «Песен». */
     val foreignYears: Map<String, Int?> = emptyMap(),
     val finished: Boolean = false,
+    /** Сколько первых выпусков загружать; растёт по «Загрузить ещё». */
+    val limit: Int = RELEASE_BATCH,
+    /** YouTube начал отказывать: дальше не спрашиваем, пока не нажмут «Повторить». */
+    val stopped: Boolean = false,
+    /** Первая порция уже загружена: «Песни» не пропадают из списка, пока грузится следующая. */
+    val settled: Boolean = false,
 ) {
     val loadedReleases: Int get() = releases.count { it.id in albums }
 
@@ -61,7 +69,7 @@ data class ArtistCatalog(
             val tracks = albums[release.id] ?: if (release.id in failed) continue else break
             for (t in tracks) out += DatedTrack(t.copy(album = t.album ?: AlbumRef(release.id, release.title)), i.toDouble(), out.size)
         }
-        if (finished) {
+        if (finished || settled) {
             val index = releases.withIndex().associate { it.value.id to it.index }
             for (t in songs.orEmpty()) out += DatedTrack(t, songAge(t, index), out.size)
         }
@@ -75,6 +83,29 @@ data class ArtistCatalog(
         val year = foreignYears[album] ?: return null
         return releases.indexOfLast { (it.year?.toIntOrNull() ?: 0) >= year } + 0.5
     }
+}
+
+/** Выпуски грузятся порциями: сотни запросов подряд приводят к блокировке, которая ломает и воспроизведение. */
+const val RELEASE_BATCH = 200
+
+/** Ответ, после которого спрашивать дальше вредно: лимит запросов, отказ в доступе или требование входа. */
+private fun isRefusal(e: Throwable) =
+    e is NotLoggedInException || (e is InnertubeHttpException && (e.code == 401 || e.code == 403 || e.code == 429))
+
+/** Считает отказы подряд; после [limit] запросы прекращаются. */
+private class Breaker(private val limit: Int = 5) {
+    private var streak = 0
+    @Volatile var tripped = false
+        private set
+
+    @Synchronized fun success() { streak = 0 }
+
+    @Synchronized fun failure(e: Throwable) {
+        streak = if (isRefusal(e)) streak + 1 else 0
+        if (streak >= limit) tripped = true
+    }
+
+    fun trip() { tripped = true }
 }
 
 private val spaces = Regex("[\\s\\u00A0]+")
@@ -150,42 +181,63 @@ class ArtistCatalogLoader(private val music: MusicRepository) {
 
     suspend fun load(artistId: String, state: MutableStateFlow<ArtistCatalog>) = coroutineScope {
         if (state.value.finished) return@coroutineScope
-        state.update { it.copy(listFailed = false, songsFailed = false) }
+        state.update { it.copy(listFailed = false, songsFailed = false, stopped = false) }
         val gate = Semaphore(PARALLEL)
+        val breaker = Breaker()
         val page = async { attempt { gate.withPermit { music.artist(artistId) } } }
-        val songs = launch {
-            if (state.value.songs != null) return@launch
-            val artist = page.await().getOrNull()
-            val list = artist?.let { attempt { songsOf(it, gate) } }
-            list?.getOrNull()?.let { l -> state.update { it.copy(songs = l) } }
-            if (list == null || list.isFailure) state.update { it.copy(songsFailed = true) }
-        }
         page.await().getOrNull()?.let { a -> state.update { it.copy(artistName = a.name) } }
 
-        if (!state.value.releasesComplete) listReleases(artistId, state, gate) { page.await().getOrThrow() }
+        if (!state.value.releasesComplete) listReleases(artistId, state, gate, breaker) { page.await().getOrThrow() }
 
         // выпуски по порядку, четыре запроса сразу
-        val queue = state.value.releases.filter { it.id !in state.value.albums }
+        val queue = state.value.releases.take(state.value.limit).filter { it.id !in state.value.albums }
         val next = java.util.concurrent.atomic.AtomicInteger()
         List(PARALLEL) {
             launch {
-                while (true) {
+                while (!breaker.tripped) {
                     val release = queue.getOrNull(next.getAndIncrement()) ?: break
-                    attempt { gate.withPermit { music.album(release.id) } }.fold(
-                        { album -> state.update { it.copy(albums = it.albums + (release.id to album.tracks), failed = it.failed - release.id) } },
-                        { state.update { it.copy(failed = it.failed + release.id) } },
+                    attempt { gate.withPermit { album(release.id) } }.fold(
+                        { album ->
+                            breaker.success()
+                            state.update { it.copy(albums = it.albums + (release.id to album.tracks), failed = it.failed - release.id) }
+                        },
+                        { e ->
+                            breaker.failure(e)
+                            state.update { it.copy(failed = it.failed + release.id) }
+                        },
                     )
                 }
             }
         }.forEach { it.join() }
 
-        songs.join()
-        loadForeignYears(state, gate)
-        state.update { it.copy(finished = true) }
+        // «Песни» — после выпусков: если YouTube уже отказывает, их не спрашиваем
+        if (!breaker.tripped && state.value.songs == null) {
+            val list = page.await().fold({ artist -> attempt { songsOf(artist, gate) } }, { Result.failure(it) })
+            list.fold(
+                { l -> state.update { it.copy(songs = l) } },
+                { e ->
+                    if (isRefusal(e)) breaker.trip()
+                    state.update { it.copy(songsFailed = true) }
+                },
+            )
+        }
+        if (!breaker.tripped) loadForeignYears(state, gate, breaker)
+        state.update {
+            // не запрошенные после остановки выпуски тоже считаются незагруженными
+            val left = if (breaker.tripped) it.releases.take(it.limit).map { r -> r.id }.filter { id -> id !in it.albums } else emptyList()
+            it.copy(failed = it.failed + left, stopped = breaker.tripped, finished = true, settled = true)
+        }
+    }
+
+    /** Вместо страницы выпуска может прийти пустая с просьбой войти: это отказ, а не выпуск без треков. */
+    private suspend fun album(id: String): Album {
+        val album = music.album(id)
+        if (album.tracks.isEmpty() && album.title.isBlank()) throw NotLoggedInException()
+        return album
     }
 
     private suspend fun listReleases(
-        artistId: String, state: MutableStateFlow<ArtistCatalog>, gate: Semaphore, artist: suspend () -> Artist,
+        artistId: String, state: MutableStateFlow<ArtistCatalog>, gate: Semaphore, breaker: Breaker, artist: suspend () -> Artist,
     ) {
         val all = LinkedHashMap<String, AlbumSummary>()
         fun publish(complete: Boolean) = state.update {
@@ -206,7 +258,9 @@ class ArtistCatalogLoader(private val music: MusicRepository) {
         if (result.isSuccess) {
             publish(complete = true)
         } else {
-            if (all.isEmpty()) attempt { releasesFromPage(artist(), gate) }.getOrNull()?.forEach { all.putIfAbsent(it.id, it) }
+            // после отказа не ходим и в обход
+            if (result.exceptionOrNull()?.let(::isRefusal) == true) breaker.trip()
+            if (all.isEmpty() && !breaker.tripped) attempt { releasesFromPage(artist(), gate) }.getOrNull()?.forEach { all.putIfAbsent(it.id, it) }
             publish(complete = false)
             state.update { it.copy(listFailed = true) }
         }
@@ -248,7 +302,7 @@ class ArtistCatalogLoader(private val music: MusicRepository) {
     }
 
     /** Песни с чужих выпусков: узнаём их год, чтобы они стояли на своём месте по дате. */
-    private suspend fun loadForeignYears(state: MutableStateFlow<ArtistCatalog>, gate: Semaphore) = coroutineScope {
+    private suspend fun loadForeignYears(state: MutableStateFlow<ArtistCatalog>, gate: Semaphore, breaker: Breaker) = coroutineScope {
         val c = state.value
         val own = c.releases.mapTo(HashSet()) { it.id }
         val known = c.albums.values.flatten().mapTo(HashSet()) { it.videoId }
@@ -257,8 +311,15 @@ class ArtistCatalogLoader(private val music: MusicRepository) {
             .take(MAX_FOREIGN)
             .forEach { id ->
                 launch {
-                    attempt { gate.withPermit { music.album(id) } }.getOrNull()?.let { album ->
-                        state.update { it.copy(foreignYears = it.foreignYears + (id to album.year?.toIntOrNull())) }
+                    gate.withPermit {
+                        if (breaker.tripped) return@withPermit
+                        attempt { album(id) }.fold(
+                            { album ->
+                                breaker.success()
+                                state.update { it.copy(foreignYears = it.foreignYears + (id to album.year?.toIntOrNull())) }
+                            },
+                            { breaker.failure(it) },
+                        )
                     }
                 }
             }
