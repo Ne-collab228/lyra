@@ -80,11 +80,6 @@ internal class ClipController(
     private var stream: ClipStream? = null
     private var resolving: String? = null
     private var resolveJob: Job? = null
-    private val cache = object : LinkedHashMap<String, Found>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Found>?) = size > 24
-    }
-
-    private class Found(val stream: ClipStream?)
 
     internal var player: ExoPlayer? = null
         private set
@@ -105,7 +100,7 @@ internal class ClipController(
 
     /** Декодер не поднялся или телефон не тянет: этот клип до конца процесса не пробуем. */
     private val disabled = HashSet<String>()
-    /** Сеть/поток подвели: молчим до смены трека или сети. */
+    /** Поток клипа подвёл (сеть, формат): молчим до смены трека или сети. */
     private var failedFor: String? = null
     private var refreshedFor: String? = null
 
@@ -162,17 +157,6 @@ internal class ClipController(
     // ───────────── Поиск клипа ─────────────
 
     private fun resolve(id: String) {
-        val cached = cache[id]
-        if (cached != null) {
-            val s = cached.stream
-            if (s == null || !expired(s)) {
-                resolvedFor = id
-                stream = s
-                update()
-                return
-            }
-            forget(id)
-        }
         if (resolving == id) return
         cancelResolve()
         resolving = id
@@ -184,8 +168,9 @@ internal class ClipController(
         val t = track ?: return
         if (resolving != t.videoId) return
         resolveJob = scope.launch {
+            // кэш ответов у самого ClipResolver; неудачу не повторяем до следующего включения трека
             val found = try {
-                Found(resolver.clip(t))
+                resolver.clip(t)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -194,12 +179,8 @@ internal class ClipController(
             }
             if (track?.videoId != t.videoId) return@launch
             resolving = null
-            if (found == null) failedFor = t.videoId
-            else {
-                cache[t.videoId] = found
-                resolvedFor = t.videoId
-                stream = found.stream
-            }
+            resolvedFor = t.videoId
+            stream = found
             update()
         }
     }
@@ -209,7 +190,6 @@ internal class ClipController(
     /** Ссылка больше не годится: следующий поиск получит новую. */
     private fun forget(id: String) {
         resolver.invalidate(id)
-        cache.remove(id)
         resolvedFor = null
         stream = null
     }

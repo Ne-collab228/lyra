@@ -437,7 +437,7 @@ class ClipControllerTest {
         assertFalse(controller.visible.value)
     }
 
-    @Test fun `search error is silent and retried when the network changes`() {
+    @Test fun `search error is silent and not repeated until the track is played again`() {
         resolver.answer = { throw java.io.IOException("сеть") }
         allow()
         audio.play()
@@ -448,7 +448,14 @@ class ClipControllerTest {
         resolver.answer = { stream(it.videoId) }
         controller.setConditions { it.copy(wifi = false) }
         allow()
+        controller.setConditions { it.copy(screenOn = false) }
+        allow()
+        runFor(5_000)
+        assertEquals("по кругу не повторяем", 1, resolver.asked.size)
+        controller.onAudio(b, false)
         runUntil { controller.visible.value }
+        controller.onAudio(a, false)
+        runUntil { controller.visible.value && resolver.asked == listOf("a", "b", "a") }
     }
 
     private companion object {
