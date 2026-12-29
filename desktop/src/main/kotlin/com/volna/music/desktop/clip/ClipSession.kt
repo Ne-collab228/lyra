@@ -73,6 +73,9 @@ internal class ClipSession(
         LockSupport.unpark(thread)
     }
 
+    /** Закрыт, и поток уже вышел. */
+    val finished: Boolean get() = closed && !thread.isAlive
+
     fun join(timeoutMs: Long): Boolean {
         thread.join(timeoutMs)
         return !thread.isAlive
@@ -88,6 +91,7 @@ internal class ClipSession(
         try {
             if (closed) return
             dec.open()
+            log("клип: ${dec.codecName}, поток открыт за ${(System.nanoTime() - started) / 1_000_000} мс")
             play(dec)
         } catch (e: Throwable) {
             if (!closed) {
@@ -151,7 +155,7 @@ internal class ClipSession(
             if (pts + dec.durationMs + LATE_MS < target || pts - drawn in 0 until MIN_GAP_MS) { pending = false; skipped++; continue }
             if (pts > target + EARLY_MS) { rest((pts - target).coerceAtMost(20)); continue }
             show(dec)
-            if (frames++ == 0) log("клип: ${dec.codecName} ${dec.width}×${dec.height}, первый кадр на ${pts / 1000} с")
+            if (frames++ == 0) log("клип: ${dec.width}×${dec.height}, первый кадр на ${pts / 1000} с")
             shown = true
             drawn = pts
             pending = false

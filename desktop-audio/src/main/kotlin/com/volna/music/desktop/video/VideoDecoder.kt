@@ -1,5 +1,6 @@
 package com.volna.music.desktop.video
 
+import com.volna.music.desktop.audio.CallbackSlots
 import com.volna.music.desktop.audio.TrackBytes
 import org.bytedeco.ffmpeg.avcodec.AVCodec
 import org.bytedeco.ffmpeg.avcodec.AVCodecContext
@@ -67,32 +68,36 @@ class VideoDecoder(private val bytes: TrackBytes) : AutoCloseable {
     @Throws(IOException::class)
     fun open() {
         avutil.av_log_set_level(avutil.AV_LOG_QUIET)
-        val read = object : Read_packet_Pointer_BytePointer_int() {
-            override fun call(opaque: Pointer?, buf: BytePointer?, bufSize: Int): Int {
-                if (aborted) return AVERROR_EXIT
-                return try {
-                    val n = bytes.read(ioPos, ioBuf, 0, minOf(bufSize, ioBuf.size))
-                    if (n < 0) return avutil.AVERROR_EOF()
-                    if (n == 0) return AVERROR_EIO
-                    buf!!.put(ioBuf, 0, n)
-                    ioPos += n
-                    n
-                } catch (e: IOException) {
-                    ioError = e
-                    AVERROR_EIO
-                } catch (e: Throwable) {
-                    ioError = IOException(e.message ?: e.javaClass.simpleName, e)
-                    AVERROR_EIO
+        val read = synchronized(CallbackSlots) {
+            object : Read_packet_Pointer_BytePointer_int() {
+                override fun call(opaque: Pointer?, buf: BytePointer?, bufSize: Int): Int {
+                    if (aborted) return AVERROR_EXIT
+                    return try {
+                        val n = bytes.read(ioPos, ioBuf, 0, minOf(bufSize, ioBuf.size))
+                        if (n < 0) return avutil.AVERROR_EOF()
+                        if (n == 0) return AVERROR_EIO
+                        buf!!.put(ioBuf, 0, n)
+                        ioPos += n
+                        n
+                    } catch (e: IOException) {
+                        ioError = e
+                        AVERROR_EIO
+                    } catch (e: Throwable) {
+                        ioError = IOException(e.message ?: e.javaClass.simpleName, e)
+                        AVERROR_EIO
+                    }
                 }
             }
         }
-        val seek = object : Seek_Pointer_long_int() {
-            override fun call(opaque: Pointer?, offset: Long, whence: Int): Long = when (whence and AVSEEK_FORCE.inv()) {
-                AVSEEK_SIZE -> bytes.length ?: -1L
-                SEEK_SET -> { ioPos = offset; offset }
-                SEEK_CUR -> { ioPos += offset; ioPos }
-                SEEK_END -> bytes.length?.let { ioPos = it + offset; ioPos } ?: -1L
-                else -> -1L
+        val seek = synchronized(CallbackSlots) {
+            object : Seek_Pointer_long_int() {
+                override fun call(opaque: Pointer?, offset: Long, whence: Int): Long = when (whence and AVSEEK_FORCE.inv()) {
+                    AVSEEK_SIZE -> bytes.length ?: -1L
+                    SEEK_SET -> { ioPos = offset; offset }
+                    SEEK_CUR -> { ioPos += offset; ioPos }
+                    SEEK_END -> bytes.length?.let { ioPos = it + offset; ioPos } ?: -1L
+                    else -> -1L
+                }
             }
         }
         readCb = read; seekCb = seek
@@ -276,8 +281,10 @@ class VideoDecoder(private val bytes: TrackBytes) : AutoCloseable {
             }
         } catch (_: Throwable) {}
         packet = null; frame = null; sws = null; codec = null; fmt = null; pb = null; stream = null; swsKey = ""
-        try { readCb?.deallocate() } catch (_: Throwable) {}
-        try { seekCb?.deallocate() } catch (_: Throwable) {}
+        synchronized(CallbackSlots) {
+            try { readCb?.deallocate() } catch (_: Throwable) {}
+            try { seekCb?.deallocate() } catch (_: Throwable) {}
+        }
         readCb = null; seekCb = null
     }
 

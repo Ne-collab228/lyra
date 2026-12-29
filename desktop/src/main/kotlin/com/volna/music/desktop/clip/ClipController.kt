@@ -96,7 +96,8 @@ class ClipController(
             } finally {
                 surface.hide(session)
                 session.close()
-                sessions.removeAll { it !== session && it.join(0) }
+                // уже остановившиеся потоки прежних сеансов; не ждём никого
+                sessions.removeIf { it.finished }
             }
             // по новой ссылке оказался другой файл: открываем его с того же места, один раз
             if (!reopened && generateSequence(error) { it.cause }.any { it is ClipChangedException }) {
