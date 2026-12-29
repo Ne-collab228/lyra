@@ -125,7 +125,7 @@ internal class ClipBytes(
                 }
                 try {
                     fetch(chunk)
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     lock.withLock {
                         chunks.remove(chunk.index)
                         // прерванный нарочно запрос — не ошибка
@@ -137,6 +137,8 @@ internal class ClipBytes(
                 }
             }
         } catch (_: InterruptedException) {
+        } catch (e: Throwable) {
+            lock.withLock { failure = IOException(e.javaClass.simpleName, e); changed.signalAll() }
         } finally {
             reader.close()
         }

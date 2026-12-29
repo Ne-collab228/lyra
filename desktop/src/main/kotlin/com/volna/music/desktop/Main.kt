@@ -203,6 +203,9 @@ fun main(args: Array<String>) {
             }
             // окно видно, но не в фокусе: декоративные анимации идут реже
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            // клип на фоне: окно нужно знать, чтобы заметить, что его целиком закрыли; смена фокуса — повод проверить сразу
+            LaunchedEffect(Unit) { container.windowHandle = com.volna.music.desktop.platform.nativeWindowHandle(window) }
+            LaunchedEffect(focused) { container.clips.recheck() }
             val lowPower = com.volna.music.desktop.ui.LowPower.enabled
             LaunchedEffect(focused) { if (!focused) DesktopShortcuts.releaseKeys() }
             LaunchedEffect(focused, lowPower) {

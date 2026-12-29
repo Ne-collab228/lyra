@@ -173,6 +173,27 @@ class ClipSessionTest {
         assertEquals(data[150_000], piece.also { bytes.read(150_000, it, 0, 1) }[0])
     }
 
+    @Test fun errorOnTheNetworkThreadFailsTheReadInsteadOfHanging() {
+        val broken = object : okhttp3.Call.Factory {
+            override fun newCall(request: okhttp3.Request): okhttp3.Call = throw OutOfMemoryError("нет памяти")
+        }
+        val bytes = ClipBytes(broken, RangeSource("http://127.0.0.1:1/x", totalLength = 10_000), null).also { closers += it }
+        assertTrue(runCatching { bytes.read(0, ByteArray(10), 0, 10) }.exceptionOrNull() is java.io.IOException)
+    }
+
+    @Test fun releaseDoesNotDropTheFrameThatWaitsToBeShown() {
+        val posted = ArrayList<Runnable>()
+        val surface = ClipSurface(post = { posted += it })
+        val image = org.jetbrains.skia.Image.makeRaster(org.jetbrains.skia.ImageInfo.makeN32Premul(2, 2), ByteArray(16), 8)
+        surface.begin(this)
+        surface.release() // освобождение поставлено раньше, чем пришёл кадр паузы
+        surface.publish(this, image, 0.3f)
+        posted.forEach { it.run() }
+        assertTrue(surface.visible)
+        assertEquals(0.3f, surface.brightness, 0f)
+        assertFalse(image.isClosed)
+    }
+
     @Test fun closeUnblocksAStalledRead() {
         val server = RangeServer(ByteArray(10_000)).also { closers += it }
         server.delayMs = 10_000

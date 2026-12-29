@@ -1,6 +1,7 @@
 package com.volna.music.desktop.clip
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,27 +21,34 @@ class ClipSurface(private val post: (Runnable) -> Unit = { javax.swing.SwingUtil
     var serial by mutableIntStateOf(0)
         private set
 
+    /** Яркость клипа 0..1 за последние секунды: по ней затемнение под текстом (1 — как белый). */
+    var brightness by mutableFloatStateOf(1f)
+        private set
+
     /** Только из потока интерфейса. */
     var image: Image? = null
         private set
 
     @Volatile private var owner: Any? = null
-    private val pending = AtomicReference<Pair<Any, Image>?>(null)
+    private class Frame(val source: Any, val image: Image, val brightness: Float)
+
+    private val pending = AtomicReference<Frame?>(null)
 
     /** Новый источник кадров; кадры и команды прежнего больше не принимаются. */
     fun begin(source: Any) { owner = source }
 
     /** Картинка переходит поверхности: освободит она. */
-    fun publish(source: Any, frame: Image) {
-        pending.getAndSet(source to frame)?.second?.close()
+    fun publish(source: Any, frame: Image, level: Float = 1f) {
+        pending.getAndSet(Frame(source, frame, level))?.image?.close()
         post(::take)
     }
 
     private fun take() {
-        val (source, frame) = pending.getAndSet(null) ?: return
-        if (source !== owner) { frame.close(); return }
+        val frame = pending.getAndSet(null) ?: return
+        if (frame.source !== owner) { frame.image.close(); return }
         image?.close()
-        image = frame
+        image = frame.image
+        brightness = frame.brightness
         serial++
         visible = true
     }
@@ -54,9 +62,11 @@ class ClipSurface(private val post: (Runnable) -> Unit = { javax.swing.SwingUtil
         post { if (owner == null) visible = false }
     }
 
-    /** Освободить кадр после затухания, если новый так и не появился. */
+    /**
+     * Освободить кадр после затухания, если новый так и не появился. Ждущий показа кадр не трогается (на паузе он может быть
+     * единственным): его заберёт уже поставленный [take].
+     */
     fun release() = post {
-        pending.getAndSet(null)?.second?.close()
         if (!visible) { image?.close(); image = null; serial++ }
     }
 }

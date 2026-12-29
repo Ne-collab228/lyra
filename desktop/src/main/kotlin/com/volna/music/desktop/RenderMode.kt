@@ -306,6 +306,16 @@ object RenderMode {
     var softwareRendering = false
         private set
 
+    /** Почему клипу на фоне на этой машине не место (графика); null — можно. От пробы эффектов и SDK_INT не зависит. */
+    fun clipBlocker(): String? = clipBlocker(softwareRendering, safeMode, gpu)
+
+    internal fun clipBlocker(software: Boolean, safe: Boolean, gpuSig: String): String? = when {
+        software -> "программное рисование"
+        safe -> "безопасный режим графики"
+        !gpuLooksReal(gpuSig) -> "виртуальный или удалённый видеоадаптер"
+        else -> null
+    }
+
     /** Окно создано; если Skiko всё же выбрал программное рисование, выключаем эффекты до первого кадра. */
     fun onWindowReady(renderApi: String) {
         AppLog.i("Lyra", "Рисование: $renderApi")

@@ -52,6 +52,7 @@ class VideoDecoder(private val bytes: TrackBytes) : AutoCloseable {
     private var sourceEof = false
     private var defaultDurationMs = 40L
     private var swsKey = ""
+    private var lumaRow = ByteArray(0)
 
     var codecName: String? = null; private set
 
@@ -235,6 +236,39 @@ class VideoDecoder(private val bytes: TrackBytes) : AutoCloseable {
         }
     }
 
+    /**
+     * Яркость светлых мест декодированного кадра, 0..1: по редкой сетке Y-плоскости берётся среднее в 8×6 клетках, ответ —
+     * пятая по яркости клетка (не меньше среднего по кадру). Мелкий блик не считается, светлая область — считается.
+     * Незнакомый формат (10 бит) — 1, как белый кадр.
+     */
+    fun brightness(): Float {
+        val fr = frame ?: return 1f
+        val format = fr.format()
+        val eightBit = format == avutil.AV_PIX_FMT_YUV420P || format == avutil.AV_PIX_FMT_YUVJ420P || format == avutil.AV_PIX_FMT_NV12 ||
+            format == avutil.AV_PIX_FMT_YUV422P || format == avutil.AV_PIX_FMT_YUV444P || format == avutil.AV_PIX_FMT_GRAY8
+        val w = fr.width()
+        val h = fr.height()
+        val stride = fr.linesize(0)
+        if (!eightBit || w < GRID_X || h < GRID_Y || stride < w) return 1f
+        if (lumaRow.size < w) lumaRow = ByteArray(w)
+        val plane = fr.data(0)
+        val cells = IntArray(CELLS_X * CELLS_Y)
+        for (y in 0 until GRID_Y) {
+            plane.position((2L * y + 1) * h / (2 * GRID_Y) * stride).get(lumaRow, 0, w)
+            for (x in 0 until GRID_X) {
+                val cell = y * CELLS_Y / GRID_Y * CELLS_X + x * CELLS_X / GRID_X
+                cells[cell] += lumaRow[((2 * x + 1) * w / (2 * GRID_X))].toInt() and 0xff
+            }
+        }
+        plane.position(0)
+        val perCell = GRID_X / CELLS_X * (GRID_Y / CELLS_Y)
+        val full = fr.color_range() == avutil.AVCOL_RANGE_JPEG || format == avutil.AV_PIX_FMT_YUVJ420P
+        fun level(sum: Float) = (if (full) sum / 255f else (sum - 16f) / 219f).coerceIn(0f, 1f)
+        val mean = cells.sum().toFloat() / (perCell * cells.size)
+        cells.sort()
+        return level(maxOf(mean, cells[cells.size - 5].toFloat() / perCell))
+    }
+
     /** Переводит декодированный кадр в BGRA ([width]×[height]) по адресу [address] со строками по [rowBytes] байт. */
     @Throws(IOException::class)
     fun copyBgra(address: Long, rowBytes: Int) {
@@ -296,6 +330,11 @@ class VideoDecoder(private val bytes: TrackBytes) : AutoCloseable {
     private companion object {
         const val MAX_LONG = 1280
         const val MAX_SHORT = 720
+        /** Сетка замера яркости: 32×18 точек, по 4×3 в каждой из 8×6 клеток. */
+        const val GRID_X = 32
+        const val GRID_Y = 18
+        const val CELLS_X = 8
+        const val CELLS_Y = 6
         const val IO_BUFFER = 64 * 1024
         const val IO_CHUNK = 64 * 1024
         const val AVERROR_EIO = -5

@@ -45,15 +45,22 @@ internal class ClipSession(
     /** Позиция трека; null — сейчас сверяться не с чем. */
     private val position: () -> Long?,
     private val surface: ClipSurface,
-    private val log: (String) -> Unit,
+    /** Первый кадр отдан на экран; значение — «1280×720 h264» для журнала. */
+    private val onShown: (String) -> Unit = {},
     private val onFrame: (ptsMs: Long, clipMs: Long) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     /** Завершается, когда клип больше не показывается из-за ошибки (значение — причина). */
     val failed = CompletableDeferred<Throwable>()
 
-    /** Был ли показан хотя бы один кадр. */
+    /** Был ли отдан хотя бы один кадр. */
     @Volatile var shown = false
         private set
+
+    private enum class Stage { OPENING, NO_AUDIO, NO_PLACE, ENDED, CATCHING_UP, WAITING_FRAME, DECODING }
+
+    @Volatile private var stage = Stage.OPENING
+    @Volatile private var framePts = 0L
+    @Volatile private var clipTime = 0L
 
     @Volatile private var closed = false
     @Volatile private var decoder: VideoDecoder? = null
@@ -81,28 +88,37 @@ internal class ClipSession(
         return !thread.isAlive
     }
 
-    private var frames = 0
-    private var skipped = 0
+    /** Почему кадра всё ещё нет, словами для журнала. */
+    fun describe(): String = when (stage) {
+        Stage.OPENING -> "видео ещё загружается"
+        Stage.NO_AUDIO -> "ждём звук этого трека"
+        Stage.NO_PLACE -> "в этом месте песни клипа нет"
+        Stage.ENDED -> "видео кончилось раньше этого места"
+        Stage.CATCHING_UP -> "догоняем звук (кадр ${framePts / 1000} с, нужен ${clipTime / 1000} с)"
+        Stage.WAITING_FRAME -> "кадр впереди звука (кадр ${framePts / 1000} с, звук ${clipTime / 1000} с)"
+        Stage.DECODING -> "декодируется"
+    }
+
+    private val brightness = BrightnessWindow()
 
     private fun run() {
-        val started = System.nanoTime()
-        val dec = VideoDecoder(bytes)
-        decoder = dec
+        var dec: VideoDecoder? = null
         try {
+            // конструктор тоже здесь: на нём впервые грузятся нативные библиотеки
+            dec = VideoDecoder(bytes)
+            decoder = dec
             if (closed) return
             dec.open()
-            log("клип: ${dec.codecName}, поток открыт за ${(System.nanoTime() - started) / 1_000_000} мс")
+            stage = Stage.DECODING
             play(dec)
         } catch (e: Throwable) {
-            if (!closed) {
-                log("клип: ${e.javaClass.simpleName}: ${e.message}")
-                failed.complete(e)
-            }
+            if (!closed) failed.complete(e)
         } finally {
             decoder = null
-            if (frames > 0) log("клип: показано кадров $frames, пропущено $skipped за ${(System.nanoTime() - started) / 1_000_000_000} с")
-            runCatching { dec.close() }
+            runCatching { dec?.close() }
             runCatching { bytes.close() }
+            // поток не может закончиться молча: контроллер ждёт либо закрытия, либо причины
+            if (!closed) failed.complete(IllegalStateException("поток клипа завершился"))
         }
     }
 
@@ -116,9 +132,10 @@ internal class ClipSession(
         var drawn = -1_000L // время последнего показанного кадра
         while (!closed) {
             val track = position()
-            if (track == null) { rest(30); continue }
+            if (track == null) { stage = Stage.NO_AUDIO; rest(30); continue }
             val target = stream.clipPositionMs(track)
             if (target == null) {
+                stage = Stage.NO_PLACE
                 // вступление или конец песни, которых в клипе нет
                 surface.hide(this)
                 previous = null
@@ -127,6 +144,7 @@ internal class ClipSession(
             }
             val jumped = previous.let { it == null || target < it - 400 || target > it + 1_500 }
             previous = target
+            clipTime = target
             val now = System.nanoTime()
             val lagging = target > last + LAG_MS && now - seekAt > 4_000_000_000L && !eof
             if (jumped && (target < last - 200 || target > last + SEEK_AHEAD_MS) || lagging) {
@@ -141,22 +159,23 @@ internal class ClipSession(
             }
             if (!pending) {
                 if (eof) {
+                    stage = Stage.ENDED
                     if (target > last + 500) surface.hide(this)
                     rest(100)
                     continue
                 }
                 dec.skipNonReference(target - last > 500)
                 pending = dec.decode()
-                if (pending) last = dec.ptsMs else eof = true
+                if (pending) { last = dec.ptsMs; framePts = last } else eof = true
                 continue
             }
             val pts = dec.ptsMs
             // опоздавший кадр и лишние кадры клипов на 50–60 к/с не переводятся в картинку и не рисуются
-            if (pts + dec.durationMs + LATE_MS < target || pts - drawn in 0 until MIN_GAP_MS) { pending = false; skipped++; continue }
-            if (pts > target + EARLY_MS) { rest((pts - target).coerceAtMost(20)); continue }
+            if (pts + dec.durationMs + LATE_MS < target || pts - drawn in 0 until MIN_GAP_MS) { stage = Stage.CATCHING_UP; pending = false; continue }
+            if (pts > target + EARLY_MS) { stage = Stage.WAITING_FRAME; rest((pts - target).coerceAtMost(20)); continue }
+            stage = Stage.DECODING
             show(dec)
-            if (frames++ == 0) log("клип: ${dec.width}×${dec.height}, первый кадр на ${pts / 1000} с")
-            shown = true
+            if (!shown) { shown = true; onShown("${dec.width}×${dec.height} ${dec.codecName}") }
             drawn = pts
             pending = false
             onFrame(pts, target)
@@ -171,7 +190,7 @@ internal class ClipSession(
             pixels.use { dec.copyBgra(it.addr, it.rowBytes) }
             // неизменяемая картинка делит память с bitmap, без копии
             bitmap.setImmutable()
-            surface.publish(this, Image.makeFromBitmap(bitmap))
+            surface.publish(this, Image.makeFromBitmap(bitmap), brightness.add(dec.ptsMs, dec.brightness()))
         } finally {
             bitmap.close()
         }
