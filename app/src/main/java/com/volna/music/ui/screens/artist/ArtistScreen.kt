@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
@@ -75,6 +78,7 @@ import com.volna.music.ui.components.toBackgroundTone
 import com.volna.music.ui.components.userMessage
 import com.volna.music.ui.navigation.ActionsViewModel
 import com.volna.music.ui.navigation.LocalNavigator
+import com.volna.music.ui.navigation.Route
 import com.volna.music.ui.navigation.rememberItemActions
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,6 +142,7 @@ fun ArtistScreen(
         state = state, currentVideoId = now.videoId, isPlaying = now.isPlaying,
         onBack = nav.back, onRetry = { vm.load(id, force = true) },
         onSubscribe = vm::toggleSubscribe,
+        onAllTracks = { a -> nav.push(Route.ArtistTracks(a.id)) },
         onPlay = { a -> actions.playAll(a.popularTracks()) },
         onWave = { a -> actions.playWave(WaveSeed.ByArtist(a.id, a.name)) },
         onTrack = { t, list -> actions.play(t, list) },
@@ -147,6 +152,7 @@ fun ArtistScreen(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ArtistContent(
     state: Load<Artist>,
@@ -157,6 +163,7 @@ fun ArtistContent(
     onPlay: (Artist) -> Unit,
     onWave: (Artist) -> Unit,
     onSubscribe: () -> Unit = {},
+    onAllTracks: (Artist) -> Unit = {},
     onTrack: (Track, List<Track>) -> Unit,
     onTrackMenu: (Track) -> Unit,
     itemActions: com.volna.music.ui.components.ItemActions,
@@ -180,9 +187,12 @@ fun ArtistContent(
                 LazyColumn(state = listState, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
                     item(key = "hero") { ArtistHero(artist, listState) }
                     item(key = "actions") {
-                        Row(
+                        // на узком телефоне кнопки переносятся на вторую строку, а не сжимаются
+                        FlowRow(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             Button(
                                 onClick = { onPlay(artist) }, enabled = popular.isNotEmpty(), modifier = Modifier.height(52.dp),
@@ -193,6 +203,14 @@ fun ArtistContent(
                                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(24.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Слушать", style = MaterialTheme.typography.labelLarge)
+                            }
+                            Row(
+                                Modifier.height(52.dp).glass(CircleShape, density = 0.45f).clickable { onAllTracks(artist) }.padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(22.dp), tint = com.volna.music.ui.components.glassContentColor)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Все треки", style = MaterialTheme.typography.labelLarge, color = com.volna.music.ui.components.glassContentColor)
                             }
                             Row(
                                 Modifier.height(52.dp).glass(CircleShape, density = 0.45f).clickable { onWave(artist) }.padding(horizontal = 20.dp),

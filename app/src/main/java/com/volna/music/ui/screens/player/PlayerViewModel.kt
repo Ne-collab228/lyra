@@ -21,6 +21,9 @@ import com.volna.music.player.SleepTimerState
 import com.volna.music.ui.navigation.Route
 import com.volna.music.ui.navigation.UiCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,7 +73,8 @@ sealed interface LyricsUi {
     data object Loading : LyricsUi
     data object Missing : LyricsUi
     data class Error(val message: String) : LyricsUi
-    data class Ready(val lyrics: Lyrics) : LyricsUi
+    /** [videoId] — чей это текст: чужой не показываем, пока грузится новый. */
+    data class Ready(val lyrics: Lyrics, val videoId: String? = null) : LyricsUi
 }
 
 @HiltViewModel
@@ -117,6 +121,9 @@ class PlayerViewModel @Inject constructor(
     private val _lyrics = MutableStateFlow<LyricsUi>(LyricsUi.Idle)
     val lyrics: StateFlow<LyricsUi> = _lyrics
     private var lyricsFor: String? = null
+    private var lyricsJob: Job? = null
+    /** Тайминги не удалось узнать из-за временного сбоя: при следующем открытии спросить снова. */
+    private var lyricsRetry = false
 
     fun playPause() = player.togglePlayPause()
     fun next() = player.next()
@@ -158,14 +165,33 @@ class PlayerViewModel @Inject constructor(
     fun navigate(route: Route) = coordinator.navigate(route)
 
     fun loadLyrics(force: Boolean = false) {
-        val t = ui.value.track ?: return
-        if (!force && lyricsFor == t.videoId && _lyrics.value !is LyricsUi.Error) return
-        lyricsFor = t.videoId
-        _lyrics.value = LyricsUi.Loading
-        viewModelScope.launch {
-            runCatching { music.lyrics(t.videoId) }
-                .onSuccess { _lyrics.value = if (it == null || it.text.isBlank()) LyricsUi.Missing else LyricsUi.Ready(it) }
-                .onFailure { _lyrics.value = LyricsUi.Error("Не удалось загрузить текст") }
+        val u = ui.value
+        val t = u.track ?: return
+        // Тайминги сверяются по длительности того, что реально играет.
+        val duration = u.durationMs.takeIf { it > 0 } ?: t.durationMs
+        val key = "${t.videoId}|${duration != null}"
+        val current = _lyrics.value
+        if (!force && lyricsFor == key && current !is LyricsUi.Error && !lyricsRetry) return
+        // Повтор для того же трека: уже показанный текст не заменяем заглушкой.
+        val keep = !force && lyricsFor == key && current is LyricsUi.Ready
+        lyricsFor = key
+        lyricsRetry = false
+        lyricsJob?.cancel() // ответ на прежний трек не должен попасть в новый
+        if (!keep) _lyrics.value = LyricsUi.Loading
+        lyricsJob = viewModelScope.launch {
+            var shown = keep
+            try {
+                music.lyrics(t.copy(durationMs = duration)).collect { found ->
+                    ensureActive()
+                    _lyrics.value = if (found == null || found.text.isBlank()) LyricsUi.Missing else LyricsUi.Ready(found, t.videoId)
+                    shown = _lyrics.value is LyricsUi.Ready
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                if (shown) lyricsRetry = true else _lyrics.value = LyricsUi.Error("Не удалось загрузить текст")
+            }
         }
     }
 

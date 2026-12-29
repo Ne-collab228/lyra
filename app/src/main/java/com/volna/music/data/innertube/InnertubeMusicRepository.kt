@@ -6,6 +6,8 @@ import com.volna.music.data.innertube.parse.LikeSink
 import com.volna.music.data.innertube.parse.ShelfParser
 import com.volna.music.data.innertube.parse.parseWatchLikeStatus
 import com.volna.music.data.likes.LikeStateStore
+import com.volna.music.data.lyrics.LrcLib
+import com.volna.music.data.lyrics.LrcResult
 import com.volna.music.data.innertube.parse.get
 import com.volna.music.data.innertube.parse.str
 import com.volna.music.domain.AuthRepository
@@ -28,6 +30,9 @@ import com.volna.music.domain.model.SearchFilter
 import com.volna.music.domain.model.SearchResults
 import com.volna.music.domain.model.Section
 import com.volna.music.domain.model.Track
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +40,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,6 +53,7 @@ class InnertubeMusicRepository @Inject constructor(
     private val client: InnertubeClient,
     private val auth: AuthRepository,
     private val likes: LikeStateStore? = null,
+    private val lrcLib: LrcLib? = null,
 ) : MusicRepository {
 
     init {
@@ -175,6 +182,52 @@ class InnertubeMusicRepository @Inject constructor(
             putIfNotNull("params", endpoint.params)
         }))
 
+    override suspend fun browsePage(endpoint: BrowseEndpoint, continuation: String?): Page<Section> {
+        if (continuation == null) {
+            val resp = client.post("browse", body {
+                put("browseId", endpoint.browseId)
+                putIfNotNull("params", endpoint.params)
+            })
+            return Page(PageParsers.pageSections(resp), ShelfParser.responseContinuation(resp))
+        }
+        val resp = client.post("browse", JsonObject(emptyMap()), continuation)
+        return nextPage(PageParsers.pageSections(resp), resp)
+    }
+
+    /**
+     * Выпуски берутся с общей страницы релизов артиста (`MPAD<канал>`) с сортировкой «По давности»: это единственный
+     * порядок, который держится по всем страницам (порядок по умолчанию после первой сотни перемешан). Точной даты
+     * YouTube не отдаёт, только год.
+     */
+    override suspend fun artistReleases(artistId: String, continuation: String?): Page<AlbumSummary> {
+        if (continuation != null) {
+            val resp = client.post("browse", JsonObject(emptyMap()), continuation)
+            return nextPage(releasesOf(resp), resp)
+        }
+        val first = try {
+            client.post("browse", body { put("browseId", "MPAD" + artistId.removePrefix("MPLA")) })
+        } catch (e: InnertubeHttpException) {
+            if (e.code == 400 || e.code == 404) return Page(emptyList()) else throw e
+        }
+        val byDate = PageParsers.releaseDateSortToken(first)
+        if (byDate == null) {
+            // сортировки нет (мало выпусков): упорядочиваем по году, внутри года как у YouTube
+            val items = releasesOf(first).sortedByDescending { it.year?.toIntOrNull() ?: 0 }
+            return Page(items, ShelfParser.responseContinuation(first))
+        }
+        val sorted = client.post("browse", JsonObject(emptyMap()), byDate)
+        return nextPage(releasesOf(sorted), sorted)
+    }
+
+    private fun releasesOf(resp: JsonElement): List<AlbumSummary> =
+        PageParsers.pageSections(resp).flatMap { it.items }.mapNotNull { (it as? BrowseItem.AlbumItem)?.album }
+
+    /** Вместо продолжения YouTube может ответить «Произошла ошибка» с кодом 200: это не конец списка. */
+    private fun <T> nextPage(items: List<T>, resp: JsonElement): Page<T> {
+        if (items.isEmpty()) throw InnertubeOperationException("YouTube Music не отдал продолжение списка")
+        return Page(items, ShelfParser.responseContinuation(resp))
+    }
+
     // ───────── Радио / очередь / связанное ─────────
 
     override suspend fun radio(videoId: String?, playlistId: String?, continuation: String?): Page<Track> {
@@ -213,8 +266,35 @@ class InnertubeMusicRepository @Inject constructor(
         return PageParsers.pageSections(client.post("browse", body { put("browseId", browseId) }))
     }
 
-    override suspend fun lyrics(videoId: String): Lyrics? {
-        val id = YoutubeLinks.videoIdOrSelf(videoId)
+    /** Порядок: тайминги YouTube (только со входом) → тайминги LRCLIB → обычный текст YouTube. */
+    override fun lyrics(track: Track): Flow<Lyrics?> = flow {
+        var failure: Exception? = null
+        val youtube = try {
+            youtubeLyrics(YoutubeLinks.videoIdOrSelf(track.videoId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = e
+            null
+        }
+        if (youtube != null) emit(youtube) // обычный текст показываем сразу, не дожидаясь LRCLIB
+        if (!youtube?.synced.isNullOrEmpty()) return@flow
+        when (val found = lrcLib?.find(track, youtube?.text)) {
+            is LrcResult.Found -> {
+                val text = youtube?.text ?: found.lines.joinToString("\n") { it.text }
+                emit(Lyrics(text, LrcLib.SOURCE, found.lines))
+                return@flow
+            }
+            LrcResult.Failed -> throw failure ?: IOException("LRCLIB не ответил")
+            LrcResult.NotFound, null -> Unit
+        }
+        if (youtube == null) {
+            failure?.let { throw it }
+            emit(null)
+        }
+    }
+
+    private suspend fun youtubeLyrics(id: String): Lyrics? {
         val browseId = watchTabs(id).lyricsBrowseId ?: return null
         val plain = PageParsers.parseLyrics(client.post("browse", body { put("browseId", browseId) }))
         if (auth.state.value !is AuthState.LoggedIn) return plain
@@ -226,7 +306,7 @@ class InnertubeMusicRepository @Inject constructor(
             null
         }
         if (synced.isNullOrEmpty()) return plain
-        return Lyrics(plain?.text ?: synced.joinToString("\n") { it.text }, plain?.source, synced)
+        return Lyrics(plain?.text ?: synced.joinToString("\n") { it.text }, plain?.source ?: "YouTube Music", synced)
     }
 
     override suspend fun track(videoId: String): Track {

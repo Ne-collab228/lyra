@@ -1,5 +1,7 @@
 package com.volna.music.desktop.debug
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.NotLoggedInException
 import com.volna.music.domain.model.*
@@ -131,7 +133,7 @@ class DemoMusic(private val offline: Boolean = false, private val guest: () -> B
     }
     override suspend fun related(videoId: String): List<Section> = listOf(Section("Похожее", null, trackItems(allTracks.shuffled(java.util.Random(5)).take(10))))
 
-    override suspend fun lyrics(videoId: String): Lyrics {
+    override fun lyrics(track: Track): Flow<Lyrics?> {
         val lines = listOf(
             "Город засыпает, гаснут окна одно за одним", "Я иду по набережной, свет от фонарей такой тёплый",
             "Ты говорила, что вернёшься до рассвета", "Но рассвет пришёл, а ты осталась где-то там",
@@ -143,7 +145,7 @@ class DemoMusic(private val offline: Boolean = false, private val guest: () -> B
             "Дорога вдоль моря ведёт меня домой", "И каждый шаг по песку — это шаг к тебе",
         )
         val synced = lines.mapIndexed { i, t -> LyricLine(8_000L + i * 9_000L, t) }
-        return Lyrics(lines.joinToString("\n"), "Вымышленный текст для проверки", synced)
+        return flowOf(Lyrics(lines.joinToString("\n"), "Вымышленный текст для проверки", synced))
     }
 
     override suspend fun track(videoId: String): Track = allTracks.firstOrNull { it.videoId == videoId } ?: allTracks[0]

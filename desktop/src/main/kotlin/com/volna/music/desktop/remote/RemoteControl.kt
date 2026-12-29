@@ -19,6 +19,7 @@ import com.volna.music.domain.model.BrowseItem
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Page
 import com.volna.music.domain.model.SearchFilter
+import com.volna.music.domain.model.Lyrics
 import com.volna.music.domain.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -386,13 +387,30 @@ internal class RemoteControl(
 
         private suspend fun lyrics(m: JsonObject): JsonObject {
             val t = trackOrCurrent(m)
-            val lyrics = deps.music.lyrics(t.videoId)?.takeIf { it.text.isNotBlank() } ?: notFound("Для этого трека нет текста")
+            val lyrics = lyricsOf(t)?.takeIf { it.text.isNotBlank() } ?: notFound("Для этого трека нет текста")
             val synced = lyrics.synced
             return buildJsonObject {
                 if (!synced.isNullOrEmpty()) putJsonArray("synced") {
                     synced.take(2_000).forEach { line -> addJsonObject { put("ms", line.startMs); put("text", line.text.clip()) } }
                 } else put("text", lyrics.text.clip(100_000))
             }
+        }
+
+        /** Ответ по протоколу один, поэтому берётся последний вариант: с таймингами, если они нашлись. */
+        private suspend fun lyricsOf(t: Track): Lyrics? {
+            val state = player.state.value
+            // тайминги сверяются с длительностью того, что реально играет
+            val asked = if (t.videoId == state.current?.videoId && state.durationMs > 0) t.copy(durationMs = state.durationMs) else t
+            var found: Lyrics? = null
+            try {
+                deps.music.lyrics(asked).collect { found = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // обычный текст уже есть, не нашлись только тайминги
+                if (found == null) throw e
+            }
+            return found
         }
     }
 

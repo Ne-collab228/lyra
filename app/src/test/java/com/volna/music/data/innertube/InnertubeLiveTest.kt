@@ -1,10 +1,12 @@
 package com.volna.music.data.innertube
 
+import com.volna.music.domain.model.Track
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
 import com.volna.music.domain.model.Account
 import com.volna.music.domain.model.BrowseItem
 import com.volna.music.domain.model.SearchFilter
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -94,7 +96,7 @@ class InnertubeLiveTest {
         val t = repo.track("https://music.youtube.com/watch?v=$id")
         assertEquals(id, t.videoId)
         println("track: $t")
-        val l = repo.lyrics(id)
+        val l = repo.lyrics(Track(id, "One More Time")).last()
         println("lyrics: ${l?.text?.take(60)} / ${l?.source}")
         println("related: " + repo.related(id).map { it.title })
     }
@@ -106,6 +108,22 @@ class InnertubeLiveTest {
         assertTrue(charts.isNotEmpty())
         println("new: " + repo.newReleases().map { it.title })
         println("moods: " + repo.moodsAndGenres().size)
+    }
+
+    @Test fun artist_releases_by_date_and_all_tracks() = runBlocking {
+        val macan = "UCV0KDpkCCF44lcF7mg9hltw"
+        val state = kotlinx.coroutines.flow.MutableStateFlow(com.volna.music.domain.ArtistCatalog())
+        com.volna.music.domain.ArtistCatalogLoader(repo).load(macan, state)
+        val c = state.value
+        val years = c.releases.map { it.year?.toIntOrNull() ?: 0 }
+        val tracks = com.volna.music.domain.sortTracks(c.datedTracks(), com.volna.music.domain.TrackSort.NEWEST)
+        println("releases=${c.releases.size} types=${c.releases.groupingBy { it.type }.eachCount()} failed=${c.failed.size} songs=${c.songs?.size} foreign=${c.foreignYears.size} tracks=${tracks.size}")
+        println("first: " + tracks.take(5).map { "${it.title} (${it.album?.title})" })
+        println("last: " + tracks.takeLast(5).map { "${it.title} (${it.album?.title})" })
+        assertTrue(c.releases.size > 20)
+        assertEquals(years.sortedDescending(), years)
+        assertTrue(c.failed.isEmpty() && !c.listFailed && !c.songsFailed)
+        assertTrue(tracks.size >= c.releases.size / 2)
     }
 
     @Test fun artist_and_playlist_pages() = runBlocking {
