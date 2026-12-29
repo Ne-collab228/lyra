@@ -90,10 +90,9 @@ internal const val CLEAN_FADE_MS = 600
 /**
  * Чистый вид развёрнутого плеера: идёт клип, и кроме меню слева и панели снизу на экране только он. Пропал клип —
  * обычный плеер возвращается сразу; сменился трек и клип ещё ищется — вид держится не дольше [CLEAN_HOLD_MS].
- * В светлой теме плеер не меняется.
  */
 @Composable
-internal fun rememberCleanView(surface: ClipSurface, playerOpen: Boolean, dark: Boolean): Boolean {
+internal fun rememberCleanView(surface: ClipSurface, playerOpen: Boolean): Boolean {
     val visible = surface.visible
     val searching = surface.searching
     var held by remember { mutableStateOf(false) }
@@ -104,7 +103,7 @@ internal fun rememberCleanView(surface: ClipSurface, playerOpen: Boolean, dark: 
             held = false
         }
     }
-    return dark && playerOpen && (visible || (held && searching))
+    return playerOpen && (visible || (held && searching))
 }
 
 /**
@@ -119,7 +118,7 @@ fun DesktopFullPlayer(
     // Фон плеера тёмный во всех темах (как на телефоне), поэтому в светлой теме содержимое берёт тёмную схему.
     if (MaterialTheme.volna.isDark) DarkFullPlayer(onCollapse, vm, clean, panel, onClosePanel)
     else VolnaTheme(ThemeMode.AURA) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { DarkFullPlayer(onCollapse, vm, false, null, onClosePanel) }
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { DarkFullPlayer(onCollapse, vm, clean, panel, onClosePanel) }
     }
 }
 
@@ -253,7 +252,8 @@ private fun CleanPanel(
 ) {
     var last by remember { mutableStateOf(panel ?: PlayerPanel.Queue) }
     if (panel != null) last = panel
-    BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.CenterEnd) {
+    // вплотную к правому краю окна: ни полоски клипа сбоку, ни просвета под списком
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
         val width = minOf(420.dp, maxWidth)
         androidx.compose.animation.AnimatedVisibility(
             visible = panel != null,
@@ -261,8 +261,8 @@ private fun CleanPanel(
             exit = fadeOut(tween(Motion.Fast)),
         ) {
             Column(
-                Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.92f))
-                    .pointerInput(Unit) {}.padding(top = 8.dp),
+                Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)).background(PanelColor)
+                    .pointerInput(Unit) {}.padding(top = 12.dp),
             ) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -282,6 +282,9 @@ private fun CleanPanel(
         }
     }
 }
+
+/** Подложка панели непрозрачная: надписи клипа под списком и текстом песни не читаются. */
+private val PanelColor = Color(0xFF0B0C10)
 
 private fun selectOutput(container: com.volna.music.desktop.di.AppContainer, id: String?) {
     com.volna.music.desktop.di.DesktopPrefs(container.context).output = id

@@ -253,7 +253,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     androidx.activity.compose.BackHandler(enabled = playerOpen) { playerOpen = false }
     // чистый вид плеера с клипом: панель «Очередь»/«Текст» помнится, пока плеер развёрнут; Esc сначала закрывает её
     val clipSurface = LocalDesktopContainer.current.clips.surface
-    val clean = rememberCleanView(clipSurface, playerOpen, MaterialTheme.volna.isDark)
+    val clean = rememberCleanView(clipSurface, playerOpen)
     var panel by remember { mutableStateOf<PlayerPanel?>(null) }
     LaunchedEffect(playerOpen) { if (!playerOpen) panel = null }
     androidx.activity.compose.BackHandler(enabled = clean && panel != null) { panel = null }

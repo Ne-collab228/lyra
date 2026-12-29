@@ -23,8 +23,12 @@ import com.volna.music.desktop.ui.LyraRoot
 import com.volna.music.desktop.ui.cleanPlace
 import com.volna.music.domain.ClipResolver
 import com.volna.music.domain.ClipStream
+import com.volna.music.domain.SettingsRepository
+import com.volna.music.domain.ThemeMode
 import com.volna.music.domain.model.Track
 import com.volna.music.domain.QueueSource
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontMgr
@@ -120,7 +124,20 @@ class CleanPlayerTest {
         frames(40)
     }
 
-    private fun stage(width: Int, height: Int, density: Float, block: Stage.() -> Unit) {
+    private fun pixel(x: Int, y: Int): Int {
+        var color = 0
+        ui {
+            frame += 50_000_000L
+            val image = scene!!.render(frame)
+            val bitmap = Bitmap()
+            check(bitmap.allocN32Pixels(image.width, image.height) && image.readPixels(bitmap))
+            color = bitmap.getColor(x, y)
+            bitmap.close()
+        }
+        return color
+    }
+
+    private fun stage(width: Int, height: Int, density: Float, theme: ThemeMode? = null, block: Stage.() -> Unit) {
         System.setProperty("lyra.demo", "guest")
         System.setProperty("lyra.audio", "null")
         val container = AppContainer()
@@ -140,6 +157,7 @@ class CleanPlayerTest {
             val back = BackDispatcher()
             ui { scene = ImageComposeScene(width, height, Density(density)) { LyraRoot(container, back) } }
             frames(20)
+            if (theme != null) runBlocking { container.registry.get<SettingsRepository>().update { it.copy(theme = theme) } }
             container.player.playQueue(DemoMusic().allTracks.take(8), 0, QueueSource.Other)
             var waited = 0
             while (!has("Открыть плеер") || container.player.state.value.current == null) { check(waited++ < 100); frames(5) }
@@ -195,6 +213,7 @@ class CleanPlayerTest {
 
         click("Очередь")
         assertTrue(has("Закрыть панель"))
+        assertPanelAtEdge()
         assertTrue("нет списка очереди", labels().any { it.first.startsWith("Очередь · ") })
         for (label in listOf("Таймер сна", "Не нравится")) assertTrue("нет «$label» в панели", has(label))
         shot("clean-queue")
@@ -236,6 +255,27 @@ class CleanPlayerTest {
         ui { back.dispatch() }
         frames(30)
         assertTrue(has("Открыть плеер"))
+    }
+
+    /** Панель стоит вплотную к правому краю окна и непрозрачна: на белом кадре там только её подложка. */
+    private fun Stage.assertPanelAtEdge() {
+        clip(light = true)
+        for (y in listOf(120, 500, 800)) assertEquals("просвет у края, y=$y", 0xFF0B0C10.toInt(), pixel(1599, y))
+        clip()
+    }
+
+    @Test(timeout = 180_000) fun lightThemeHasCleanViewToo() = stage(1600, 1000, 1.25f, ThemeMode.LIGHT) {
+        assertNormal("светлая тема без клипа")
+        clip(light = true)
+        assertClean("светлая тема, клип идёт")
+        shot("clean-light-theme")
+        click("Очередь")
+        assertPanelAtEdge()
+        clip(light = true)
+        shot("clean-light-theme-queue")
+        ui { surface.hide() }
+        frames(30)
+        assertNormal("светлая тема, клип пропал")
     }
 
     @Test(timeout = 180_000) fun nextTrackDoesNotFlashNormalPlayer() = stage(1600, 1000, 1.25f) {

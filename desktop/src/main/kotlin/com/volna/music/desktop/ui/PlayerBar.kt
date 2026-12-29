@@ -157,7 +157,9 @@ private fun PanelButton(
     target: PlayerPanel, icon: androidx.compose.ui.graphics.vector.ImageVector, open: PlayerPanel?, label: Boolean, onClick: (PlayerPanel) -> Unit,
 ) {
     val selected = open == target
-    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    // в светлой теме primary на своей же подложке читается плохо (как в боковом меню)
+    val accent = if (MaterialTheme.volna.isDark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
+    val color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
     Tip(if (selected) "${target.title}: закрыть (Esc)" else target.title) {
         Row(
             Modifier.height(40.dp).clip(CircleShape).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
