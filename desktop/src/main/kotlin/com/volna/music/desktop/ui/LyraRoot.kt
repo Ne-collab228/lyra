@@ -286,7 +286,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     androidx.compose.runtime.SideEffect { onBareBottom(bareBottom) }
     // клип на фоне: есть ли сейчас место, где он виден. В светлой теме это только полный плеер (он всегда тёмный)
     val clips = LocalDesktopContainer.current.clips
-    val clipShown = !showOnboarding && (isDark || playerOpen) && !LowPower.enabled && !com.volna.music.desktop.RenderMode.softwareRendering
+    val clipShown = !showOnboarding && !showTour && (isDark || playerOpen) && !LowPower.enabled && !com.volna.music.desktop.RenderMode.softwareRendering
     LaunchedEffect(clipShown) { clips.setShown(clipShown) }
     androidx.compose.runtime.SideEffect { NavProbe.listener?.invoke(nav) }
     androidx.compose.runtime.SideEffect { com.volna.music.desktop.StartupTrace.mark("каркас") }
