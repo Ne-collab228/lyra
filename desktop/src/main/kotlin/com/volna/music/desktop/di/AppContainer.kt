@@ -163,7 +163,12 @@ class AppContainer(
             )
         }
         bind<StreamResolver> { get<StreamResolverImpl>() }
-        bind<com.volna.music.domain.ClipResolver> { com.volna.music.domain.NoClips }
+        bind<com.volna.music.domain.ClipResolver> {
+            com.volna.music.data.stream.createClipResolver(
+                innerTubeClient(), json, get<AuthRepository>(), get<InnertubeConfig>(), get<com.volna.music.data.innertube.InnertubeClient>(),
+                get<PlayerApi>(), get<JsPlayer>(), get<StreamResolverImpl>(),
+            )
+        }
         bind<StreamResolverExtras> { get<StreamResolverImpl>() }
         bind<PlaybackReporter> { PlaybackReporterImpl(innerTubeClient(), get<PlayerApi>(), get<AuthRepository>()) }
 

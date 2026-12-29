@@ -86,6 +86,37 @@ class RepositoryTest {
 
     // ───────── запросы ─────────
 
+    /** Страница выпусков: берётся сортировка «По давности», дальше сетка догружается по токенам. */
+    @Test fun artistReleases_sorted_by_date_and_paged() = runBlocking {
+        fun card(id: String) = """{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"$id"}]},"subtitle":{"runs":[{"text":"Сингл"},{"text":" • "},{"text":"2025"}]},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"$id","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}"""
+        fun option(key: String, token: String) = """{"musicMultiSelectMenuItemRenderer":{"formItemEntityKey":"$key",
+            "selectedCommand":{"commandExecutorCommand":{"commands":[{"browseSectionListReloadEndpoint":{"continuation":{"reloadContinuationData":{"continuation":"$token"}}}}]}}}}"""
+        fun next(token: String) = """"continuations":[{"nextContinuationData":{"continuation":"$token"}}]"""
+        handler = { r ->
+            200 to when (r.url.queryParameter("continuation")) {
+                null -> """{"contents":{"sectionListRenderer":{"header":{"options":[${option("EhxNUEFEVUMxLVNPUlRfVFlQRV9SRUxFQVNFX1RJVExFX1NPUlRfT1JERVJfQVNDRU5ESU5H", "BYNAME")},${option("EhxNUEFEVUMxLVNPUlRfVFlQRV9PUklHSU5BTF9SRUxFQVNFX0RBVEVfU09SVF9PUkRFUl9ERVNDRU5ESU5H", "BYDATE")}]},
+                    "contents":[{"gridRenderer":{"items":[${card("MPREb_default")}]}}]}}}"""
+                "BYDATE" -> """{"continuationContents":{"sectionListContinuation":{"contents":[{"gridRenderer":{"items":[${card("MPREb_new")}],${next("P2")}}}]}}}"""
+                "P2" -> """{"continuationContents":{"gridContinuation":{"items":[${card("MPREb_old")}],${next("P3")}}}}"""
+                else -> """{"continuationContents":{"sectionListContinuation":{"contents":[{"itemSectionRenderer":{"contents":[{"messageRenderer":{}}]}}]}}}"""
+            }
+        }
+        val repo = repo()
+        val first = repo.artistReleases("UC1")
+        assertEquals("MPADUC1", requests.first().body["browseId"]!!.jsonPrimitive.content)
+        assertEquals(listOf("MPREb_new"), first.items.map { it.id })
+        assertEquals("2025", first.items.single().year)
+        val second = repo.artistReleases("UC1", first.continuation)
+        assertEquals(listOf("MPREb_old"), second.items.map { it.id })
+        try {
+            repo.artistReleases("UC1", second.continuation)
+            fail("сообщение об ошибке вместо продолжения не должно считаться концом списка")
+        } catch (e: InnertubeOperationException) {
+            assertNotNull(e.message)
+        }
+    }
+
     @Test fun request_has_context_headers_and_auth() = runBlocking {
         handler = { 200 to fx("suggestions.json") }
         val r = repo(cfg = InnertubeConfig(gl = "KZ", retryBaseDelayMs = 1))

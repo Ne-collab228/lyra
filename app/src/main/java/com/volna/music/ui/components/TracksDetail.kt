@@ -301,7 +301,7 @@ private fun it_total(state: LazyListState): Int = state.layoutInfo.totalItemsCou
 
 /** Шапка таблицы треков (широкое окно). */
 @Composable
-private fun TrackTableHeader(numbered: Boolean) {
+internal fun TrackTableHeader(numbered: Boolean) {
     val c = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (numbered) Text("#", style = MaterialTheme.typography.labelMedium, color = c, modifier = Modifier.width(28.dp))

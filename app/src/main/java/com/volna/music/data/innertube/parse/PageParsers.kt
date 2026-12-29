@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.net.URLDecoder
+import okio.ByteString.Companion.decodeBase64
 
 /** Разбор целых ответов InnerTube в доменные модели. Чистые функции — без сети и Android. */
 internal object PageParsers {
@@ -184,6 +185,18 @@ internal object PageParsers {
             isSubscribed = h.findFirst("subscribed").bool ?: false,
         )
     }
+
+    // ───────── Выпуски артиста ─────────
+
+    /**
+     * Токен «По давности» на странице выпусков. Вариант определяется не по подписи (она зависит от языка),
+     * а по ключу элемента формы: в нём закодировано имя сортировки.
+     */
+    fun releaseDateSortToken(root: JsonElement?): String? =
+        root.findAllValues("musicMultiSelectMenuItemRenderer").firstOrNull { o ->
+            val key = o["formItemEntityKey"].str ?: return@firstOrNull false
+            URLDecoder.decode(key, "UTF-8").decodeBase64()?.utf8()?.contains("RELEASE_DATE_SORT_ORDER_DESCENDING") == true
+        }?.get("selectedCommand")?.findFirst("reloadContinuationData")?.get("continuation")?.str
 
     // ───────── Альбом ─────────
 

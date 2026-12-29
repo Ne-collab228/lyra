@@ -130,6 +130,7 @@ import com.volna.music.ui.components.TrackMenuHost
 import com.volna.music.ui.components.ArtistPickerHost
 import com.volna.music.ui.screens.album.AlbumScreen
 import com.volna.music.ui.screens.artist.ArtistScreen
+import com.volna.music.ui.screens.artist.ArtistTracksScreen
 import com.volna.music.ui.screens.browse.BrowseScreen
 import com.volna.music.ui.screens.collection.CollectionScreen
 import com.volna.music.ui.screens.collection.LikedScreen
@@ -399,6 +400,7 @@ private fun Screen(k: ScreenKey, nav: AppNavState) {
             Tab.Profile -> SettingsScreen()
         }
         is Route.Artist -> ArtistScreen(r.id)
+        is Route.ArtistTracks -> ArtistTracksScreen(r.id)
         is Route.Album -> AlbumScreen(r.id)
         is Route.Playlist -> PlaylistScreen(r.id)
         is Route.Browse -> BrowseScreen(r.browseId, r.params, r.title)
