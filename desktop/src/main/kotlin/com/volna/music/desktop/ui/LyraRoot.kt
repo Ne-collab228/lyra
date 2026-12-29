@@ -149,6 +149,7 @@ fun LyraRoot(
     onThemeColors: (dark: Boolean, background: Color, bottomEdge: Color) -> Unit = { _, _, _ -> },
 ) {
     val owner = remember { WindowViewModelStoreOwner() }
+    LaunchedEffect(windowActive) { container.clips.setWindowActive(windowActive) }
     // Жизненный цикл окна: свёрнутое или спрятанное в трей окно = «в фоне» (CREATED), и бесконечные анимации
     // (LivePhase, WaveBackground, WaveHeroBackground, логотип «Волны») не просят кадры.
     val lifecycleOwner = remember { WindowLifecycleOwner() }
@@ -266,6 +267,10 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
         else -> screenColor
     }
     androidx.compose.runtime.SideEffect { onBareBottom(bareBottom) }
+    // клип на фоне: есть ли сейчас место, где он виден. В светлой теме это только полный плеер (он всегда тёмный)
+    val clips = LocalDesktopContainer.current.clips
+    val clipShown = !showOnboarding && (isDark || playerOpen) && !LowPower.enabled && !com.volna.music.desktop.RenderMode.softwareRendering
+    LaunchedEffect(clipShown) { clips.setShown(clipShown) }
     androidx.compose.runtime.SideEffect { NavProbe.listener?.invoke(nav) }
     androidx.compose.runtime.SideEffect { com.volna.music.desktop.StartupTrace.mark("каркас") }
 
@@ -293,7 +298,10 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                 },
         ) {
             Box(Modifier.fillMaxSize()) {
-                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize())
+                if (isDark) {
+                    AuraBackground(auraColors, Modifier.fillMaxSize())
+                    ClipBackdrop(clips.surface, ClipShadeMain, Modifier.fillMaxSize())
+                }
                 run {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {

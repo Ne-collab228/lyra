@@ -90,6 +90,7 @@ private fun DarkFullPlayer(onCollapse: () -> Unit, vm: PlayerViewModel) {
     val palette = rememberCoverPalette(track?.thumbnailUrl, track?.title ?: "lyra")
     val auraColors = listOf(palette.dominant.aura(), palette.vibrant.aura(), palette.dominant.aura(0.26f, 0.5f))
     AuraBackground(auraColors, soft = true, modifier = Modifier.fillMaxSize()) {
+      ClipBackdrop(container.clips.surface, ClipShadePlayer, Modifier.fillMaxSize())
       androidx.compose.runtime.CompositionLocalProvider(com.volna.music.ui.screens.player.LocalQueueStyle provides com.volna.music.ui.screens.player.QueueStyle(androidx.compose.ui.graphics.Color.Transparent, true)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 900.dp

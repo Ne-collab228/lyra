@@ -1,0 +1,165 @@
+package com.volna.music.desktop.clip
+
+import com.volna.music.desktop.audio.EngineState
+import com.volna.music.desktop.audio.EngineStatus
+import com.volna.music.domain.ClipResolver
+import com.volna.music.domain.ClipStream
+import com.volna.music.domain.PlayerState
+import com.volna.music.domain.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** Жизненный цикл клипа: смена трека, окно, настройка, обновление ссылки и отказ. */
+class ClipControllerTest {
+    private val server = RangeServer(ClipMedia.bytes("frames.mp4"))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val clock = FakeClock()
+    private val playback = MutableStateFlow(PlayerState())
+    @Volatile private var audible: String? = null
+    private val surface = ClipSurface(post = { it.run() })
+    private val frames = CopyOnWriteArrayList<Int>()
+
+    private val resolved = CopyOnWriteArrayList<String>()
+    private val invalidated = CopyOnWriteArrayList<String>()
+    @Volatile private var clip: (Track) -> ClipStream? = { server.stream(it.videoId) }
+    private val resolver = object : ClipResolver {
+        override suspend fun clip(track: Track): ClipStream? {
+            resolved += track.videoId
+            return this@ClipControllerTest.clip(track)
+        }
+        override fun invalidate(trackId: String) { invalidated += trackId }
+    }
+
+    private val controller = ClipController(
+        scope, { resolver }, OkHttpClient(), playback,
+        audio = { EngineState(trackId = audible, status = if (clock.playing) EngineStatus.PLAYING else EngineStatus.PAUSED, positionMs = clock.position()) },
+        log = { println(it) }, surface = surface, startDelayMs = 20, retryDelayMs = 50, chunkSize = 8 * 1024,
+        onFrame = { _, _ -> frames += ClipMedia.number(surface.image!!) },
+    ).apply { setShown(true) }
+
+    @After fun tearDown() {
+        controller.close()
+        scope.cancel()
+        server.close()
+    }
+
+    private fun play(id: String) {
+        audible = id
+        clock.seek(0)
+        playback.value = PlayerState(current = Track(videoId = id, title = id), isPlaying = true)
+    }
+
+    /** Ни кадров, ни запросов к сети. */
+    private fun assertIdle() {
+        Thread.sleep(400)
+        val count = frames.size
+        val requests = server.requests.size
+        Thread.sleep(500)
+        assertEquals("кадры идут", count, frames.size)
+        assertEquals("сеть занята", requests, server.requests.size)
+        assertFalse(surface.visible)
+    }
+
+    private fun assertPlaying() {
+        val count = frames.size
+        waitFor(what = "кадры") { surface.visible && frames.size > count + 10 }
+    }
+
+    @Test fun windowAndSettingStopEverything() {
+        play("a")
+        assertPlaying()
+        controller.setWindowActive(false)
+        assertIdle()
+        waitFor { surface.image == null } // кадр освобождён после затухания
+        controller.setWindowActive(true)
+        assertPlaying()
+        controller.setEnabled(false)
+        assertIdle()
+        controller.setEnabled(true)
+        assertPlaying()
+        controller.setShown(false)
+        assertIdle()
+        controller.setShown(true)
+        assertPlaying()
+    }
+
+    @Test fun nextTrackReplacesTheClipAndNoClipFallsBack() {
+        clip = { if (it.videoId == "none") null else server.stream(it.videoId) }
+        play("a")
+        assertPlaying()
+        play("b")
+        waitFor { "b" in resolved }
+        assertPlaying()
+        play("none")
+        assertIdle()
+        assertEquals(listOf("a", "b", "none"), resolved.toList())
+        play("a")
+        assertPlaying()
+    }
+
+    @Test fun quickSkippingSearchesOnlyForTheLastTrack() {
+        controller.setShown(true)
+        for (i in 1..20) play("t$i")
+        assertPlaying()
+        assertTrue("поисков: $resolved", resolved.size <= 3 && resolved.last() == "t20")
+    }
+
+    @Test fun pausedQueueThatIsNotLoadedDoesNotSearch() {
+        audible = null
+        playback.value = PlayerState(current = Track(videoId = "a", title = "a"), isPlaying = false)
+        assertIdle()
+        assertTrue(resolved.isEmpty())
+    }
+
+    @Test fun expiredLinkIsRefreshedInTheMiddleOfTheFile() {
+        // как у настоящего поиска: после invalidate выдаётся новая ссылка; старая дальше 16 КБ отвечает 403
+        clip = { server.stream(it.videoId, 1 + invalidated.size) }
+        server.forbidFrom = 16 * 1024
+        play("a")
+        waitFor(10_000, "новая ссылка") { server.requests.any { it.first == "v2" && it.second >= 16 * 1024 } }
+        val from = frames.size
+        waitFor(10_000, "кадры дальше места отказа") { frames.size > from + 25 && frames.last() > 60 }
+        assertEquals(listOf("a"), invalidated.toList())
+        // сеанс не открывался заново: ссылку обновили на ходу
+        assertEquals(2, resolved.size)
+        assertEquals(frames.toList(), frames.sorted())
+    }
+
+    @Test fun brokenServerFallsBackToTheGradientAfterAFewAttempts() {
+        server.broken = true
+        play("a")
+        waitFor(10_000, "три попытки") { resolved.size >= 3 }
+        Thread.sleep(600)
+        assertEquals(3, resolved.size)
+        assertEquals(3, invalidated.size)
+        assertIdle()
+        // следующий трек получает клип как обычно
+        server.broken = false
+        play("b")
+        assertPlaying()
+    }
+
+    @Test fun resolverErrorsAreNotFatal() {
+        var calls = 0
+        clip = { if (++calls < 3) throw java.io.IOException("нет сети") else server.stream(it.videoId) }
+        play("a")
+        assertPlaying()
+    }
+
+    @Test fun closeStopsDecoderThreads() {
+        play("a")
+        assertPlaying()
+        controller.close()
+        waitFor(what = "потоки клипа") { Thread.getAllStackTraces().keys.none { it.name.startsWith("lyra-clip") && it.isAlive } }
+    }
+}

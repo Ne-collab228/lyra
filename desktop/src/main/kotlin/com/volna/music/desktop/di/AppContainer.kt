@@ -236,6 +236,15 @@ class AppContainer(
     }
 
     val player: DesktopPlayerController get() = registry.get()
+
+    /** Клип на фоне: один декодер на основное окно и полный плеер. Создаётся при первом обращении (окном). */
+    private val clipsLazy = lazy {
+        com.volna.music.desktop.clip.ClipController(
+            scope = appScope, resolver = { registry.get<com.volna.music.domain.ClipResolver>() }, client = http,
+            playback = player.state, audio = { audio.state.value }, log = log, enabled = DesktopPrefs(context).clipBackground,
+        )
+    }
+    val clips: com.volna.music.desktop.clip.ClipController by clipsLazy
     /** Локальное управление из мода Minecraft; включается в Main по настройке. */
     val remote = com.volna.music.desktop.remote.MinecraftRemote(AppPaths.dataDir, { show -> remoteDeps(show) }, log)
 
@@ -302,6 +311,7 @@ class AppContainer(
             step("скрытый браузер") { sessionKeeper.close(1_200) }
             step("управление из Minecraft") { remote.close() }
             step("мост медиа-клавиш") { mediaBridge?.close() }
+            step("клип на фоне") { if (clipsLazy.isInitialized()) clips.close() }
             step("плеер и очередь") { player.close() }
             step("статистика") { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(1_000) { registry.get<com.volna.music.data.stats.StatsRecorder>().flush() } } }
             step("файл статистики") { registry.get<FileStatsDao>().close() }
