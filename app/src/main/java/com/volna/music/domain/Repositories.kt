@@ -267,6 +267,8 @@ data class AppSettings(
     val theme: ThemeMode = ThemeMode.BLACK,
     val wave: WaveSettings = WaveSettings(),
     val onboardingDone: Boolean = false,
+    /** Знакомство с приложением ([com.volna.music.ui.screens.onboarding.TourScreen]) пройдено или пропущено. */
+    val tourDone: Boolean = false,
     /** Плавный переход между треками, секунды: 0 — выкл, 1..12. */
     val crossfadeSeconds: Int = 6,
     /** Умный режим: не смешивать соседние треки одного альбома. */

@@ -187,6 +187,8 @@ fun SettingsContent(
         }
         item {
             SettingsGroup("О приложении") {
+                ValueRow("Как пользоваться Lyra", null, com.volna.music.ui.screens.onboarding.LocalOpenTour.current)
+                RowDivider()
                 ValueRow("Проверка воспроизведения", "Диагностика получения аудиопотоков", onDiagnostics)
                 RowDivider()
                 ValueRow("Версия", BuildConfig.VERSION_NAME, null)

@@ -143,7 +143,12 @@ import com.volna.music.ui.screens.collection.LikedScreen
 import com.volna.music.ui.screens.diagnostics.DiagnosticsScreen
 import com.volna.music.ui.screens.home.HomeScreen
 import com.volna.music.ui.screens.login.LoginScreen
+import com.volna.music.ui.screens.onboarding.LocalOpenTour
 import com.volna.music.ui.screens.onboarding.OnboardingScreen
+import com.volna.music.ui.screens.onboarding.TourScreen
+import com.volna.music.ui.screens.onboarding.shouldShowTour
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.viewModelScope
 import com.volna.music.ui.screens.player.FullPlayer
 import com.volna.music.ui.screens.player.MiniPlayer
 import com.volna.music.ui.screens.player.PlayerViewModel
@@ -159,13 +164,20 @@ import javax.inject.Inject
 
 @HiltViewModel
 class RootViewModel @Inject constructor(
-    settingsRepo: SettingsRepository,
+    private val settingsRepo: SettingsRepository,
     val coordinator: UiCoordinator,
     network: com.volna.music.domain.NetworkMonitor,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsRepo.settings
     val settingsLoaded: StateFlow<Boolean> = settingsRepo.loaded
     val isOnline: StateFlow<Boolean> = network.isOnline
+
+    /** Приложение открыто по ссылке или из уведомления: знакомство не должно это перекрывать (см. shouldShowTour). */
+    var tourDeferred by mutableStateOf(false)
+
+    fun finishTour() {
+        if (!settings.value.tourDone) viewModelScope.launch { settingsRepo.update { it.copy(tourDone = true) } }
+    }
 }
 
 @Composable
@@ -194,7 +206,10 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val hasTrack by playerVm.hasTrack.collectAsStateWithLifecycle()
     val currentTrack by playerVm.currentTrack.collectAsStateWithLifecycle()
     val downloadStarted by coordinator.downloadStarted.collectAsStateWithLifecycle()
-    com.volna.music.ui.components.NotificationPermissionPrompt(ready = !showOnboarding && (hasTrack || downloadStarted))
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var tourRequested by rememberSaveable { mutableStateOf(false) }
+    val showTour = tourRequested || shouldShowTour(settings, vm.tourDeferred)
+    com.volna.music.ui.components.NotificationPermissionPrompt(ready = !showOnboarding && !showTour && (hasTrack || downloadStarted))
     val backdrop = rememberBackdrop()
     val scope = rememberCoroutineScope()
     val expansion = remember { Animatable(0f) }
@@ -256,6 +271,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             LocalChromeBottomPadding provides bottomPadding,
             LocalReselectTick provides nav.reselectTick,
             LocalCoverAccent provides coverAccent,
+            LocalOpenTour provides { tourRequested = true },
         ) {
             // слой клипа — ниже всего, вне источника стекла: видео не размывается и не перезаписывается
             if (clip.needed) {
@@ -341,7 +357,8 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             )
         }
 
-        if (showOnboarding) {
+        // выбор артистов — после знакомства
+        if (showOnboarding && !showTour) {
             var login by remember { mutableStateOf(false) }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (login) {
@@ -363,6 +380,11 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     val prompt by coordinator.downloadPrompt.collectAsStateWithLifecycle()
     prompt?.let {
         DownloadQualityDialog(it.tracks, it.title, onConfirm = coordinator::confirmDownload, onDismiss = coordinator::dismissDownloadPrompt)
+    }
+
+    // Последним: поверх всего, и его «назад» главнее остальных.
+    if (showTour) {
+        TourScreen(fromSettings = tourRequested, onClose = { vm.finishTour(); tourRequested = false })
     }
 }
 

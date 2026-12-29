@@ -40,6 +40,7 @@ class PlaybackService : MediaSessionService() {
         )
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         val activity = launch?.let {
+            it.putExtra(com.volna.music.MainActivity.EXTRA_FROM_NOTIFICATION, true)
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val builder = MediaSession.Builder(this, controller.sessionPlayer).setCallback(SessionCallback())

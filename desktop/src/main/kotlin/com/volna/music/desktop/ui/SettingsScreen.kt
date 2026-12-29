@@ -190,6 +190,9 @@ fun DesktopSettingsScreen() {
                 }
             }
             Group("Программа") {
+                val openTour = com.volna.music.ui.screens.onboarding.LocalOpenTour.current
+                Row2("Как пользоваться Lyra", "Короткое знакомство с возможностями") { OutlinedButton(onClick = openTour) { Text("Открыть") } }
+                Divider()
                 Row2("Lyra для Windows ${BuildConfig.VERSION_NAME}", "Основана на Android-приложении Lyra, лицензия GPL-3.0") {}
                 Divider()
                 Row2("Журнал работы", "Ошибки входа, поиска потоков и воспроизведения. Пароли, cookie и ссылки в него не попадают.") {

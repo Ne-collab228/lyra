@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
@@ -62,7 +63,12 @@ class StartupHiltTest {
 
     @After fun tearDown() { scenario?.close(); controller?.close() }
 
-    private fun finishOnboarding() = runBlocking { settings.update { it.copy(onboardingDone = true) } }
+    private fun finishOnboarding() = runBlocking { settings.update { it.copy(onboardingDone = true, tourDone = true) } }
+
+    /** Как у обновившегося с версии без знакомства: артисты выбраны, знакомства не было. */
+    private fun updatedUser() = runBlocking { settings.update { it.copy(onboardingDone = true) } }
+
+    private fun exists(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
     private fun launch(intent: Intent? = null): ActivityScenario<MainActivity> {
         val i = intent ?: Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
@@ -84,11 +90,80 @@ class StartupHiltTest {
         assertNotNull(wave); assertNotNull(downloads)
     }
 
-    @Test fun firstLaunchShowsOnboarding() {
+    @Test fun firstLaunchShowsTourThenOnboarding() {
         launch()
+        waitForText("Бесконечный поток")
+        assertTrue(!exists("Кого вы любите слушать?"))
+        compose.onNodeWithText("Пропустить").performClick()
         waitForText("Кого вы любите слушать?")
+        assertTrue(settings.settings.value.tourDone)
         // Онбординг не пропускает в приложение: вкладок нет.
         assertTrue(compose.onAllNodesWithText("Для вас").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun interruptedTourIsShownAgain() {
+        launch()
+        waitForText("Бесконечный поток")
+        compose.onNodeWithText("Далее").performClick()
+        waitForText("Поиск и коллекция")
+        scenario!!.close()
+        launch()
+        waitForText("Бесконечный поток")
+        assertTrue(!settings.settings.value.tourDone)
+    }
+
+    @Test fun updatedUserSeesTourOnceWithoutArtistChoice() {
+        updatedUser()
+        launch()
+        waitForText("Бесконечный поток")
+        repeat(4) {
+            compose.onNodeWithText("Далее").performClick()
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText("Начать").performClick()
+        // сначала обращение к интерфейсу: только оно даёт главному потоку записать настройку
+        compose.waitUntil(30_000) { !exists("Начать") && settings.settings.value.tourDone }
+        waitForText("Тренды")
+        assertTrue(!exists("Кого вы любите слушать?"))
+        assertTrue(settings.settings.value.onboardingDone)
+    }
+
+    @Test fun linkIsNotCoveredByTourForUpdatedUser() {
+        updatedUser()
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://youtu.be/dQw4w9WgXcQ"), ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+        launchWithIntent(intent)
+        waitForText("Не удалось открыть ссылку")
+        assertTrue(!exists("Пропустить"))
+        assertTrue(!settings.settings.value.tourDone)
+    }
+
+    @Test fun notificationLaunchIsNotCoveredByTour() {
+        updatedUser()
+        launch(
+            Intent(ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_FROM_NOTIFICATION, true),
+        )
+        waitForText("Тренды")
+        assertTrue(!exists("Пропустить"))
+    }
+
+    @Test fun tourOpensFromSettingsAndBackClosesIt() {
+        finishOnboarding()
+        launch()
+        waitForText("Тренды")
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        waitForText("Качество по Wi-Fi")
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Как пользоваться Lyra"))
+        compose.onNodeWithText("Как пользоваться Lyra").performClick()
+        waitForText("Бесконечный поток")
+        compose.onNodeWithText("Далее").performClick()
+        waitForText("Поиск и коллекция")
+        back() // на страницу назад
+        waitForText("Бесконечный поток")
+        back() // с первой — закрыть
+        compose.waitUntil(30_000) { !exists("Пропустить") }
+        waitForText("Как пользоваться Lyra")
+        assertTrue(!exists("Кого вы любите слушать?"))
     }
 
     private fun back() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {

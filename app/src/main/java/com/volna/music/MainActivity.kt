@@ -6,14 +6,17 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import com.volna.music.ui.navigation.AppRoot
 import com.volna.music.ui.navigation.LinkHandler
+import com.volna.music.ui.navigation.RootViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var links: LinkHandler
+    private val root: RootViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,6 +40,18 @@ class MainActivity : ComponentActivity() {
             if (coldStart) finish()
             return
         }
-        if (links.handle(intent)) setIntent(Intent(Intent.ACTION_MAIN))
+        if (intent?.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false) == true) {
+            root.tourDeferred = true
+            intent.removeExtra(EXTRA_FROM_NOTIFICATION)
+        }
+        if (links.handle(intent)) {
+            root.tourDeferred = true
+            setIntent(Intent(Intent.ACTION_MAIN))
+        }
+    }
+
+    companion object {
+        /** Приложение открыто нажатием на уведомление. */
+        const val EXTRA_FROM_NOTIFICATION = "com.volna.music.FROM_NOTIFICATION"
     }
 }
