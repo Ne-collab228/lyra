@@ -129,6 +129,9 @@ class ClipResolverImpl(
         class Refused(val reason: String) : Attempt
     }
 
+    /** Сколько обращений к плееру осталось на этот поиск: все кандидаты и клиенты вместе. */
+    private class Budget(var left: Int = MAX_PLAYER_CALLS)
+
     private val cache = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > CACHE_SIZE
     }
@@ -218,29 +221,30 @@ class ClipResolverImpl(
     private suspend fun find(track: Track): ClipStream? {
         val id = track.videoId
         val logged = loggedIn()
+        val budget = Budget()
         // клип уже был найден (ссылка истекла или отказала) — повторно не ищем
         val known = entry(id)?.source
         if (known != null) {
-            resolve(track, known)?.let { return remember(id, known, it, logged) }
+            resolve(budget, track, known)?.let { return remember(id, known, it, logged) }
         } else if (track.isVideo) {
             // пользовательское видео: другой клип к нему только разъедется по времени
             val self = ClipCandidate(id)
-            resolve(track, self)?.let { return remember(id, self, it, logged) }
+            resolve(budget, track, self)?.let { return remember(id, self, it, logged) }
         } else {
             val info = ClipPairs.parse(catalogCall { catalog.watch(id) }, id)
             // в выдаче и на полках длительность бывает не указана — берём из ответа next
             val timed = if (track.durationMs != null) track else track.copy(durationMs = info.selfDurationMs)
             val direct = listOfNotNull(ClipCandidate(id).takeIf { info.selfType in ClipTypes.SELF_VIDEO }, info.pair?.takeIf { !it.loose })
-            for (c in direct) resolve(timed, c)?.let { return remember(id, c, it, logged) }
+            for (c in direct) resolve(budget, timed, c)?.let { return remember(id, c, it, logged) }
             val hits = if (info.selfType == PODCAST) emptyList() else search(timed)
             ClipSearch.pick(timed, hits)?.let { h ->
                 val c = ClipCandidate(h.videoId)
-                resolve(timed, c, sameLength = true)?.let { return remember(id, c, it, logged) }
+                resolve(budget, timed, c, sameLength = true)?.let { return remember(id, c, it, logged) }
             }
             // точного нет: тот же клип другой длины — сначала официальная пара, потом найденные
             val approximate = listOfNotNull(info.pair?.takeIf { it.loose }) +
                 ClipSearch.pickLoose(timed, hits).take(LOOSE_TRIES).map { ClipCandidate(it.videoId, loose = true) }
-            for (c in approximate.distinctBy { it.videoId }) resolve(timed, c)?.let { return remember(id, c, it, logged) }
+            for (c in approximate.distinctBy { it.videoId }) resolve(budget, timed, c)?.let { return remember(id, c, it, logged) }
         }
         store(id, Entry(null, null, null, clock(), logged))
         return null
@@ -258,12 +262,14 @@ class ClipResolverImpl(
     }
 
     /** null — у этого видео картинки для фона нет. Бросает [ClipUnavailableException], если ссылку получить не вышло. */
-    private suspend fun resolve(track: Track, source: ClipCandidate, sameLength: Boolean = false): Attempt.Ok? {
+    private suspend fun resolve(budget: Budget, track: Track, source: ClipCandidate, sameLength: Boolean = false): Attempt.Ok? {
         val badNow = bad[track.videoId]?.filterValues { clock() - it < BAD_TTL_MS }?.keys.orEmpty()
         val keys = ArrayDeque(listOf(Clients.VISIONOS.key, Clients.IOS_PRODUCER.key, Clients.NEWPIPE).sortedBy { it in badNow })
         val failures = ArrayList<String>()
         while (keys.isNotEmpty()) {
             checkPause()
+            // клиенты отдают одни SABR или пустые ответы: это не отказ, но перебирать всех кандидатов незачем
+            if (budget.left-- <= 0) throw ClipUnavailableException("Клип: ссылка не получена (обращений к плееру: $MAX_PLAYER_CALLS)")
             val key = keys.removeFirst()
             when (val a = attempt(key, track.videoId, source)) {
                 is Attempt.Refused -> refused("$key: ${a.reason}")
@@ -359,6 +365,7 @@ class ClipResolverImpl(
         private const val CACHE_SIZE = 200
         /** Сколько неточных кандидатов из поиска пробуем (первый может оказаться статичной картинкой). */
         private const val LOOSE_TRIES = 3
+        const val MAX_PLAYER_CALLS = 6
         private const val NO_CLIP_TTL_MS = 6 * 3600_000L
         private const val BAD_TTL_MS = 10 * 60_000L
         const val REFUSALS_TO_PAUSE = 2

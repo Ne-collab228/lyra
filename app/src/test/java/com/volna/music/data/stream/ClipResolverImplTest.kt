@@ -372,6 +372,26 @@ class ClipResolverImplTest {
         assertEquals(listOf("v0:VISIONOS", "v1:VISIONOS", "v2:VISIONOS"), calls)
     }
 
+    @Test fun sabrOnlyAnswersDoNotWalkThroughEveryCandidate() = runTest {
+        fresh = true
+        found = ClipJson.search(
+            ClipJson.row("same", "Blinding Lights", "The Weeknd", "3:20"), ClipJson.row("l1", "Blinding Lights", "The Weeknd", "3:30"),
+            ClipJson.row("l2", "Blinding Lights", "The Weeknd", "4:00"), ClipJson.row("l3", "Blinding Lights", "The Weeknd", "4:22"),
+        )
+        // OK, но прямых видеодорожек нет ни у кого: это не отказ
+        players = { _, _ -> ok(PlayerFormat(140, "audio/mp4", "https://g/140")) }
+        newPipe = NewPipeFetcher { calls += "np"; NewPipeResult(emptyList(), null, "ua") }
+        val r = resolver()
+        val e = failure(r, track())
+        assertTrue(e.message!!.contains("ссылка не получена"))
+        assertEquals(ClipResolverImpl.MAX_PLAYER_CALLS, calls.size)
+        assertEquals(0, probes)
+        // не «клипа нет» и не отказ YouTube: следующее включение пробует снова, без паузы
+        calls.clear()
+        failure(r, track())
+        assertEquals(ClipResolverImpl.MAX_PLAYER_CALLS, calls.size)
+    }
+
     @Test fun ordinaryTrackCostsFewRequests() = runTest {
         resolver().clip(track("video", video = true))
         assertEquals(listOf("video:VISIONOS"), calls)
