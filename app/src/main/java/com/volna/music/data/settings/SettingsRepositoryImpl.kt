@@ -72,6 +72,7 @@ class SettingsRepositoryImpl(
         val WaveMoodKey = stringPreferencesKey("wave_mood")
         val WaveLanguageKey = stringPreferencesKey("wave_language")
         val OnboardingDone = booleanPreferencesKey("onboarding_done")
+        val TourDone = booleanPreferencesKey("tour_done")
         val CrossfadeSeconds = intPreferencesKey("crossfade_seconds")
         val CrossfadeSkipAlbum = booleanPreferencesKey("crossfade_skip_same_album")
         val DataSaverMobile = booleanPreferencesKey("data_saver_mobile")
@@ -105,6 +106,7 @@ internal fun Preferences.toSettings(): AppSettings {
             language = this[SettingsRepositoryImpl.WaveLanguageKey].toEnumOrNull<WaveLanguage>(),
         ),
         onboardingDone = this[SettingsRepositoryImpl.OnboardingDone] ?: d.onboardingDone,
+        tourDone = this[SettingsRepositoryImpl.TourDone] ?: d.tourDone,
         crossfadeSeconds = (this[SettingsRepositoryImpl.CrossfadeSeconds] ?: d.crossfadeSeconds).coerceIn(0, 12),
         crossfadeSkipSameAlbum = this[SettingsRepositoryImpl.CrossfadeSkipAlbum] ?: d.crossfadeSkipSameAlbum,
         dataSaverMobile = this[SettingsRepositoryImpl.DataSaverMobile] ?: d.dataSaverMobile,
@@ -131,6 +133,7 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.write(s: App
     put(SettingsRepositoryImpl.WaveMoodKey, s.wave.mood?.name)
     put(SettingsRepositoryImpl.WaveLanguageKey, s.wave.language?.name)
     this[SettingsRepositoryImpl.OnboardingDone] = s.onboardingDone
+    this[SettingsRepositoryImpl.TourDone] = s.tourDone
     this[SettingsRepositoryImpl.CrossfadeSeconds] = s.crossfadeSeconds.coerceIn(0, 12)
     this[SettingsRepositoryImpl.CrossfadeSkipAlbum] = s.crossfadeSkipSameAlbum
     this[SettingsRepositoryImpl.DataSaverMobile] = s.dataSaverMobile
