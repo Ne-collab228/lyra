@@ -1,0 +1,248 @@
+package com.volna.music.data.stream
+
+import com.volna.music.domain.ClipSegment
+import com.volna.music.domain.model.ArtistRef
+import com.volna.music.domain.model.Track
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ClipResolverImplTest {
+    private var now = 1_000_000L
+    private var logged = false
+    private val calls = mutableListOf<String>()
+    private var watches = 0
+    private var searches = 0
+    private var watch: suspend (String) -> JsonElement = { ClipJson.next(ClipJson.single(it, ClipTypes.ATV)) }
+    private var found: JsonElement? = null
+    private var players: suspend (String, String) -> ParsedPlayer? = { _, _ -> ok() }
+    private var probeOk: (String) -> Boolean = { true }
+    private var fresh = false
+    private var awaitAudio: suspend (String) -> Unit = {}
+
+    private val catalog = object : ClipCatalog {
+        override suspend fun watch(videoId: String): JsonElement {
+            watches++
+            return this@ClipResolverImplTest.watch(videoId)
+        }
+
+        override suspend fun searchVideos(query: String): JsonElement? {
+            searches++
+            return found
+        }
+    }
+
+    private fun video(itag: Int = 136, bitrate: Int = 900_000) = PlayerFormat(
+        itag, "video/mp4; codecs=\"avc1.64001F\"", "https://g/$itag?expire=${4_000_000L}", averageBitrate = bitrate,
+        contentLength = 5_000_000, width = 1280, height = 720, fps = 25,
+    )
+
+    private fun ok(vararg formats: PlayerFormat = arrayOf(video()), durationMs: Long? = 200_000) =
+        ParsedPlayer("OK", null, formats.toList(), 21_540, durationMs, null, null, null, false, false, null)
+
+    private fun status(s: String) = ParsedPlayer(s, null, emptyList(), null, null, null, null, null, false, false, null)
+
+    private fun resolver(timeoutMs: Long = 25_000) = ClipResolverImpl(
+        catalog = catalog,
+        player = { v, id ->
+            calls += "$id:${v.key}"
+            val p = players(v.key, id)
+            PlayerCallResult(if (p == null) 0 else 200, p, if (p == null) "IOException" else null)
+        },
+        freshPlayer = if (fresh) PlayerFetcher { v, id -> calls += "$id:fresh"; PlayerCallResult(200, ok(), null) } else null,
+        newPipe = { throw IOException("np off") },
+        probe = { url, _, _ -> probeOk(url + "|" + calls.last()) },
+        js = NoJsPlayer,
+        loggedIn = { logged },
+        awaitAudio = { awaitAudio(it) },
+        clock = { now },
+        timeoutMs = timeoutMs,
+    )
+
+    private fun track(id: String = "song", video: Boolean = false) =
+        Track(id, "Blinding Lights", listOf(ArtistRef(null, "The Weeknd")), durationMs = 200_000, isVideo = video)
+
+    @Test fun videoTrackIsItsOwnClipWithoutNextRequest() = runTest {
+        val r = resolver()
+        val s = r.clip(track(video = true))!!
+        assertEquals("song", s.clipVideoId)
+        assertEquals("song", s.trackId)
+        assertEquals(136, s.itag)
+        assertEquals(720, s.height)
+        assertTrue(s.requestHeaders.getValue("User-Agent").contains("Safari"))
+        assertEquals(0, watches)
+        assertEquals(minOf(4_000_000_000L, now + 21_540_000) - 300_000, s.expiresAtMs)
+        r.clip(track(video = true))
+        assertEquals(1, calls.size)
+    }
+
+    @Test fun officialPairKeepsSegments() = runTest {
+        watch = {
+            ClipJson.next(
+                ClipJson.pair(
+                    ClipJson.video("song", ClipTypes.ATV), ClipJson.video("clip", ClipTypes.OMV, "4:22"),
+                    """{"segment":[${ClipJson.segment(0, 10_000, 200_000)}]}""",
+                ),
+            )
+        }
+        players = { _, _ -> ok(durationMs = 262_000) }
+        val s = resolver().clip(track())!!
+        assertEquals("clip", s.clipVideoId)
+        assertEquals(listOf(ClipSegment(0, 10_000, 200_000)), s.segments)
+        assertEquals(10_500L, s.clipPositionMs(500))
+        assertNull(s.clipPositionMs(200_000))
+        assertEquals(0, searches)
+    }
+
+    @Test fun searchResultMustKeepLengthAccordingToPlayerToo() = runTest {
+        found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "3:20"))
+        assertEquals("omv", resolver().clip(track())!!.clipVideoId)
+        players = { _, _ -> ok(durationMs = 210_000) }
+        assertNull(resolver().clip(track()))
+    }
+
+    @Test fun absenceIsCachedUntilLoginChangesOrExpires() = runTest {
+        val r = resolver()
+        assertNull(r.clip(track()))
+        assertNull(r.clip(track()))
+        assertEquals(1, watches)
+        assertEquals(1, searches)
+        assertTrue(calls.isEmpty())
+        logged = true
+        assertNull(r.clip(track()))
+        assertEquals(2, watches)
+        now += 7 * 3600_000L
+        assertNull(r.clip(track()))
+        assertEquals(3, watches)
+    }
+
+    @Test fun staticPictureIsNoClipAndOtherClientsAreNotAsked() = runTest {
+        players = { _, _ -> ok(video(bitrate = 70_000)) }
+        val r = resolver()
+        assertNull(r.clip(track(video = true)))
+        assertNull(r.clip(track(video = true)))
+        assertEquals(1, calls.size)
+    }
+
+    @Test fun networkErrorsAreThrownAndNotCached() = runTest {
+        watch = { throw IOException("нет сети") }
+        val r = resolver()
+        repeat(2) {
+            try {
+                r.clip(track())
+                fail("ожидалась ошибка")
+            } catch (_: IOException) {
+            }
+        }
+        assertEquals(2, watches)
+        players = { _, _ -> null }
+        try {
+            r.clip(track("v", video = true))
+            fail("ожидалась ошибка")
+        } catch (e: ClipUnavailableException) {
+        }
+        players = { _, _ -> ok() }
+        assertNotNull(r.clip(track("v", video = true)))
+    }
+
+    @Test fun unplayableVideoIsSimplyNoClip() = runTest {
+        players = { _, _ -> status("ERROR") }
+        val r = ClipResolverImpl(
+            catalog, { v, id -> calls += "$id:${v.key}"; PlayerCallResult(200, status("ERROR"), null) }, null,
+            { NewPipeResult(emptyList(), null, "ua") }, { _, _, _ -> true }, NoJsPlayer, { false },
+        )
+        assertNull(r.clip(track(video = true)))
+        assertNull(r.clip(track(video = true)))
+        assertEquals(2, calls.size)
+    }
+
+    @Test fun rejectedByRangeProbeFallsBackToNextClient() = runTest {
+        probeOk = { !it.endsWith(":VISIONOS") }
+        val s = resolver().clip(track(video = true))!!
+        assertEquals(listOf("song:VISIONOS", "song:IOS_PRODUCER"), calls)
+        assertEquals("song", s.clipVideoId)
+    }
+
+    @Test fun freshVisitorIsTriedWhenSessionIsLimited() = runTest {
+        fresh = true
+        probeOk = { it.endsWith(":fresh") }
+        assertNotNull(resolver().clip(track(video = true)))
+        assertEquals("song:fresh", calls.last())
+    }
+
+    @Test fun cookieClientsOnlyWhenGuestIsRefused() = runTest {
+        logged = true
+        players = { key, _ -> if (key.endsWith("+auth")) ok() else status("LOGIN_REQUIRED") }
+        assertNotNull(resolver().clip(track(video = true)))
+        assertEquals("song:VISIONOS+auth", calls.last())
+        calls.clear()
+        players = { _, _ -> null }
+        try {
+            resolver().clip(track(video = true))
+            fail("ожидалась ошибка")
+        } catch (_: IOException) {
+        }
+        assertTrue(calls.none { it.endsWith("+auth") })
+    }
+
+    @Test fun invalidateGivesNewLinkFromAnotherClientWithoutSearchingAgain() = runTest {
+        found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "3:20"))
+        val r = resolver()
+        r.clip(track())
+        r.invalidate("song")
+        assertEquals("omv", r.clip(track())!!.clipVideoId)
+        assertEquals(listOf("omv:VISIONOS", "omv:IOS_PRODUCER"), calls)
+        assertEquals(1, searches)
+        assertEquals(1, watches)
+        // истёкшая ссылка берётся заново сама и клиента не штрафует
+        now += 7 * 3600_000L
+        r.clip(track())
+        assertEquals(3, calls.size)
+    }
+
+    @Test fun waitsForAudioBeforeAskingAnything() = runTest {
+        val audio = CompletableDeferred<Unit>()
+        awaitAudio = { audio.await() }
+        val r = resolver()
+        val result = async { r.clip(track(video = true)) }
+        runCurrent()
+        assertTrue(calls.isEmpty())
+        audio.complete(Unit)
+        assertNotNull(result.await())
+    }
+
+    @Test fun cancellationIsNotCachedAndReleasesTheTrack() = runTest {
+        players = { _, _ -> awaitCancellation() }
+        val r = resolver()
+        val job = launch { r.clip(track(video = true)) }
+        runCurrent()
+        job.cancelAndJoin()
+        players = { _, _ -> ok() }
+        assertNotNull(r.clip(track(video = true)))
+    }
+
+    @Test fun timeoutIsAnErrorNotACancellation() = runTest {
+        players = { _, _ -> delay(60_000); ok() }
+        val r = resolver(timeoutMs = 5_000)
+        try {
+            r.clip(track(video = true))
+            fail("ожидалась ошибка")
+        } catch (_: ClipUnavailableException) {
+        }
+    }
+}

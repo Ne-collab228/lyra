@@ -30,6 +30,10 @@ data class PlayerFormat(
     /** false — дубляж/альтернативная звуковая дорожка. */
     val isDefaultTrack: Boolean = true,
     val loudnessDb: Float? = null,
+    /** Размер кадра и частота кадров видеодорожки (0 — это звук или неизвестно). */
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Int = 0,
 ) {
     val isAudio: Boolean get() = mimeType.startsWith("audio/")
     /** Есть прямой URL или шифр, который можно расшифровать. */
@@ -109,6 +113,9 @@ object PlayerResponseParser {
             isDrc = (url?.contains("xtags=drc") == true) || (url?.contains("drc%3D1") == true),
             isDefaultTrack = isDefault,
             loudnessDb = (o["loudnessDb"] as? JsonPrimitive)?.doubleOrNull?.toFloat(),
+            width = (o["width"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0,
+            height = (o["height"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0,
+            fps = (o["fps"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0,
         )
     }
 

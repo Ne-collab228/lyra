@@ -1,6 +1,10 @@
 package com.volna.music.data.stream.di
 
 import android.content.Context
+import com.volna.music.data.innertube.InnertubeClient
+import com.volna.music.data.innertube.InnertubeConfig
+import com.volna.music.data.stream.createClipResolver
+import com.volna.music.domain.ClipResolver
 import com.volna.music.data.stream.AlternativeStore
 import com.volna.music.data.stream.ClientHealth
 import com.volna.music.data.stream.JsPlayer
@@ -86,7 +90,10 @@ object StreamModule {
     fun resolver(impl: StreamResolverImpl): StreamResolver = impl
 
     @Provides @Singleton
-    fun clips(): com.volna.music.domain.ClipResolver = com.volna.music.domain.NoClips
+    fun clips(
+        http: OkHttpClient, json: Json, auth: AuthRepository, config: InnertubeConfig, client: InnertubeClient,
+        api: PlayerApi, js: JsPlayer, streams: StreamResolverImpl,
+    ): ClipResolver = createClipResolver(innerTubeClient(http), json, auth, config, client, api, js, streams)
 
     @Provides @Singleton
     fun resolverExtras(impl: StreamResolverImpl): StreamResolverExtras = impl

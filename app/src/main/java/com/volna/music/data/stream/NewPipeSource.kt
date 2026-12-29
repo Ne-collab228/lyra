@@ -14,7 +14,13 @@ import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 
-class NewPipeResult(val formats: List<PlayerFormat>, val durationMs: Long?, val userAgent: String)
+class NewPipeResult(
+    val formats: List<PlayerFormat>,
+    val durationMs: Long?,
+    val userAgent: String,
+    /** Видеодорожки без звука (для клипа на фоне). */
+    val videoFormats: List<PlayerFormat> = emptyList(),
+)
 
 fun interface NewPipeFetcher {
     suspend fun fetch(videoId: String): NewPipeResult
@@ -42,7 +48,24 @@ class NewPipeSource(private val http: OkHttpClient) : NewPipeFetcher {
                     isDefaultTrack = true,
                 )
             }
-        NewPipeResult(formats, info.duration.takeIf { it > 0 }?.times(1000), UA)
+        val video = info.videoOnlyStreams
+            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && !it.content.isNullOrEmpty() && it.isUrl }
+            .map { s ->
+                val item = s.itagItem
+                val mime = s.format?.mimeType ?: "video/mp4"
+                PlayerFormat(
+                    itag = s.itag,
+                    mimeType = s.codec?.takeIf { it.isNotEmpty() }?.let { "$mime; codecs=\"$it\"" } ?: mime,
+                    url = s.content,
+                    bitrate = s.bitrate.coerceAtLeast(0),
+                    contentLength = item?.contentLength?.takeIf { it > 0 },
+                    durationMs = item?.approxDurationMs?.takeIf { it > 0 },
+                    width = s.width.coerceAtLeast(0),
+                    height = s.height.coerceAtLeast(0),
+                    fps = s.fps.coerceAtLeast(0),
+                )
+            }
+        NewPipeResult(formats, info.duration.takeIf { it > 0 }?.times(1000), UA, video)
     }
 
     internal class OkDownloader(private val client: OkHttpClient) : Downloader() {
