@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -51,6 +52,7 @@ import com.volna.music.domain.ArtistCatalogCache
 import com.volna.music.domain.ArtistCatalogLoader
 import com.volna.music.domain.DownloadItem
 import com.volna.music.domain.MusicRepository
+import com.volna.music.domain.RELEASE_BATCH
 import com.volna.music.domain.TrackSort
 import com.volna.music.domain.model.Track
 import com.volna.music.domain.sortTracks
@@ -64,6 +66,7 @@ import com.volna.music.ui.components.TrackRow
 import com.volna.music.ui.components.TrackTableHeader
 import com.volna.music.ui.components.glass
 import com.volna.music.ui.components.glassContentColor
+import com.volna.music.ui.components.horizontalWheelScroll
 import com.volna.music.ui.components.pluralRu
 import com.volna.music.ui.components.tracksCountText
 import com.volna.music.ui.navigation.ActionsViewModel
@@ -97,7 +100,16 @@ data class ArtistTracksUi(
     val failedReleases: Int = 0,
     val listFailed: Boolean = false,
     val songsFailed: Boolean = false,
-)
+    val limit: Int = RELEASE_BATCH,
+    val stopped: Boolean = false,
+) {
+    /** Сколько выпусков грузится сейчас. */
+    val targetReleases: Int get() = minOf(totalReleases, limit)
+    /** Есть ещё не запрошенные выпуски. */
+    val canLoadMore: Boolean get() = finished && !stopped && totalReleases > limit
+    /** В списке не все треки артиста: для «старых» и «алфавита» это меняет смысл порядка. */
+    val incomplete: Boolean get() = !finished || listFailed || loadedReleases < totalReleases
+}
 
 internal fun artistTracksUi(c: ArtistCatalog, sort: TrackSort) = ArtistTracksUi(
     artistName = c.artistName,
@@ -110,6 +122,8 @@ internal fun artistTracksUi(c: ArtistCatalog, sort: TrackSort) = ArtistTracksUi(
     failedReleases = if (c.finished) c.failed.size else 0,
     listFailed = c.finished && c.listFailed,
     songsFailed = c.finished && c.songsFailed,
+    limit = c.limit,
+    stopped = c.stopped,
 )
 
 @HiltViewModel
@@ -148,6 +162,12 @@ class ArtistTracksViewModel @Inject constructor(
         cache.entry(id).state.update { it.copy(finished = false) }
         _attempt.value++
     }
+
+    fun loadMore() {
+        val id = artist.value ?: return
+        cache.entry(id).state.update { it.copy(limit = it.limit + RELEASE_BATCH, finished = false) }
+        _attempt.value++
+    }
 }
 
 @Composable
@@ -164,7 +184,7 @@ fun ArtistTracksScreen(
     val nav = LocalNavigator.current
     ArtistTracksContent(
         ui = ui, currentVideoId = now.videoId, isPlaying = now.isPlaying, downloads = downloads,
-        onBack = nav.back, onSort = vm::setSort, onRetry = vm::retry,
+        onBack = nav.back, onSort = vm::setSort, onRetry = vm::retry, onLoadMore = vm::loadMore,
         onTrack = { actions.play(it, ui.tracks) },
         onPlayAll = { actions.playAll(ui.tracks) },
         onShuffle = { actions.playAll(ui.tracks, shuffle = true) },
@@ -187,6 +207,7 @@ fun ArtistTracksContent(
     onShuffle: () -> Unit,
     onTrackMenu: (Track) -> Unit,
     modifier: Modifier = Modifier,
+    onLoadMore: () -> Unit = {},
 ) {
     val list = rememberLazyListState()
     val bottom = LocalChromeBottomPadding.current
@@ -206,10 +227,7 @@ fun ArtistTracksContent(
         }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
             item(key = "controls") {
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                val buttons: @Composable () -> Unit = {
                     Button(
                         onClick = onPlayAll, enabled = ui.tracks.isNotEmpty(), modifier = Modifier.height(44.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0A0C)),
@@ -229,19 +247,32 @@ fun ArtistTracksContent(
                         Spacer(Modifier.width(8.dp))
                         Text("Перемешать", style = MaterialTheme.typography.labelLarge, color = glassContentColor)
                     }
-                    if (wide) Spacer(Modifier.width(16.dp))
-                    else Spacer(Modifier.fillMaxWidth())
-                    TrackSort.entries.forEach { s ->
-                        PillChip(s.label, selected = ui.sort == s, onClick = {
-                            if (ui.sort != s) {
-                                onSort(s)
-                                list.requestScrollToItem(0)
-                            }
-                        })
-                    }
+                }
+                val chip: @Composable (TrackSort) -> Unit = { s ->
+                    PillChip(s.label, selected = ui.sort == s, onClick = {
+                        if (ui.sort != s) {
+                            onSort(s)
+                            list.requestScrollToItem(0)
+                        }
+                    })
+                }
+                if (wide) FlowRow(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    buttons()
+                    Spacer(Modifier.width(16.dp))
+                    TrackSort.entries.forEach { chip(it) }
+                } else Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+                    val chips = rememberLazyListState()
+                    LazyRow(
+                        state = chips, modifier = Modifier.fillMaxWidth().horizontalWheelScroll(chips),
+                        contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) { items(TrackSort.entries) { chip(it) } }
                 }
             }
-            item(key = "status") { LoadStatus(ui) }
+            item(key = "status") { LoadStatus(ui, onLoadMore) }
             if (wide && ui.tracks.isNotEmpty()) item(key = "cols") { TrackTableHeader(numbered = false) }
             items(ui.tracks, key = { it.videoId }) { t ->
                 val d = downloads[t.videoId]
@@ -272,19 +303,29 @@ fun ArtistTracksContent(
 }
 
 @Composable
-private fun LoadStatus(ui: ArtistTracksUi) {
-    val text = when {
-        ui.finished -> if (ui.tracks.isEmpty()) return else tracksCountText(ui.tracks.size)
-        ui.listing && ui.totalReleases == 0 -> "Ищем выпуски…"
-        ui.listing -> "Ищем выпуски: найдено ${ui.totalReleases}"
-        else -> "Загружено ${tracksCountText(ui.tracks.size)}, выпусков ${ui.loadedReleases} из ${ui.totalReleases}"
-    }
+private fun LoadStatus(ui: ArtistTracksUi, onLoadMore: () -> Unit) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val text = when {
+            ui.finished && ui.totalReleases > ui.limit -> "${tracksCountText(ui.tracks.size)}. Загружено ${releasesText(ui.loadedReleases)} из ${ui.totalReleases}"
+            ui.finished -> if (ui.tracks.isEmpty()) null else tracksCountText(ui.tracks.size)
+            ui.listing && ui.totalReleases == 0 -> "Ищем выпуски…"
+            ui.listing -> "Ищем выпуски: найдено ${ui.totalReleases}"
+            else -> "Загружено ${tracksCountText(ui.tracks.size)}, выпусков ${ui.loadedReleases} из ${ui.targetReleases}"
+        }
+        if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
+        if (ui.incomplete && ui.sort != TrackSort.NEWEST && ui.tracks.isNotEmpty()) {
+            Text(
+                if (ui.sort == TrackSort.OLDEST) "Список неполный: самые старые треки могут быть ещё не загружены"
+                else "Список неполный: по алфавиту стоят только загруженные треки",
+                style = MaterialTheme.typography.bodyMedium, color = color,
+            )
+        }
+        if (ui.canLoadMore) TextButton(onClick = onLoadMore, contentPadding = PaddingValues(0.dp)) { Text("Загрузить ещё") }
         if (!ui.finished) {
             val m = Modifier.fillMaxWidth().padding(top = 8.dp).height(3.dp).background(Color.Transparent)
-            if (ui.listing || ui.totalReleases == 0) LinearProgressIndicator(m)
-            else LinearProgressIndicator({ ui.loadedReleases.toFloat() / ui.totalReleases }, m)
+            if (ui.listing || ui.targetReleases == 0) LinearProgressIndicator(m)
+            else LinearProgressIndicator({ ui.loadedReleases.toFloat() / ui.targetReleases }, m)
         }
     }
 }

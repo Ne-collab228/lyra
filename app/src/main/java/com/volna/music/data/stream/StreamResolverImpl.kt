@@ -68,6 +68,9 @@ class StreamResolverImpl(
 
     private class Outcome(val attempt: StreamAttempt, val info: StreamInfo?, val loginRequired: Boolean = false)
 
+    /** Звук этого трека прямо сейчас получает ссылку (поиск клипа ждёт, чтобы не мешать). */
+    fun isResolving(videoId: String): Boolean = locks.any { (k, m) -> k.startsWith("$videoId|") && m.isLocked }
+
     override fun alternativeOf(videoId: String): String? = altMap[videoId]?.takeIf { altFresh(videoId) }
 
     private fun altFresh(videoId: String) = clock() - (altTimes[videoId] ?: 0L) < altTtlMs
@@ -282,14 +285,7 @@ class StreamResolverImpl(
         return Outcome(StreamAttempt(key, true, null, itags, if (second) true else null, clock() - t0), info)
     }
 
-    /** min(expire из URL, now + expiresInSeconds) минус запас 5 минут. */
-    internal fun expiryOf(url: String, expiresInSeconds: Long?): Long {
-        val now = clock()
-        val fromParam = EXPIRE_PARAM.find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000)
-        val fromTtl = expiresInSeconds?.let { now + it * 1000 }
-        val raw = listOfNotNull(fromParam, fromTtl).minOrNull() ?: (now + DEFAULT_TTL_MS)
-        return raw - SAFETY_MS
-    }
+    internal fun expiryOf(url: String, expiresInSeconds: Long?): Long = expiryOf(url, expiresInSeconds, clock())
 
     companion object {
         const val NEWPIPE = Clients.NEWPIPE
@@ -300,5 +296,13 @@ class StreamResolverImpl(
         const val COOKIE_WAIT_MS = 2_500L
         const val ALT_TTL_MS = 7L * 24 * 3600_000L
         private const val BAD_TTL_MS = 10 * 60_000L
+
+        /** min(expire из URL, now + expiresInSeconds) минус запас 5 минут. */
+        internal fun expiryOf(url: String, expiresInSeconds: Long?, now: Long): Long {
+            val fromParam = EXPIRE_PARAM.find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000)
+            val fromTtl = expiresInSeconds?.let { now + it * 1000 }
+            val raw = listOfNotNull(fromParam, fromTtl).minOrNull() ?: (now + DEFAULT_TTL_MS)
+            return raw - SAFETY_MS
+        }
     }
 }

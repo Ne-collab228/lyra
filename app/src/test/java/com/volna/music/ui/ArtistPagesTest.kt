@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.volna.music.domain.TrackSort
 import com.volna.music.domain.model.AlbumSummary
@@ -91,8 +92,10 @@ class ArtistPagesTest {
             rule.onNodeWithText(label).assertIsDisplayed()
         }
         rule.onNodeWithText("Загружено 24 трека, выпусков 14 из 60").assertIsDisplayed()
+        assertEquals("кнопки сортировки в один ряд", bounds("Сначала новые").top, bounds("По алфавиту").top, 1f)
+        rule.onNodeWithText("Список неполный", substring = true).assertDoesNotExist()
         shot("artist-all-tracks")
-        rule.onNodeWithText("По алфавиту").performClick()
+        rule.onNodeWithText("По алфавиту").performScrollTo().performClick()
         assertEquals(TrackSort.ALPHABET, sort)
     }
 
@@ -108,6 +111,25 @@ class ArtistPagesTest {
         rule.onNodeWithText("Не удалось загрузить 3 выпуска").assertIsDisplayed()
         rule.onNodeWithText("Повторить").performClick()
         assertTrue(retried)
+    }
+
+    @Test fun partialListIsMarkedAndCanBeExtended() {
+        var more = false
+        show {
+            ArtistTracksContent(
+                ui = ArtistTracksUi(
+                    "Артист", DemoData.tracks.take(3), TrackSort.OLDEST,
+                    loadedReleases = 200, totalReleases = 1270, listing = false, finished = true,
+                ),
+                currentVideoId = null, isPlaying = false, downloads = emptyMap(),
+                onBack = {}, onSort = {}, onRetry = {}, onTrack = {}, onPlayAll = {}, onShuffle = {}, onTrackMenu = {},
+                onLoadMore = { more = true },
+            )
+        }
+        rule.onNodeWithText("3 трека. Загружено 200 выпусков из 1270").assertIsDisplayed()
+        rule.onNodeWithText("Список неполный", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Загрузить ещё").performClick()
+        assertTrue(more)
     }
 
     @Test fun artistButtonsFitNarrowPhone() {
