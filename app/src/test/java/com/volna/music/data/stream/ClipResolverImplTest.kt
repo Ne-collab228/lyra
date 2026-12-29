@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -109,10 +110,58 @@ class ClipResolverImplTest {
         assertEquals(0, searches)
     }
 
-    @Test fun searchResultMustKeepLengthAccordingToPlayerToo() = runTest {
+    @Test fun searchResultIsExactOnlyIfPlayerConfirmsLength() = runTest {
         found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "3:20"))
-        assertEquals("omv", resolver().clip(track())!!.clipVideoId)
+        assertFalse(resolver().clip(track())!!.loose)
         players = { _, _ -> ok(durationMs = 210_000) }
+        assertTrue(resolver().clip(track())!!.loose)
+    }
+
+    @Test fun longerOfficialClipIsShownLoosely() = runTest {
+        found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "4:22"))
+        players = { _, _ -> ok(durationMs = 262_000) }
+        val r = resolver()
+        val s = r.clip(track())!!
+        assertEquals("omv", s.clipVideoId)
+        assertTrue(s.loose)
+        assertEquals(150_000L, s.clipPositionMs(150_000))
+        assertEquals(1, searches)
+        // после отказа ссылки клип остаётся неточным и не ищется заново
+        r.invalidate("song")
+        assertTrue(r.clip(track())!!.loose)
+        assertEquals(1, searches)
+    }
+
+    @Test fun sameLengthWinsOverLoosePairAndOverOtherLengths() = runTest {
+        watch = { ClipJson.next(ClipJson.pair(ClipJson.video("song", ClipTypes.ATV), ClipJson.video("pair", ClipTypes.OMV, "4:22"))) }
+        found = ClipJson.search(
+            ClipJson.row("long", "Blinding Lights", "The Weeknd", "4:22"), ClipJson.row("same", "Blinding Lights", "The Weeknd", "3:21"),
+        )
+        val s = resolver().clip(track())!!
+        assertEquals("same", s.clipVideoId)
+        assertFalse(s.loose)
+    }
+
+    @Test fun loosePairComesBeforeLooseSearch() = runTest {
+        watch = { ClipJson.next(ClipJson.pair(ClipJson.video("song", ClipTypes.ATV), ClipJson.video("pair", ClipTypes.OMV, "4:30"))) }
+        found = ClipJson.search(ClipJson.row("hit", "Blinding Lights", "The Weeknd", "4:22"))
+        players = { _, _ -> ok(durationMs = 270_000) }
+        val s = resolver().clip(track())!!
+        assertEquals("pair", s.clipVideoId)
+        assertTrue(s.loose)
+    }
+
+    @Test fun staticLooseCandidateGivesWayToTheNextOne() = runTest {
+        found = ClipJson.search(
+            ClipJson.row("art", "Blinding Lights", "The Weeknd", "3:30"), ClipJson.row("omv", "Blinding Lights", "The Weeknd", "4:22"),
+        )
+        players = { _, id -> if (id == "art") ok(video(bitrate = 60_000), durationMs = 210_000) else ok(durationMs = 262_000) }
+        assertEquals("omv", resolver().clip(track())!!.clipVideoId)
+    }
+
+    @Test fun looseTeaserFoundByPlayerLengthIsDropped() = runTest {
+        watch = { ClipJson.next(ClipJson.pair(ClipJson.video("song", ClipTypes.ATV), ClipJson.video("pair", ClipTypes.OMV, "4:30"))) }
+        players = { _, _ -> ok(durationMs = 30_000) }
         assertNull(resolver().clip(track()))
     }
 

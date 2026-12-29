@@ -68,8 +68,8 @@ class RangeClipProbe(private val probe: RangeProbe) : ClipProbe {
 class ClipUnavailableException(message: String) : IOException(message)
 
 /**
- * Клип для трека: сам трек (если он видео) → официальная пара из `next` → осторожный поиск видео; затем ссылка на
- * видеодорожку до 720p. Музыке не мешает: ждёт, пока звук получит ссылку, не трогает статистику клиентов и кэш звука.
+ * Клип для трека: сам трек (если он видео) → официальная пара из `next` → поиск видео той же длины → тот же поиск
+ * без совпадения длины (время приблизительное); затем ссылка на видеодорожку до 720p. Музыке не мешает: ждёт, пока звук получит ссылку, не трогает статистику клиентов и кэш звука.
  * Всё в памяти, на диск ничего не пишется.
  */
 class ClipResolverImpl(
@@ -169,13 +169,19 @@ class ClipResolverImpl(
             resolve(track, self)?.let { return remember(id, self, it, logged) }
         } else {
             val info = ClipPairs.parse(catalog.watch(id), id)
-            val direct = listOfNotNull(ClipCandidate(id).takeIf { info.selfType in ClipTypes.SELF_VIDEO }, info.pair)
-            for (c in direct) resolve(track, c)?.let { return remember(id, c, it, logged) }
-            if (info.selfType != PODCAST) {
-                // в выдаче и на полках длительность бывает не указана — берём из ответа next
-                val timed = if (track.durationMs != null) track else track.copy(durationMs = info.selfDurationMs)
-                search(timed)?.let { c -> resolve(timed, c, sameLength = true)?.let { return remember(id, c, it, logged) } }
+            // в выдаче и на полках длительность бывает не указана — берём из ответа next
+            val timed = if (track.durationMs != null) track else track.copy(durationMs = info.selfDurationMs)
+            val direct = listOfNotNull(ClipCandidate(id).takeIf { info.selfType in ClipTypes.SELF_VIDEO }, info.pair?.takeIf { !it.loose })
+            for (c in direct) resolve(timed, c)?.let { return remember(id, c, it, logged) }
+            val hits = if (info.selfType == PODCAST) emptyList() else search(timed)
+            ClipSearch.pick(timed, hits)?.let { h ->
+                val c = ClipCandidate(h.videoId)
+                resolve(timed, c, sameLength = true)?.let { return remember(id, c, it, logged) }
             }
+            // точного нет: тот же клип другой длины — сначала официальная пара, потом найденные
+            val approximate = listOfNotNull(info.pair?.takeIf { it.loose }) +
+                ClipSearch.pickLoose(timed, hits).take(LOOSE_TRIES).map { ClipCandidate(it.videoId, loose = true) }
+            for (c in approximate.distinctBy { it.videoId }) resolve(timed, c)?.let { return remember(id, c, it, logged) }
         }
         store(id, Entry(null, null, null, clock(), logged))
         return null
@@ -186,10 +192,10 @@ class ClipResolverImpl(
         return ok.stream
     }
 
-    private suspend fun search(track: Track): ClipCandidate? {
-        if (track.artists.isEmpty() || track.durationMs == null) return null
-        val response = catalog.searchVideos((track.artistsText + " " + track.title).trim()) ?: return null
-        return ClipSearch.pick(track, ClipSearch.parse(response))?.let { ClipCandidate(it.videoId) }
+    private suspend fun search(track: Track): List<VideoHit> {
+        if (track.artists.isEmpty()) return emptyList()
+        val response = catalog.searchVideos((track.artistsText + " " + track.title).trim()) ?: return emptyList()
+        return ClipSearch.parse(response)
     }
 
     /** null — у этого видео картинки для фона нет. Бросает [ClipUnavailableException], если ссылку получить не вышло. */
@@ -212,6 +218,8 @@ class ClipResolverImpl(
                     val expected = track.durationMs
                     val actual = a.stream.durationMs
                     if (sameLength && expected != null && actual != null && abs(expected - actual) > ClipTypes.DURATION_TOLERANCE_MS) return null
+                    // неточный клип оказался тизером или часовой записью
+                    if (source.loose && actual != null && !ClipTypes.plausibleLength(actual, expected)) return null
                     return a
                 }
                 Attempt.NoVideo -> return null
@@ -258,7 +266,8 @@ class ClipResolverImpl(
         // ни одной видеодорожки у этого клиента (только SABR) — пробуем следующий
         if (formats.none { it.mimeType.startsWith("video/") && it.isUsable && !it.muxed }) return Attempt.Failed("")
         val f = ClipFormats.pick(formats) ?: return Attempt.NoVideo
-        val duration = durationMs ?: f.durationMs
+        // неточному клипу нужна точная длина дорожки (по ней он идёт по кругу), а не округлённая до секунды
+        val duration = if (source.loose) f.durationMs ?: durationMs else durationMs ?: f.durationMs
         if (ClipFormats.isStatic(f, duration)) return Attempt.NoVideo
         val url = js.materialize(source.videoId, f) ?: return Attempt.Failed("не удалось расшифровать URL")
         val headers = mapOf("User-Agent" to userAgent)
@@ -267,7 +276,7 @@ class ClipResolverImpl(
             trackId = trackId, clipVideoId = source.videoId, url = url, itag = f.itag, mimeType = f.mimeType,
             width = f.width, height = f.height, contentLength = f.contentLength, durationMs = duration,
             expiresAtMs = StreamResolverImpl.expiryOf(url, expiresInSeconds, clock()), requestHeaders = headers,
-            segments = source.segments,
+            segments = source.segments, loose = source.loose,
         )
         return Attempt.Ok(stream, key)
     }
@@ -276,6 +285,8 @@ class ClipResolverImpl(
         private const val FRESH = "~"
         private const val PODCAST = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
         private const val CACHE_SIZE = 200
+        /** Сколько неточных кандидатов из поиска пробуем (первый может оказаться статичной картинкой). */
+        private const val LOOSE_TRIES = 3
         private const val NO_CLIP_TTL_MS = 6 * 3600_000L
         private const val BAD_TTL_MS = 10 * 60_000L
         const val TIMEOUT_MS = 25_000L

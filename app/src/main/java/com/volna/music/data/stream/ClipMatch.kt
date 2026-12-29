@@ -18,7 +18,8 @@ import kotlin.math.abs
 
 /*
  * Чем считать клипом трека: разбор ответов `next` (официальная пара «песня ↔ клип») и осторожное сопоставление
- * результатов поиска видео. Правило: лучше не показать клип, чем показать чужой или рассинхронный.
+ * результатов поиска видео. Правило: лучше не показать клип, чем показать чужой или другую версию. Клип, не
+ * совпадающий по длине, показывается (без точной синхронизации), но только после всех точных вариантов.
  */
 
 object ClipTypes {
@@ -32,10 +33,17 @@ object ClipTypes {
 
     /** Допустимая разница длительностей, когда карты времени нет. */
     const val DURATION_TOLERANCE_MS = 3_000L
+
+    /** Границы для неточного клипа, когда длина песни неизвестна. */
+    private val UNKNOWN_SONG_RANGE_MS = 45_000L..15 * 60_000L
+
+    /** Неточный клип: не тизер и не часовая запись — от 0,5 до 2,5 длины песни. */
+    fun plausibleLength(clipMs: Long, songMs: Long?): Boolean =
+        if (songMs == null || songMs <= 0) clipMs in UNKNOWN_SONG_RANGE_MS else clipMs * 2 >= songMs && clipMs * 2 <= songMs * 5
 }
 
-/** Найденный клип: какое видео брать и как его время соотносится со временем трека. */
-data class ClipCandidate(val videoId: String, val segments: List<ClipSegment> = emptyList())
+/** Найденный клип: какое видео брать и как его время соотносится со временем трека ([loose] — только примерно). */
+data class ClipCandidate(val videoId: String, val segments: List<ClipSegment> = emptyList(), val loose: Boolean = false)
 
 /** Что известно о треке из ответа `next`: его тип и официальная пара (приходит не всем, гостю обычно нет). */
 data class WatchClipInfo(val selfType: String?, val pair: ClipCandidate?, val selfDurationMs: Long? = null)
@@ -75,23 +83,24 @@ object ClipPairs {
         val id = clip["videoId"].str ?: clip["navigationEndpoint"]["watchEndpoint"]["videoId"].str ?: return null
         if (typeOf(clip) == ClipTypes.ATV) return null
         if (segmentMap == null) {
-            // без карты времени клип годится, только если он той же длины, что и песня
-            val a = lengthOf(self) ?: return null
-            val b = lengthOf(clip) ?: return null
-            return if (abs(a - b) <= ClipTypes.DURATION_TOLERANCE_MS) ClipCandidate(id) else null
+            // без карты времени точным считаем только клип той же длины, что и песня
+            val a = lengthOf(self)
+            val b = lengthOf(clip)
+            return ClipCandidate(id, loose = a == null || b == null || abs(a - b) > ClipTypes.DURATION_TOLERANCE_MS)
         }
-        val segments = segmentMap["segment"].list().map { s ->
-            val primaryStart = s["primaryVideoStartTimeMilliseconds"].long() ?: return null
-            val otherStart = s["counterpartVideoStartTimeMilliseconds"].long() ?: return null
-            val duration = s["durationMilliseconds"].long() ?: return null
+        val raw = segmentMap["segment"].list()
+        val segments = raw.mapNotNull { s ->
+            val primaryStart = s["primaryVideoStartTimeMilliseconds"].long() ?: return@mapNotNull null
+            val otherStart = s["counterpartVideoStartTimeMilliseconds"].long() ?: return@mapNotNull null
+            val duration = s["durationMilliseconds"].long() ?: return@mapNotNull null
             ClipSegment(
                 trackStartMs = if (swapped) otherStart else primaryStart,
                 clipStartMs = if (swapped) primaryStart else otherStart,
                 durationMs = duration,
             )
         }
-        // карта есть, но прочитать её не вышло — рассинхронный клип не показываем
-        return if (segments.isEmpty()) null else ClipCandidate(id, segments)
+        // карта есть, но прочитать её целиком не вышло — клип официальный, а время только примерное
+        return if (segments.isEmpty() || segments.size != raw.size) ClipCandidate(id, loose = true) else ClipCandidate(id, segments)
     }
 
     private fun JsonElement?.long(): Long? = (this as? JsonPrimitive)?.content?.toLongOrNull()
@@ -117,20 +126,33 @@ object ClipSearch {
 
     private val TYPE_LABELS = setOf("видео", "video")
 
-    /** Только официальный клип с тем же названием (включая пометки версии), тем же артистом и той же длиной ±3 с. */
-    fun pick(track: Track, hits: List<VideoHit>): VideoHit? {
-        val duration = track.durationMs ?: return null
+    /** Только официальный клип с тем же названием (включая пометки версии) и тем же артистом. */
+    private fun sameSong(track: Track, hits: List<VideoHit>): List<VideoHit> {
         val artists = track.artists.map { it.name }
-        val primary = artists.firstOrNull() ?: return null
+        val primary = artists.firstOrNull() ?: return emptyList()
         val title = ClipTitles.normalize(track.title, artists)
-        if (title.isEmpty()) return null
+        if (title.isEmpty()) return emptyList()
         return hits.filter { h ->
-            val d = h.durationMs
             h.type == ClipTypes.OMV && h.videoId != track.videoId &&
-                d != null && abs(d - duration) <= ClipTypes.DURATION_TOLERANCE_MS &&
                 ClipTitles.sameArtist(primary, h.artists) &&
                 ClipTitles.normalize(h.title, artists + h.artists) == title
-        }.minByOrNull { abs(it.durationMs!! - duration) }
+        }
+    }
+
+    /** Та же песня и та же длина ±3 с: клип идёт точно в такт. */
+    fun pick(track: Track, hits: List<VideoHit>): VideoHit? {
+        val duration = track.durationMs ?: return null
+        return sameSong(track, hits)
+            .filter { h -> h.durationMs != null && abs(h.durationMs - duration) <= ClipTypes.DURATION_TOLERANCE_MS }
+            .minByOrNull { abs(it.durationMs!! - duration) }
+    }
+
+    /** Та же песня, длина не совпадает, но в разумных пределах; сначала ближайшие по длине. */
+    fun pickLoose(track: Track, hits: List<VideoHit>): List<VideoHit> {
+        val duration = track.durationMs
+        return sameSong(track, hits)
+            .filter { h -> h.durationMs == null || ClipTypes.plausibleLength(h.durationMs, duration) }
+            .sortedBy { h -> if (duration == null || h.durationMs == null) Long.MAX_VALUE else abs(h.durationMs - duration) }
     }
 }
 
