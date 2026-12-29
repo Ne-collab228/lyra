@@ -38,7 +38,7 @@ object ClipTypes {
 data class ClipCandidate(val videoId: String, val segments: List<ClipSegment> = emptyList())
 
 /** Что известно о треке из ответа `next`: его тип и официальная пара (приходит не всем, гостю обычно нет). */
-data class WatchClipInfo(val selfType: String?, val pair: ClipCandidate?)
+data class WatchClipInfo(val selfType: String?, val pair: ClipCandidate?, val selfDurationMs: Long? = null)
 
 object ClipPairs {
     fun parse(root: JsonElement?, videoId: String): WatchClipInfo {
@@ -47,7 +47,7 @@ object ClipPairs {
             val wrapper = entry["playlistPanelVideoWrapperRenderer"]
             if (wrapper == null) {
                 val r = entry["playlistPanelVideoRenderer"] ?: continue
-                if (r["videoId"].str == videoId) return WatchClipInfo(typeOf(r), null)
+                if (r["videoId"].str == videoId) return WatchClipInfo(typeOf(r), null, lengthOf(r))
                 continue
             }
             val primary = wrapper["primaryRenderer"]["playlistPanelVideoRenderer"] ?: continue
@@ -60,22 +60,24 @@ object ClipPairs {
                     else -> continue
                 }
                 val self = if (swapped) other else primary
-                return WatchClipInfo(typeOf(self), pairOf(self, if (swapped) primary else other, c["segmentMap"], swapped))
+                return WatchClipInfo(typeOf(self), pairOf(self, if (swapped) primary else other, c["segmentMap"], swapped), lengthOf(self))
             }
-            if (primary["videoId"].str == videoId) return WatchClipInfo(typeOf(primary), null)
+            if (primary["videoId"].str == videoId) return WatchClipInfo(typeOf(primary), null, lengthOf(primary))
         }
         return WatchClipInfo(null, null)
     }
 
     private fun typeOf(r: JsonElement) = r["navigationEndpoint"]["watchEndpoint"].musicVideoType()
 
+    private fun lengthOf(r: JsonElement) = parseDurationMs(r["lengthText"].text())
+
     private fun pairOf(self: JsonElement, clip: JsonElement, segmentMap: JsonElement?, swapped: Boolean): ClipCandidate? {
         val id = clip["videoId"].str ?: clip["navigationEndpoint"]["watchEndpoint"]["videoId"].str ?: return null
         if (typeOf(clip) == ClipTypes.ATV) return null
         if (segmentMap == null) {
             // без карты времени клип годится, только если он той же длины, что и песня
-            val a = parseDurationMs(self["lengthText"].text()) ?: return null
-            val b = parseDurationMs(clip["lengthText"].text()) ?: return null
+            val a = lengthOf(self) ?: return null
+            val b = lengthOf(clip) ?: return null
             return if (abs(a - b) <= ClipTypes.DURATION_TOLERANCE_MS) ClipCandidate(id) else null
         }
         val segments = segmentMap["segment"].list().map { s ->

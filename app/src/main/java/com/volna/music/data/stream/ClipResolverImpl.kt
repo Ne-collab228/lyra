@@ -75,7 +75,7 @@ class ClipUnavailableException(message: String) : IOException(message)
 class ClipResolverImpl(
     private val catalog: ClipCatalog,
     private val player: PlayerFetcher,
-    /** VISIONOS с новым visitorData: ограничение «только первый мегабайт» привязано к сессии. */
+    /** Те же клиенты с новым visitorData: и «вы не бот», и ограничение «только первый мегабайт» привязаны к сессии. */
     private val freshPlayer: PlayerFetcher?,
     private val newPipe: NewPipeFetcher,
     private val probe: ClipProbe,
@@ -172,7 +172,9 @@ class ClipResolverImpl(
             val direct = listOfNotNull(ClipCandidate(id).takeIf { info.selfType in ClipTypes.SELF_VIDEO }, info.pair)
             for (c in direct) resolve(track, c)?.let { return remember(id, c, it, logged) }
             if (info.selfType != PODCAST) {
-                search(track)?.let { c -> resolve(track, c, sameLength = true)?.let { return remember(id, c, it, logged) } }
+                // в выдаче и на полках длительность бывает не указана — берём из ответа next
+                val timed = if (track.durationMs != null) track else track.copy(durationMs = info.selfDurationMs)
+                search(timed)?.let { c -> resolve(timed, c, sameLength = true)?.let { return remember(id, c, it, logged) } }
             }
         }
         store(id, Entry(null, null, null, clock(), logged))
@@ -195,12 +197,12 @@ class ClipResolverImpl(
         val keys = buildList {
             add(Clients.VISIONOS.key)
             add(Clients.IOS_PRODUCER.key)
-            if (freshPlayer != null) add(FRESH)
+            if (freshPlayer != null) addAll(listOf(Clients.VISIONOS.key + FRESH, Clients.IOS_PRODUCER.key + FRESH))
             add(Clients.NEWPIPE)
             if (loggedIn()) addAll(listOf("VISIONOS+auth", "TV_SAMSUNG+auth"))
         }
         val badNow = bad[track.videoId]?.filterValues { clock() - it < BAD_TTL_MS }?.keys.orEmpty()
-        var failure: String? = null
+        val failures = ArrayList<String>()
         var needsLogin = false
         for (key in keys.sortedBy { it in badNow }) {
             // с cookie ходим, только если гостю отказано во входе
@@ -214,12 +216,12 @@ class ClipResolverImpl(
                 }
                 Attempt.NoVideo -> return null
                 is Attempt.Failed -> {
-                    if (a.reason.isNotEmpty()) failure = "$key: ${a.reason}"
+                    if (a.reason.isNotEmpty()) failures += "$key: ${a.reason}"
                     needsLogin = needsLogin || a.needsLogin
                 }
             }
         }
-        if (failure != null) throw ClipUnavailableException("Клип: ссылка не получена ($failure)")
+        if (failures.isNotEmpty()) throw ClipUnavailableException("Клип: ссылка не получена (${failures.joinToString("; ")})")
         return null
     }
 
@@ -231,8 +233,8 @@ class ClipResolverImpl(
                 val r = newPipe.fetch(videoId)
                 accept(key, trackId, source, r.videoFormats, r.durationMs, null, r.userAgent)
             } else {
-                val variant = (if (key == FRESH) Clients.variant(Clients.VISIONOS.key) else Clients.variant(key))!!
-                val call = (if (key == FRESH) freshPlayer!! else player).fetch(variant, videoId)
+                val variant = Clients.variant(key.removeSuffix(FRESH))!!
+                val call = (if (key.endsWith(FRESH)) freshPlayer!! else player).fetch(variant, videoId)
                 val p = call.parsed ?: return Attempt.Failed(call.error ?: "нет ответа")
                 when {
                     p.isOk -> accept(key, trackId, source, p.formats, p.durationMs, p.expiresInSeconds, variant.spec.userAgent)
@@ -271,7 +273,7 @@ class ClipResolverImpl(
     }
 
     companion object {
-        private const val FRESH = "VISIONOS~"
+        private const val FRESH = "~"
         private const val PODCAST = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
         private const val CACHE_SIZE = 200
         private const val NO_CLIP_TTL_MS = 6 * 3600_000L
@@ -374,7 +376,8 @@ fun createClipResolver(
     client: InnertubeClient,
     player: PlayerApi,
     js: JsPlayer,
-    streams: StreamResolverImpl,
+    /** null — ждать звук не нужно (живые проверки). */
+    streams: StreamResolverImpl?,
 ): ClipResolver = ClipResolverImpl(
     catalog = InnertubeClipCatalog(client, InnertubeClient(http, json, GuestAuth(auth, http, json, fresh = false), config)),
     player = player,
@@ -385,5 +388,5 @@ fun createClipResolver(
     probe = RangeClipProbe(RangeProbe(http)),
     js = js,
     loggedIn = { auth.state.value is AuthState.LoggedIn },
-    awaitAudio = { ClipResolverImpl.awaitAudio(streams, it) },
+    awaitAudio = { id -> streams?.let { ClipResolverImpl.awaitAudio(it, id) } },
 )

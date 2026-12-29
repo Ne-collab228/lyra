@@ -7,6 +7,7 @@ import com.volna.music.data.innertube.parse.get
 import com.volna.music.data.innertube.parse.str
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
+import com.volna.music.domain.ClipResolver
 import com.volna.music.domain.ClipStream
 import com.volna.music.domain.model.Account
 import com.volna.music.domain.model.ArtistRef
@@ -41,7 +42,7 @@ import java.util.concurrent.TimeUnit
 class ClipLiveTest {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private lateinit var http: OkHttpClient
-    private lateinit var resolver: ClipResolverImpl
+    private lateinit var resolver: ClipResolver
     private lateinit var music: InnertubeMusicRepository
 
     private class GuestAuth(private val http: OkHttpClient, private val json: Json) : AuthRepository {
@@ -70,15 +71,8 @@ class ClipLiveTest {
         val client = InnertubeClient(http, json, auth, config)
         music = InnertubeMusicRepository(client, auth)
         val js = NewPipeJsPlayer(http)
-        resolver = ClipResolverImpl(
-            catalog = InnertubeClipCatalog(client, client),
-            player = PlayerApi(http, json, auth, NoPoTokenProvider, js),
-            freshPlayer = null,
-            newPipe = NewPipeSource(http),
-            probe = RangeClipProbe(RangeProbe(http)),
-            js = js,
-            loggedIn = { false },
-        )
+        // та же сборка, что в приложении, только звук ждать не от кого
+        resolver = createClipResolver(http, json, auth, config, client, PlayerApi(http, json, auth, NoPoTokenProvider, js), js, null)
     }
 
     /** Читает дорожку с [from] до конца; возвращает число байт. */
@@ -149,28 +143,22 @@ class ClipLiveTest {
         assertTrue("прочитано целиком только $done клипа", done >= 3)
     }
 
+    /** Песни-обложки (ATV): клип либо с тем же названием, артистом и длиной, либо никакого. */
     @Test fun songs_find_clip_or_nothing(): Unit = runBlocking {
-        val songs = listOf(
-            "rick astley never gonna give you up", "the weeknd blinding lights", "billie eilish bad guy",
-            "a-ha take on me", "luis fonsi despacito", "NXGHT SOLTA slowed",
-        )
-        for (q in songs) {
-            val found = music.search(q, SearchFilter.ALL).sections.flatMap { it.items }
+        val found = listOf("a-ha take on me", "NXGHT SOLTA slowed").mapNotNull { q ->
+            music.search(q, SearchFilter.ALL).sections.flatMap { it.items }
                 .mapNotNull { (it as? BrowseItem.TrackItem)?.track }
                 .firstOrNull { !it.isVideo }
-            // гостю поиск «Песни» недоступен: если песни в выдаче нет, берём статичную обложку по известному id
-            val song = found ?: KNOWN[q] ?: continue
-            check("${song.artistsText} — ${song.title} (${(song.durationMs ?: 0) / 1000} с)", song)
         }
+        // гостю поиск «Песни» недоступен, поэтому часть обложек задана по известному id
+        for (song in KNOWN + found) check("${song.artistsText} — ${song.title} (${(song.durationMs ?: 0) / 1000} с)", song)
     }
 
     private companion object {
         const val CHUNK = 2L * 1024 * 1024
-        val KNOWN = mapOf(
-            "rick astley never gonna give you up" to
-                Track("lYBUbBu4W08", "Never Gonna Give You Up", listOf(ArtistRef(null, "Rick Astley")), durationMs = 214_000),
-            "the weeknd blinding lights" to
-                Track("J7p4bzqLvCw", "Blinding Lights", listOf(ArtistRef(null, "The Weeknd")), durationMs = 200_000),
+        val KNOWN = listOf(
+            Track("lYBUbBu4W08", "Never Gonna Give You Up", listOf(ArtistRef(null, "Rick Astley")), durationMs = 214_000),
+            Track("J7p4bzqLvCw", "Blinding Lights", listOf(ArtistRef(null, "The Weeknd")), durationMs = 200_000),
         )
     }
 }

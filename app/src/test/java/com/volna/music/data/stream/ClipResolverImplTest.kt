@@ -116,6 +116,11 @@ class ClipResolverImplTest {
         assertNull(resolver().clip(track()))
     }
 
+    @Test fun missingDurationIsTakenFromNext() = runTest {
+        found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "3:20"))
+        assertEquals("omv", resolver().clip(track().copy(durationMs = null))!!.clipVideoId)
+    }
+
     @Test fun absenceIsCachedUntilLoginChangesOrExpires() = runTest {
         val r = resolver()
         assertNull(r.clip(track()))
@@ -183,6 +188,18 @@ class ClipResolverImplTest {
         probeOk = { it.endsWith(":fresh") }
         assertNotNull(resolver().clip(track(video = true)))
         assertEquals("song:fresh", calls.last())
+    }
+
+    @Test fun allGuestClientsAreTriedBeforeGivingUp() = runTest {
+        fresh = true
+        probeOk = { false }
+        try {
+            resolver().clip(track(video = true))
+            fail("ожидалась ошибка")
+        } catch (e: ClipUnavailableException) {
+            assertTrue(e.message!!.contains("IOS_PRODUCER"))
+        }
+        assertEquals(listOf("song:VISIONOS", "song:IOS_PRODUCER", "song:fresh", "song:fresh"), calls)
     }
 
     @Test fun cookieClientsOnlyWhenGuestIsRefused() = runTest {
