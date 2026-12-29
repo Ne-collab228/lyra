@@ -12,14 +12,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -107,7 +110,6 @@ class ClipShotsTest {
             spots.forEachIndexed { i, c ->
                 drawCircle(c, radius = size.width * 0.34f, center = Offset(size.width * (0.2f + 0.3f * i), size.height * (0.25f + 0.25f * i)))
             }
-            drawRect(if (light) Color(0xFFEDEDED) else Color(0xFF1D2740), Offset(0f, size.height * 0.82f), Size(size.width, size.height * 0.04f))
         }
     }
 
@@ -187,6 +189,61 @@ class ClipShotsTest {
             rule.mainClock.advanceTimeBy(ms)
             shot("clip_expand_${i + 1}")
         }
+    }
+
+    /** Цвет точки экрана по настоящему кадру (Roborazzi пишет PNG, читаем его обратно). */
+    private fun pixel(x: Float, y: Float): android.graphics.Color {
+        rule.waitForIdle()
+        val file = File.createTempFile("clip-pixel", ".png").apply { deleteOnExit() }
+        rule.onRoot().captureRoboImage(file.path)
+        val bitmap = android.graphics.BitmapFactory.decodeFile(file.path)
+        return android.graphics.Color.valueOf(bitmap.getPixel((bitmap.width * x).toInt(), (bitmap.height * y).toInt()))
+    }
+
+    private fun isClip(c: android.graphics.Color) = c.green() > 0.6f && c.red() < 0.15f && c.blue() < 0.15f
+
+    /** Плеер над сплошным зелёным «клипом»: где видно зелёное, там обложки нет. */
+    private fun coverContent(
+        reveal: () -> Float, desktop: Boolean = false, ui: PlayerUi = playerUi, callbacks: PlayerCallbacks = PlayerCallbacks(),
+    ) =
+        content(ThemeMode.BLACK) {
+            Box(Modifier.fillMaxSize()) {
+                ClipBackdrop(reveal, { 1f }, underScreens = true) { Canvas(Modifier.fillMaxSize()) { drawRect(Color.Green) } }
+                CompositionLocalProvider(LocalClipReveal provides reveal, com.volna.music.ui.LocalDesktopUi provides desktop) {
+                    FullPlayerContent(ui, callbacks)
+                }
+            }
+        }
+
+    @Test fun coverGivesTheScreenToTheClipAndComesBack() {
+        val reveal = mutableFloatStateOf(0f)
+        coverContent({ reveal.floatValue })
+        val cover = pixel(0.5f, 0.25f)
+        assertFalse("без клипа — обложка", isClip(cover))
+
+        rule.runOnIdle { reveal.floatValue = 1f }
+        for (y in listOf(0.12f, 0.25f, 0.38f)) assertTrue("клип виден на месте обложки, y=$y", isClip(pixel(0.5f, y)))
+
+        rule.runOnIdle { reveal.floatValue = 0f } // клип пропал или кончился
+        assertEquals("обложка вернулась", cover, pixel(0.5f, 0.25f))
+    }
+
+    @Test fun coverStaysInTheWindowsLayout() {
+        coverContent({ 1f }, desktop = true)
+        assertFalse(isClip(pixel(0.5f, 0.25f)))
+    }
+
+    @Test fun gesturesOnTheHiddenCoverStillWork() {
+        val skipped = ArrayList<Int>()
+        var likes = 0
+        coverContent({ 1f }, ui = playerUi.copy(like = LikeStatus.NONE), callbacks = PlayerCallbacks(skipTo = { skipped += it }, like = { likes++ }))
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { doubleClick(Offset(width * 0.5f, height * 0.25f)) }
+        rule.waitForIdle()
+        assertEquals("двойное касание по месту обложки", 1, likes)
+        rule.onRoot().performTouchInput { swipe(Offset(width * 0.9f, height * 0.25f), Offset(width * 0.05f, height * 0.25f), 200) }
+        rule.waitForIdle()
+        assertEquals("свайп по месту обложки листает трек", listOf(playerUi.currentIndex + 1), skipped)
     }
 
     @Test fun textureViewKeepsProportions() {

@@ -25,10 +25,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.volna.music.ui.components.stageOf
+import com.volna.music.ui.screens.player.fullPlayerCoverHeight
 import com.volna.music.ui.theme.LocalMotionEnabled
 import com.volna.music.ui.theme.Motion
 import kotlinx.coroutines.CoroutineStart
@@ -37,10 +39,15 @@ import kotlinx.coroutines.launch
 
 /** Затемнение под списками экранов: белый текст читается и на белом клипе. */
 private const val DIM_SCREENS = 0.68f
-/** Под плеером: сверху (обложка сама закрывает кадр), в середине и под кнопками. */
-private const val DIM_PLAYER_TOP = 0.42f
-private const val DIM_PLAYER_MIDDLE = 0.56f
-private const val DIM_PLAYER_BOTTOM = 0.74f
+/*
+ * Под плеером кадр открыт на весь экран (обложка уступает ему место): сверху затемнение лёгкое — только под
+ * значками состояния и ручкой, от названия трека и ниже плотное, чтобы белый текст читался и на белом клипе.
+ */
+private const val DIM_PLAYER_STATUS = 0.40f
+private const val DIM_PLAYER_PICTURE = 0.16f
+private const val DIM_PLAYER_TITLE = 0.62f
+private const val DIM_PLAYER_CONTROLS = 0.70f
+private const val DIM_PLAYER_BOTTOM = 0.76f
 
 /** Сколько видео ещё живёт после того, как показывать стало негде (свернули плеер в светлой теме). */
 private const val SURFACE_LINGER_MS = 10_000L
@@ -110,7 +117,19 @@ internal fun ClipBackdrop(
             Modifier.fillMaxSize().drawBehind {
                 val e = expansion().coerceIn(0f, 1f)
                 fun dim(player: Float) = Color.Black.copy(alpha = DIM_SCREENS + (player - DIM_SCREENS) * e)
-                drawRect(Brush.verticalGradient(0f to dim(DIM_PLAYER_TOP), 0.55f to dim(DIM_PLAYER_MIDDLE), 1f to dim(DIM_PLAYER_BOTTOM)))
+                // где начинается название трека — по той же раскладке, что и у плеера
+                val title = (fullPlayerCoverHeight(size.width.toDp(), size.height.toDp()) - 44.dp).toPx()
+                fun at(px: Float) = (px / size.height).coerceIn(0f, 1f)
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to dim(DIM_PLAYER_STATUS),
+                        at(80.dp.toPx()) to dim(DIM_PLAYER_PICTURE),
+                        at(title - 96.dp.toPx()) to dim(DIM_PLAYER_PICTURE),
+                        at(title) to dim(DIM_PLAYER_TITLE),
+                        at(title + 96.dp.toPx()) to dim(DIM_PLAYER_CONTROLS),
+                        1f to dim(DIM_PLAYER_BOTTOM),
+                    ),
+                )
             },
         )
     }

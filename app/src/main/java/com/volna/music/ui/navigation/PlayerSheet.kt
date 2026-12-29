@@ -129,7 +129,8 @@ internal fun BoxWithConstraintsScope.PlayerSheetLayer(
                     scaleX = sc; scaleY = sc
                     translationX = lerpF(miniCoverX, 0f, p)
                     translationY = lerpF(bottom0 - miniH + (miniH - miniCover) / 2f, 0f, p)
-                    alpha = (e * 12f).coerceIn(0f, 1f) * (1f - stageOf(e, 0.95f, 0.995f))
+                    // с клипом обложка растворяется по пути: в раскрытом плеере её место занимает видео
+                    alpha = (e * 12f).coerceIn(0f, 1f) * (1f - stageOf(e, 0.95f, 0.995f)) * (1f - clipReveal() * stageOf(e, 0.2f, 0.9f))
                 }
                 .drawWithContent {
                     val p = (expansion.value * 1.06f).coerceIn(0f, 1f)
