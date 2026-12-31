@@ -73,8 +73,8 @@ class PlaybackTracker(
         lastCheckpointMs = 0L
     }
 
-    /** Данные текущего трека уточнились (нашёлся артист): в статистику пойдут они. */
-    fun trackUpdated(track: Track) {
+    /** Те же данные трека стали точнее (настоящая длина, нашёлся артист): прослушивание продолжается. */
+    fun update(track: Track) {
         if (this.track?.videoId == track.videoId) this.track = track
     }
 

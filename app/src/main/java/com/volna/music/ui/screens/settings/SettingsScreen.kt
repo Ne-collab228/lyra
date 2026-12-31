@@ -180,7 +180,13 @@ fun SettingsContent(
             }
         }
         item {
-            SettingsGroup("Внешний вид") { ValueRow("Тема", s.theme.label) { dialog = Dlg.Theme } }
+            SettingsGroup("Внешний вид") {
+                ValueRow("Тема", s.theme.label) { dialog = Dlg.Theme }
+                if (com.volna.music.ui.season.newYearSwitchVisible(s, com.volna.music.ui.season.SeasonClock.today())) {
+                    RowDivider()
+                    SwitchRow("Новогоднее оформление", "Праздничные цвета, снег и гирлянда поверх темы", s.newYear) { onUpdate { a -> a.copy(newYear = it) } }
+                }
+            }
         }
         item {
             SettingsGroup("Волна") { ValueRow("Сбросить статистику волны", "Лайки, пропуски и вкусы будут забыты") { dialog = Dlg.ResetWave } }

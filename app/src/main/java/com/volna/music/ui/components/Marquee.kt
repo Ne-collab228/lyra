@@ -3,6 +3,8 @@ package com.volna.music.ui.components
 import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -27,18 +29,20 @@ fun ScrollingText(
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
     active: Boolean = true,
+    /** Поле вокруг букв внутри обрезки бегущей строки: без него тень режется прямоугольником. */
+    bleed: PaddingValues = PaddingValues(0.dp),
 ) {
     val scroll = active && LocalMotionEnabled.current && !DesktopMotion.still // still бывает только на desktop
     Text(
         text, style = style, color = color, maxLines = 1,
         overflow = if (scroll) TextOverflow.Clip else TextOverflow.Ellipsis,
-        modifier = if (scroll) modifier.basicMarquee(
+        modifier = (if (scroll) modifier.basicMarquee(
             iterations = Int.MAX_VALUE,
             animationMode = MarqueeAnimationMode.Immediately,
             repeatDelayMillis = 2_000,
             initialDelayMillis = 1_500,
             spacing = MarqueeSpacing.fractionOfContainer(1f / 4f),
             velocity = 32.dp,
-        ) else modifier,
+        ) else modifier).padding(bleed),
     )
 }

@@ -59,7 +59,7 @@ object DesktopShortcuts {
     private fun onSpace(e: KeyEvent): Boolean = when (e.type) {
         KeyEventType.KeyDown -> spaceTaken ?: run {
             val h = handler
-            val take = h != null && !spaceBlocked && textInputs.get() == 0 &&
+            val take = h != null && !spaceBlocked && !com.volna.music.ui.season.LaunchPromptState.visible && textInputs.get() == 0 &&
                 !e.isCtrlPressed && !e.isAltPressed && !e.isShiftPressed && !e.isMetaPressed
             spaceTaken = take
             if (take) h?.invoke(Action.PlayPause)

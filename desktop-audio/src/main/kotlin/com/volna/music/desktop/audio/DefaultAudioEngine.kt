@@ -666,7 +666,8 @@ internal class DefaultAudioEngine(
         var posFrames = audPos
         if (audStatus == ST_PLAYING && !noDevice && heard > audCum) posFrames += heard - audCum
         var posMs = (posFrames / 48).coerceAtLeast(0)
-        audDur?.let { posMs = min(posMs, it) }
+        // звук идёт заметно дальше длины (она неизвестна декодеру и занижена): позицию не держим, иначе это «зависание»
+        audDur?.let { if (posMs <= it + Source.DURATION_SLACK_MS) posMs = min(posMs, it) }
         val st = EngineState(
             trackId = audId, status = status, positionMs = posMs, bufferedMs = audBuf.toLong(), durationMs = audDur,
             codec = audCodec, sampleRateHz = audRate, bitrateKbps = audBitrate, error = audErr,

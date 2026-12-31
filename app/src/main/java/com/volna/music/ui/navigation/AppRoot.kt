@@ -71,7 +71,6 @@ import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
-import com.volna.music.ui.theme.Aura
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -184,7 +183,7 @@ class RootViewModel @Inject constructor(
 fun AppRoot(vm: RootViewModel = hiltViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val loaded by vm.settingsLoaded.collectAsStateWithLifecycle()
-    VolnaTheme(settings.theme) {
+    VolnaTheme(settings.theme, festive = settings.newYear) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             // Пока настройки читаются с диска (доли секунды), не показываем ни онбординг, ни тему по умолчанию.
             if (loaded) AppScaffold(vm, showOnboarding = !settings.onboardingDone)
@@ -219,6 +218,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
 
     val motion = LocalMotionEnabled.current
     val expanded by remember { derivedStateOf { expansion.value > 0.001f } }
+    val coveredByPlayer by remember { derivedStateOf { expansion.value >= 0.999f } }
     fun expand(velocity: Float = 0f) {
         scope.launch { if (motion) expansion.animateTo(1f, Motion.playerOpen(), velocity) else expansion.snapTo(1f) }
     }
@@ -280,7 +280,8 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             // Источник для размытия под стеклом навигации и мини-плеера: фон + контент экрана.
             // Стекло внутри самого контента слой не читает (иначе слой рисовался бы сам в себя).
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = screensAlpha(clip.value(), expansion.value) }.backdropSource(backdrop)) {
-                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize(), reveal = clip.value)
+                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize(), reveal = clip.value, snow = !coveredByPlayer)
+                if (!isDark && !coveredByPlayer) com.volna.music.ui.season.SeasonSnow()
                 NavContent(nav, Modifier.fillMaxSize())
                 if (chromeVisible) BottomChromeScrim(bottomPadding)
             }
@@ -386,6 +387,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
     if (showTour) {
         TourScreen(fromSettings = tourRequested, onClose = { vm.finishTour(); tourRequested = false })
     }
+    com.volna.music.ui.season.LaunchPrompts(busy = showTour || showOnboarding || expanded || nav.top == Route.Wave || nav.top == Route.Login, deferred = vm.tourDeferred)
 }
 
 @Composable
@@ -485,6 +487,7 @@ fun VolnaNavigationBar(
             NavItem(Icons.Rounded.LibraryMusic, "Коллекция", selected == Tab.Collection, Modifier.weight(1f)) { onSelect(Tab.Collection) }
         }
         Spacer(Modifier.width(10.dp))
+        val selBrush = navSelBrush()
         val searchOn = selected == Tab.Search
         val searchSel by animateFloatAsState(if (searchOn) 1f else 0f, tween(Motion.Short, easing = Motion.Emphasized), label = "searchSel")
         val searchSource = remember { MutableInteractionSource() }
@@ -494,7 +497,7 @@ fun VolnaNavigationBar(
             Modifier.size(Dimens.NavBarHeight - Dimens.NavBarMargin - 4.dp)
                 .graphicsLayer { scaleX = searchPress; scaleY = searchPress }
                 .glass(CircleShape, density = 0.95f, onMedia = true)
-                .drawBehind { if (searchSel > 0.001f) drawRect(NavSelBrush, alpha = searchSel) }
+                .drawBehind { if (searchSel > 0.001f) drawRect(selBrush, alpha = searchSel) }
                 .selectable(searchOn, role = Role.Tab, interactionSource = searchSource, indication = null) { onSelect(Tab.Search) }
                 .semantics { contentDescription = "Поиск" },
             contentAlignment = Alignment.Center,
@@ -506,7 +509,8 @@ fun VolnaNavigationBar(
 
 private val WaveIconHome: ImageVector get() = Icons.Rounded.Home
 
-private val NavSelBrush = Brush.linearGradient(Aura.Brand.map { it.copy(alpha = 0.30f) })
+@Composable
+private fun navSelBrush() = Brush.linearGradient(MaterialTheme.volna.brand.map { it.copy(alpha = 0.30f) })
 
 @Composable
 private fun NavItem(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -515,13 +519,14 @@ private fun NavItem(icon: ImageVector, label: String, on: Boolean, modifier: Mod
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) Motion.PressScale else 1f, Motion.press(), label = "navPress")
+    val selBrush = navSelBrush()
     Column(
         modifier.fillMaxSize()
             .graphicsLayer { scaleX = press; scaleY = press }
             .clip(CircleShape)
             .drawBehind {
                 if (sel > 0.001f) {
-                    drawRect(NavSelBrush, alpha = sel)
+                    drawRect(selBrush, alpha = sel)
                     val inset = 0.5.dp.toPx()
                     drawRoundRect(
                         Color.White.copy(alpha = 0.22f * sel), Offset(inset, inset), Size(size.width - 2 * inset, size.height - 2 * inset),

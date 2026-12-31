@@ -40,7 +40,7 @@ internal class AudioClock(
  * Звуковые потоки этот поток ни о чём не просит и не ждёт.
  */
 internal class ClipSession(
-    private val stream: ClipStream,
+    stream: ClipStream,
     private val bytes: TrackBytes,
     /** Позиция трека; null — сейчас сверяться не с чем. */
     private val position: () -> Long?,
@@ -49,6 +49,14 @@ internal class ClipSession(
     private val onShown: (String) -> Unit = {},
     private val onFrame: (ptsMs: Long, clipMs: Long) -> Unit = { _, _ -> },
 ) : AutoCloseable {
+    @Volatile private var timing = stream
+
+    /** Уточнённая карта времени того же файла: картинка переходит на неё с того же кадра на экране, не гаснет. */
+    fun retime(timed: ClipStream) {
+        timing = timed
+        LockSupport.unpark(thread)
+    }
+
     /** Завершается, когда клип больше не показывается из-за ошибки (значение — причина). */
     val failed = CompletableDeferred<Throwable>()
 
@@ -133,7 +141,7 @@ internal class ClipSession(
         while (!closed) {
             val track = position()
             if (track == null) { stage = Stage.NO_AUDIO; rest(30); continue }
-            val target = stream.clipPositionMs(track)
+            val target = timing.clipPositionMs(track)
             if (target == null) {
                 stage = Stage.NO_PLACE
                 // вступление или конец песни, которых в клипе нет

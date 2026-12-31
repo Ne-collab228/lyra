@@ -305,6 +305,8 @@ private fun HomeTopBar(
     name: String?, guest: Boolean, tab: HomeTab, onTab: (HomeTab) -> Unit,
     onProfile: () -> Unit, onNewPlaylist: () -> Unit, onSettings: () -> Unit,
 ) {
+    Column {
+    com.volna.music.ui.season.SeasonGarland()
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -339,6 +341,7 @@ private fun HomeTopBar(
                 tint = glassContentColor,
             )
         }
+    }
     }
 }
 

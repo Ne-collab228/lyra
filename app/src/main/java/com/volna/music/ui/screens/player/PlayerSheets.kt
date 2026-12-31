@@ -68,6 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -271,6 +273,48 @@ private fun PlainQueue(ui: PlayerUi, onPlay: (Int) -> Unit, onRemove: (Int) -> U
 
 // ───────────── Текст песни ─────────────
 
+/** Текст лежит прямо поверх клипа: без плотной подложки, буквы с мягкой тенью, края списка растворяются. */
+val LocalLyricsOverClip = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Подложка шторки текста на телефоне, пока под ней идёт клип. */
+private val SHEET_OVER_CLIP = Color.Black.copy(alpha = 0.35f)
+
+/** Идёт ли под плеером клип (телефон; на desktop этой доли нет). */
+@Composable
+internal fun rememberClipUnderPlayer(): Boolean {
+    val reveal = com.volna.music.ui.components.LocalClipReveal.current
+    val under by remember(reveal) { androidx.compose.runtime.derivedStateOf { reveal() > 0.5f } }
+    return under
+}
+
+/** Пока открыт текст поверх клипа, плеер под ним гаснет: иначе название и кнопки мешаются со строками. */
+@Composable
+internal fun Modifier.underLyrics(open: Boolean): Modifier {
+    val hidden by androidx.compose.animation.core.animateFloatAsState(
+        if (open && rememberClipUnderPlayer()) 1f else 0f, label = "underLyrics",
+    )
+    return graphicsLayer { alpha = 1f - hidden }
+}
+
+/** Тень букв поверх видео; без клипа — стиль как есть. */
+@Composable
+private fun androidx.compose.ui.text.TextStyle.overClip(): androidx.compose.ui.text.TextStyle {
+    if (!LocalLyricsOverClip.current) return this
+    val blur = with(LocalDensity.current) { 6.dp.toPx() }
+    return copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, androidx.compose.ui.geometry.Offset(0f, blur / 6), blur))
+}
+
+/** Строки плавно растворяются сверху и снизу: у текста без подложки нет видимой границы. */
+private fun Modifier.fadingEdges(on: Boolean): Modifier = if (!on) this else
+    graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val edge = (56.dp.toPx() / size.height).coerceAtMost(0.3f)
+        drawRect(
+            Brush.verticalGradient(0f to Color.Transparent, edge to Color.Black, 1f - edge to Color.Black, 1f to Color.Transparent),
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+        )
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LyricsSheet(
@@ -282,16 +326,28 @@ fun LyricsSheet(
 ) {
     val palette = rememberCoverPalette(ui.track?.thumbnailUrl, ui.track?.title ?: "volna")
     val bg = palette.dominant.toBackgroundTone(0.13f, 0.5f)
+    val overClip = rememberClipUnderPlayer()
+    val container by animateColorAsState(
+        when {
+            overClip -> SHEET_OVER_CLIP
+            MaterialTheme.volna.black -> com.volna.music.ui.theme.sheetContainerColor
+            else -> bg
+        },
+        label = "lyricsSheet",
+    )
     com.volna.music.ui.components.AppSheet(
-        onDismissRequest = onDismiss, skipPartiallyExpanded = true,
-        containerColor = if (MaterialTheme.volna.black) com.volna.music.ui.theme.sheetContainerColor else bg,
+        onDismissRequest = onDismiss, skipPartiallyExpanded = true, containerColor = container,
+        // над клипом экран позади не затемняется: видео под шторкой и над ней одинаковое
+        scrimColor = if (overClip) Color.Transparent else androidx.compose.material3.BottomSheetDefaults.ScrimColor,
     ) {
-        // подложка шторки всегда тёмная: в светлой теме содержимому нужна тёмная схема
-        // (не VolnaTheme: на Android она перекрашивает значки системных панелей)
-        if (MaterialTheme.volna.isDark) LyricsSheetContent(ui, lyrics, onSeek, onRetry)
-        else MaterialTheme(colorScheme = DarkScheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
-            CompositionLocalProvider(LocalContentColor provides DarkScheme.onBackground) {
-                LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+        CompositionLocalProvider(LocalLyricsOverClip provides overClip) {
+            // подложка шторки всегда тёмная: в светлой теме содержимому нужна тёмная схема
+            // (не VolnaTheme: на Android она перекрашивает значки системных панелей)
+            if (MaterialTheme.volna.isDark) LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+            else MaterialTheme(colorScheme = DarkScheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+                CompositionLocalProvider(LocalContentColor provides DarkScheme.onBackground) {
+                    LyricsSheetContent(ui, lyrics, onSeek, onRetry)
+                }
             }
         }
     }
@@ -306,13 +362,29 @@ fun LyricsSheetContent(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val overClip = LocalLyricsOverClip.current
     run {
         Column(modifier.fillMaxHeight(0.92f).navigationBarsPadding()) {
-            Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-                ScrollingText(ui.track?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.volna.onMedia)
-                Text(ui.track?.artistsText ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.volna.onMediaVariant, maxLines = 1)
+            // поверх клипа часть отступа шапки отдана названию: его тени нужно место внутри бегущей строки
+            val room = if (overClip) 8.dp else 0.dp
+            Column(Modifier.padding(horizontal = 24.dp - room, vertical = if (overClip) 0.dp else 4.dp)) {
+                ScrollingText(
+                    ui.track?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold).overClip(),
+                    color = MaterialTheme.volna.onMedia, bleed = PaddingValues(horizontal = room, vertical = room / 2),
+                )
+                Text(
+                    ui.track?.artistsText ?: "", style = MaterialTheme.typography.bodyMedium.overClip(), maxLines = 1,
+                    color = if (overClip) MaterialTheme.volna.onMedia else MaterialTheme.volna.onMediaVariant,
+                    modifier = Modifier.padding(start = room, end = room, bottom = room / 2),
+                )
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            // загрузка, «текста нет» и ошибка поверх видео: тёмное пятно без краёв под значком и подписями
+            val message = overClip && !(lyrics is LyricsUi.Ready && lyrics.videoId.let { it == null || it == ui.track?.videoId })
+            Box(
+                Modifier.weight(1f).fillMaxWidth().drawBehind {
+                    if (message) drawRect(Brush.radialGradient(0f to Color.Black.copy(alpha = 0.75f), 0.55f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent, radius = size.minDimension / 2))
+                },
+            ) {
                 when (lyrics) {
                     LyricsUi.Idle, LyricsUi.Loading -> LyricsSkeleton()
                     LyricsUi.Missing -> EmptyState(Icons.Rounded.Lyrics, "Текста нет", "Для этого трека текст песни не найден")
@@ -340,6 +412,8 @@ internal const val LYRICS_FOLLOW_PAUSE_MS = 4_000L
 fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) {
     val synced = ready.lyrics.synced
     val state = rememberLazyListState()
+    val overClip = LocalLyricsOverClip.current
+    val lineStyle = LyricsStyle.overClip()
     if (!synced.isNullOrEmpty()) {
         val active = synced.indexOfLast { it.startMs <= positionMs } // -1: вступление, ещё не поют
         var following by remember { mutableStateOf(true) }
@@ -362,7 +436,7 @@ fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) 
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = state,
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("lyrics_lines")
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("lyrics_lines").fadingEdges(overClip)
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
@@ -378,10 +452,10 @@ fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) 
             ) {
                 itemsIndexed(synced) { i, line ->
                     val color by animateColorAsState(
-                        if (i == active) Color.White else Color.White.copy(alpha = 0.45f), label = "lyric",
+                        if (i == active) Color.White else Color.White.copy(alpha = if (overClip) 0.66f else 0.45f), label = "lyric",
                     )
                     Text(
-                        line.text.ifBlank { "♪" }, style = LyricsStyle, color = color,
+                        line.text.ifBlank { "♪" }, style = lineStyle, color = color,
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                             .clickable(onClickLabel = "Перемотать к этой строке") { following = true; onSeek(line.startMs) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -391,9 +465,9 @@ fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) 
             ready.lyrics.source?.let { LyricsSource(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) }
         }
     } else {
-        LazyColumn(state = state, contentPadding = PaddingValues(24.dp)) {
+        LazyColumn(state = state, contentPadding = PaddingValues(24.dp), modifier = Modifier.fadingEdges(overClip)) {
             item {
-                Text(ready.lyrics.text, style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp), color = Color.White.copy(alpha = 0.92f))
+                Text(ready.lyrics.text, style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp).overClip(), color = Color.White.copy(alpha = 0.92f))
                 ready.lyrics.source?.let { LyricsSource(it, Modifier.padding(top = 24.dp)) }
             }
         }
@@ -402,7 +476,10 @@ fun LyricsView(ready: LyricsUi.Ready, positionMs: Long, onSeek: (Long) -> Unit) 
 
 @Composable
 private fun LyricsSource(source: String, modifier: Modifier = Modifier) {
-    Text("Источник: $source", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.volna.onMediaVariant, modifier = modifier)
+    Text(
+        "Источник: $source", style = MaterialTheme.typography.bodySmall.overClip(),
+        color = if (LocalLyricsOverClip.current) MaterialTheme.volna.onMedia else MaterialTheme.volna.onMediaVariant, modifier = modifier,
+    )
 }
 
 // ───────────── Таймер сна ─────────────

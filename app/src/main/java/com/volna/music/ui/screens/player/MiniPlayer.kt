@@ -60,7 +60,6 @@ import com.volna.music.ui.components.LikeButton
 import com.volna.music.ui.components.rememberCoverPalette
 import com.volna.music.ui.components.aura
 import com.volna.music.ui.components.glass
-import com.volna.music.ui.theme.Aura
 import com.volna.music.ui.theme.Dimens
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -170,11 +169,12 @@ fun MiniPlayer(
         }
         // тонкая линия прогресса внутри капсулы (значение сглажено и читается только в draw)
         val progress = rememberSmoothProgress(ui.progress)
+        val brand = MaterialTheme.volna.brand
         Box(
             Modifier.align(Alignment.BottomStart).padding(horizontal = 26.dp).padding(bottom = 5.dp).fillMaxWidth().height(2.dp)
                 .clip(CircleShape).drawBehind {
                     drawRect(Color.White.copy(alpha = 0.14f))
-                    drawRect(Brush.horizontalGradient(Aura.Brand), size = Size(size.width * progress.value, size.height))
+                    drawRect(Brush.horizontalGradient(brand), size = Size(size.width * progress.value, size.height))
                 },
         )
     }

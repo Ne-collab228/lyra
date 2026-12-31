@@ -105,4 +105,16 @@ class PlayQueueTest {
         val q = PlayQueue()
         assertNull(q.current); assertNull(q.peekNext(true)); assertFalse(q.advance(true))
     }
+
+    @Test fun updatingATrackKeepsOrderAndPlace() {
+        val q = PlayQueue(kotlin.random.Random(1))
+        q.replace(listOf("a", "b", "c", "b").map { com.volna.music.domain.model.Track(it, it) }, 1)
+        q.setShuffleEnabled(true)
+        val order = q.upcoming(10).map { it.videoId }
+        assertEquals(listOf("a", "b", "c", "b"), q.tracks.map { it.videoId })
+        q.update("b") { it.copy(videoId = "B") }
+        assertEquals(listOf("a", "B", "c", "B"), q.tracks.map { it.videoId })
+        assertEquals("B", q.current?.videoId)
+        assertEquals(order.map { if (it == "b") "B" else it }, q.upcoming(10).map { it.videoId })
+    }
 }

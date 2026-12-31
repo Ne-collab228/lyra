@@ -59,6 +59,49 @@ class ArtistCatalogTest {
         assertEquals(listOf("album"), dedupeTracks(list).map { it.track.videoId })
     }
 
+    @Test fun songFromSongsReplacesTheClipRowOfTheSameAlbum() {
+        val clip = t("clip", "Песня", 180, album = "r0").copy(isVideo = true)
+        val out = dedupeTracks(listOf(DatedTrack(clip, 0.0, 0), DatedTrack(t("song", "Песня", 181, album = "r0"), 0.0, 1, fromSongs = true)))
+        assertEquals(listOf("song"), out.map { it.track.videoId })
+        assertTrue(!out.single().track.isVideo && out.single().order == 0)
+
+        val other = dedupeTracks(listOf(DatedTrack(clip, 0.0, 0), DatedTrack(t("single", "Песня", 181, album = "r1"), 0.0, 1, fromSongs = true)))
+        assertEquals("песня другого выпуска клип не заменяет", listOf("clip"), other.map { it.track.videoId })
+    }
+
+    @Test fun downloadedClipRowIsNotReplacedByTheSong() {
+        val clip = t("clip", "Песня", 180, album = "r0").copy(isVideo = true)
+        val list = listOf(DatedTrack(clip, 0.0, 0), DatedTrack(t("song", "Песня", 181, album = "r0"), 0.0, 1, fromSongs = true))
+        assertEquals(listOf("clip"), dedupeTracks(list, setOf("clip")).map { it.track.videoId })
+        assertEquals(listOf("song"), dedupeTracks(list, setOf("clip", "song")).map { it.track.videoId })
+    }
+
+    @Test fun swappedSongShowsUpInTheShownList() = runTest {
+        val cache = ArtistCatalogCache()
+        val clip = t("clip", "Песня", 180, album = "r0").copy(isVideo = true)
+        val song = t("song", "Песня", 180, album = "r0")
+        cache.entry("UC1").state.value = ArtistCatalog(albums = mapOf("r0" to listOf(clip), "r1" to listOf(t("x", "Другая"))), songs = listOf(clip))
+        var asked = 0
+        val music = object : MusicRepository by DemoMusicRepository() {
+            override suspend fun songFor(track: Track): Track {
+                asked++
+                if (track.videoId == "broken") throw java.io.IOException("нет сети")
+                return track.playingSong(song)
+            }
+        }
+        val songs = ClipSongs(music, cache)
+        assertEquals("song", songs.songFor(clip).videoId)
+        val shown = cache.entry("UC1").state.value
+        assertEquals(listOf("song"), shown.albums.getValue("r0").map { it.videoId })
+        assertEquals(listOf("song"), shown.songs!!.map { it.videoId })
+        assertEquals(listOf("x"), shown.albums.getValue("r1").map { it.videoId })
+
+        assertEquals("не клип — не спрашиваем", song, songs.songFor(song))
+        assertEquals("клип без выпуска — не спрашиваем", "v", songs.songFor(clip.copy(videoId = "v", album = null)).videoId)
+        assertEquals(1, asked)
+        assertEquals("сбой оставляет клип", "broken", songs.songFor(clip.copy(videoId = "broken")).videoId)
+    }
+
     @Test fun sortsByReleaseKeepingAlbumOrder() {
         val list = listOf(
             DatedTrack(t("n1", "Ёлка"), 0.0, 0), DatedTrack(t("n2", "Яблоко"), 0.0, 1),

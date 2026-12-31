@@ -167,6 +167,7 @@ class AppContainer(
             com.volna.music.data.stream.createClipResolver(
                 innerTubeClient(), json, get<AuthRepository>(), get<InnertubeConfig>(),
                 get<PlayerApi>(), get<JsPlayer>(), get<StreamResolverImpl>(),
+                com.volna.music.desktop.clip.FfmpegPcmDecoder(),
             )
         }
         bind<StreamResolverExtras> { get<StreamResolverImpl>() }
@@ -211,6 +212,7 @@ class AppContainer(
                 appScope = appScope, log = log,
                 lookupTrack = { id -> get<MusicRepository>().track(id) },
                 likes = get(), onVolumeChanged = { v -> DesktopPrefs(context).volumePercent = Math.round(v * 100) },
+                songs = get<com.volna.music.domain.ClipSongs>()::songFor,
             )
         }
         bind<PlayerController> { get<DesktopPlayerController>() }

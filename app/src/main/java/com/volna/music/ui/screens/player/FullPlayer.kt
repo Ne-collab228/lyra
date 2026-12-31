@@ -187,7 +187,7 @@ fun FullPlayer(
             openArtist = { onCollapse(); vm.openArtists() },
         )
     }
-    FullPlayerContent(ui, callbacks, modifier, expansion, coverAlpha)
+    FullPlayerContent(ui, callbacks, modifier.underLyrics(lyricsOpen), expansion, coverAlpha)
 
     if (queue) {
         QueueSheet(

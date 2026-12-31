@@ -12,6 +12,10 @@ import com.volna.music.data.innertube.parse.get
 import com.volna.music.data.innertube.parse.str
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
+import com.volna.music.domain.CorrectedDurations
+import com.volna.music.domain.differentDuration
+import com.volna.music.domain.playingSong
+import com.volna.music.domain.songsInsteadOfClips
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.NotLoggedInException
 import com.volna.music.domain.model.Album
@@ -33,6 +37,9 @@ import com.volna.music.domain.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -165,7 +172,67 @@ class InnertubeMusicRepository @Inject constructor(
         PageParsers.parseArtist(id, client.post("browse", body { put("browseId", id) }))
 
     override suspend fun album(id: String): Album =
-        PageParsers.parseAlbum(id, client.post("browse", body { put("browseId", id) }))
+        PageParsers.parseAlbum(id, client.post("browse", body { put("browseId", id) })).also(::rememberClips)
+
+    // ───────── Клипы вместо песен в альбомах ─────────
+
+    /** Выпуски с клипами, открытые за время работы: videoId строки-клипа → выпуск. */
+    private val clipRows = object : LinkedHashMap<String, Album>(64, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Album>?) = size > MAX_CLIP_ROWS
+    }
+
+    /** Песни аудиоплейлистов выпусков: каждый спрашиваем один раз. */
+    private val albumSongs = object : LinkedHashMap<String, List<Track>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Track>>?) = size > MAX_SONG_LISTS
+    }
+    private val albumSongsGate = Mutex()
+
+    private fun rememberClips(album: Album) {
+        if (album.playlistId == null) return
+        synchronized(clipRows) { album.tracks.forEach { if (it.isVideo) clipRows[it.videoId] = album } }
+    }
+
+    private fun clipAlbum(videoId: String): Album? = synchronized(clipRows) { clipRows[videoId] }
+
+    /** null — не получилось (сеть, отказ, пустой ответ): спросим в следующий раз. */
+    private suspend fun songsOfAlbum(playlistId: String): List<Track>? = albumSongsGate.withLock {
+        albumSongs[playlistId]?.let { return@withLock it }
+        val songs = try {
+            withTimeoutOrNull(ALBUM_SONGS_TIMEOUT_MS) { playlist(playlistId).tracks }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            InnertubeLog.warn("Песни альбома не получены: ${e.javaClass.simpleName}")
+            null
+        }
+        songs?.takeIf { it.isNotEmpty() }?.also { albumSongs[playlistId] = it }
+    }
+
+    override suspend fun withSongs(album: Album): Album {
+        val playlistId = album.playlistId ?: return album
+        if (album.tracks.none { it.isVideo }) return album
+        val songs = songsOfAlbum(playlistId) ?: return album
+        return album.copy(tracks = songsInsteadOfClips(album.tracks, songs))
+    }
+
+    override suspend fun songFor(track: Track): Track {
+        if (!track.isVideo) return track
+        val album = clipAlbum(track.videoId)?.takeIf { it.id == track.album?.id } ?: return track
+        val row = album.tracks.indexOfFirst { it.videoId == track.videoId }
+        val song = withSongs(album).tracks.getOrNull(row) ?: return track
+        return if (song.videoId == track.videoId) track else track.playingSong(song)
+    }
+
+    /**
+     * Длина песни, если играющий клип другой длины: тайминги сделаны под песню и на клипе спешили бы.
+     * null — трек не клип или длина та же.
+     */
+    private fun songLength(track: Track): Long? {
+        if (!track.isVideo) return null
+        val promised = CorrectedDurations.metadataOf(track.videoId)
+            ?: clipAlbum(track.videoId)?.tracks?.firstOrNull { it.videoId == track.videoId }?.durationMs
+        return promised?.takeIf { differentDuration(it, track.durationMs) }
+    }
 
     override suspend fun playlist(id: String, continuation: String?): Playlist {
         // «Мне нравится» без входа выглядит пустым плейлистом: для него «гостевой» ответ — ошибка
@@ -269,8 +336,10 @@ class InnertubeMusicRepository @Inject constructor(
     /** Порядок: тайминги YouTube (только со входом) → тайминги LRCLIB → обычный текст YouTube. */
     override fun lyrics(track: Track): Flow<Lyrics?> = flow {
         var failure: Exception? = null
+        val id = YoutubeLinks.videoIdOrSelf(track.videoId)
+        val songMs = songLength(track)
         val youtube = try {
-            youtubeLyrics(YoutubeLinks.videoIdOrSelf(track.videoId))
+            youtubeLyrics(id)?.let { if (songMs != null) it.copy(synced = null) else it }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -287,6 +356,17 @@ class InnertubeMusicRepository @Inject constructor(
             }
             LrcResult.Failed -> throw failure ?: IOException("LRCLIB не ответил")
             LrcResult.NotFound, null -> Unit
+        }
+        // под клип другой длины таймингов нет: берём хотя бы текст песни, без них
+        if (youtube == null && songMs != null) {
+            when (val song = lrcLib?.find(track.copy(durationMs = songMs))) {
+                is LrcResult.Found -> {
+                    emit(Lyrics(song.lines.joinToString("\n") { it.text }, LrcLib.SOURCE))
+                    return@flow
+                }
+                LrcResult.Failed -> throw failure ?: IOException("LRCLIB не ответил")
+                LrcResult.NotFound, null -> Unit
+            }
         }
         if (youtube == null) {
             failure?.let { throw it }
@@ -473,6 +553,9 @@ class InnertubeMusicRepository @Inject constructor(
     private companion object {
         const val CHIP_TTL_MS = 30 * 60 * 1000L
         const val MAX_LIBRARY_PAGES = 30
+        const val MAX_CLIP_ROWS = 5_000
+        const val MAX_SONG_LISTS = 200
+        const val ALBUM_SONGS_TIMEOUT_MS = 6_000L
         const val LIKED_LOG = "список «Мне нравится»"
 
         /** `PL…`/`OLAK…`/`RDCLAK…` → `VL…`; browseId других типов (MPSP…, UC…, FE…, VL…) не трогаем. */

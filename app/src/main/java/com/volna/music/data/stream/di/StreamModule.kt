@@ -3,6 +3,7 @@ package com.volna.music.data.stream.di
 import android.content.Context
 import com.volna.music.data.innertube.InnertubeConfig
 import com.volna.music.data.stream.createClipResolver
+import com.volna.music.player.clip.MediaCodecPcmDecoder
 import com.volna.music.domain.ClipResolver
 import com.volna.music.data.stream.AlternativeStore
 import com.volna.music.data.stream.ClientHealth
@@ -91,8 +92,10 @@ object StreamModule {
     @Provides @Singleton
     fun clips(
         http: OkHttpClient, json: Json, auth: AuthRepository, config: InnertubeConfig,
-        api: PlayerApi, js: JsPlayer, streams: StreamResolverImpl,
-    ): ClipResolver = createClipResolver(innerTubeClient(http), json, auth, config, api, js, streams)
+        api: PlayerApi, js: JsPlayer, streams: StreamResolverImpl, network: com.volna.music.domain.NetworkMonitor,
+    ): ClipResolver = createClipResolver(
+        innerTubeClient(http), json, auth, config, api, js, streams, MediaCodecPcmDecoder(), metered = { !network.isWifi.value },
+    )
 
     @Provides @Singleton
     fun resolverExtras(impl: StreamResolverImpl): StreamResolverExtras = impl

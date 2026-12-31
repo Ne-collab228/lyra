@@ -34,6 +34,31 @@ class ViewModelsTest {
 
     private fun music() = DemoMusicRepository().apply { latencyMs = 10 }
 
+    // ───────── Альбом ─────────
+
+    @Test fun albumIsShownBeforeItsSongsArrive() = runTest {
+        val clip = Track("clip", "Песня", durationMs = 100_000, isVideo = true)
+        val repo = object : MusicRepository by music() {
+            override suspend fun album(id: String) = Album(id, "PL", "Альбом", emptyList(), tracks = listOf(clip))
+            override suspend fun withSongs(album: Album): Album {
+                kotlinx.coroutines.delay(6_000)
+                return album.copy(tracks = listOf(clip.copy(videoId = "song", isVideo = false)))
+            }
+        }
+        val vm = com.volna.music.ui.screens.album.AlbumViewModel(repo, coord())
+        fun ids() = (vm.state.value as Load.Ready).data.tracks.map { it.videoId }
+        var downloaded = emptyList<String>()
+        vm.load("a")
+        runCurrent()
+        assertEquals(listOf("clip"), ids())
+        vm.whenSongs { list -> downloaded = list.map { it.videoId } }
+        runCurrent()
+        assertTrue("«Скачать» ждёт песни", downloaded.isEmpty())
+        advanceUntilIdle()
+        assertEquals(listOf("song"), ids())
+        assertEquals(listOf("song"), downloaded)
+    }
+
     // ───────── Home ─────────
 
     @Test fun homeLoadsForYouAndTrendsLazily() = runTest {

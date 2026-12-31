@@ -119,7 +119,7 @@ private val oldestFirst = compareByDescending<DatedTrack> { it.age ?: -Double.MA
  * Убирает дубли: тот же videoId или тот же трек в другом выпуске (название без учёта регистра, артисты,
  * длительность ±2 с). Остаётся самый ранний. «Slowed», «Sped Up», «Remix» отличаются названием и не склеиваются.
  */
-fun dedupeTracks(tracks: List<DatedTrack>): List<DatedTrack> {
+fun dedupeTracks(tracks: List<DatedTrack>, downloaded: Set<String> = KeptDownloads.ids()): List<DatedTrack> {
     val ids = HashSet<String>()
     val seen = HashMap<Pair<String, Set<String>>, MutableList<DatedTrack>>()
     val out = ArrayList<DatedTrack>()
@@ -128,13 +128,21 @@ fun dedupeTracks(tracks: List<DatedTrack>): List<DatedTrack> {
         val key = norm(d.track.title) to d.track.artists.mapTo(HashSet()) { norm(it.name) }
         val same = seen.getOrPut(key) { ArrayList() }
         val ms = d.track.durationMs
-        val duplicate = ms != null && same.any { o ->
+        val original = if (ms == null) null else same.firstOrNull { o ->
             // в «Песнях» тот же трек своего альбома бывает клиповой версией с другим videoId; два трека одного выпуска не склеиваем
             (d.fromSongs || o.age != d.age) && o.track.durationMs?.let { abs(it - ms) <= 2000 } == true
         }
-        if (!duplicate) {
+        if (original == null) {
             same += d
             out += d
+        } else if (d.fromSongs && !original.fromSongs && original.track.isVideo && !d.track.isVideo &&
+            original.track.album?.id != null && original.track.album?.id == d.track.album?.id &&
+            !keepsDownloadedClip(original.track.videoId, d.track.videoId, downloaded)
+        ) {
+            // в выпуске стоит клип, а в «Песнях» сама песня того же альбома: берём её без лишних запросов
+            val song = original.copy(track = original.track.playingSong(d.track))
+            out[out.indexOf(original)] = song
+            same[same.indexOf(original)] = song
         }
     }
     return out.sortedBy { it.order }
@@ -165,6 +173,16 @@ class ArtistCatalogCache @Inject constructor() {
 
     private val entries = ConcurrentHashMap<String, Entry>()
     fun entry(artistId: String): Entry = entries.getOrPut(artistId) { Entry() }
+
+    /** Вместо клипа заиграла песня: в показанных списках строка получает тот же videoId, что и в плеере. */
+    fun replace(old: Track, new: Track) {
+        fun List<Track>.swapped() = map { if (it.videoId == old.videoId) it.playingSong(new) else it }
+        for (e in entries.values) e.state.update { c ->
+            val albums = c.albums.filterValues { l -> l.any { it.videoId == old.videoId } }.mapValues { it.value.swapped() }
+            val inSongs = c.songs?.any { it.videoId == old.videoId } == true
+            if (albums.isEmpty() && !inSongs) c else c.copy(albums = c.albums + albums, songs = if (inSongs) c.songs?.swapped() else c.songs)
+        }
+    }
 }
 
 private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {

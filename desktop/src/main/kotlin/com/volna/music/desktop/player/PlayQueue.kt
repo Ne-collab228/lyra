@@ -56,6 +56,11 @@ class PlayQueue(private val random: Random = Random.Default) {
 
     fun clear() { items.clear(); playOrder.clear(); currentEntry = null }
 
+    /** Поправить данные трека во всех его вхождениях (настоящая длина, песня вместо клипа), не трогая порядок. */
+    fun update(videoId: String, transform: (Track) -> Track) {
+        for (e in items) if (e.track.videoId == videoId) { e.track = transform(e.track); cachedMods = -1 }
+    }
+
     private fun rebuildOrder() {
         val cur = currentEntry
         playOrder = if (!shuffle || cur == null) ArrayList(items) else {

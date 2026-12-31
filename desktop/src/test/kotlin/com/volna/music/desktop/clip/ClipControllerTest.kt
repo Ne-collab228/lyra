@@ -2,12 +2,17 @@ package com.volna.music.desktop.clip
 
 import com.volna.music.desktop.audio.EngineState
 import com.volna.music.desktop.audio.EngineStatus
+import com.volna.music.domain.ClipCheck
 import com.volna.music.domain.ClipResolver
+import com.volna.music.domain.ClipSegment
 import com.volna.music.domain.ClipStream
 import com.volna.music.domain.PlayerState
 import com.volna.music.domain.model.Track
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +43,19 @@ class ClipControllerTest {
             return this@ClipControllerTest.clip(track)
         }
         override fun invalidate(trackId: String) { invalidated += trackId }
+        override suspend fun align(track: Track, stream: ClipStream): ClipCheck {
+            compared += track.videoId
+            return try {
+                this@ClipControllerTest.align(stream)
+            } catch (e: CancellationException) {
+                dropped += track.videoId
+                throw e
+            }
+        }
     }
+    private val compared = CopyOnWriteArrayList<String>()
+    private val dropped = CopyOnWriteArrayList<String>()
+    @Volatile private var align: suspend (ClipStream) -> ClipCheck = { ClipCheck.Show(it) }
 
     private val lines = CopyOnWriteArrayList<String>()
     @Volatile private var outside: String? = null
@@ -48,7 +65,7 @@ class ClipControllerTest {
         audio = { EngineState(trackId = audible, status = if (clock.playing) EngineStatus.PLAYING else EngineStatus.PAUSED, positionMs = clock.position()) },
         log = { println(it); lines += it }, surface = surface, startDelayMs = 20, chunkSize = 8 * 1024,
         outside = { outside }, outsidePollMs = 30, watchdogMs = 600, blockedReportMs = 100,
-        onFrame = { _, _ -> frames += ClipMedia.number(surface.image!!) },
+        alignWaitMs = 400, onFrame = { _, _ -> frames += ClipMedia.number(surface.image!!) },
     ).apply { setShown(true) }
 
     @After fun tearDown() {
@@ -241,9 +258,9 @@ class ClipControllerTest {
         line("клип none: клипа нет")
         play("b")
         assertPlaying()
-        line("клип b: показан (320×180 h264)")
+        line("клип b: показан (320×180 h264, точный)")
         Thread.sleep(800) // дольше сторожа: лишней строки после «показан» нет
-        assertEquals(listOf("клип a: показан (320×180 h264)", "клип none: клипа нет", "клип b: показан (320×180 h264)"), lines.toList())
+        assertEquals(listOf("клип a: показан (320×180 h264, точный)", "клип none: клипа нет", "клип b: показан (320×180 h264, точный)"), lines.toList())
         assertTrue("адрес в журнале", lines.none { "127.0.0.1" in it })
     }
 
@@ -297,6 +314,93 @@ class ClipControllerTest {
         line("клип a: ошибка: NoClassDefFoundError")
         play("b")
         assertPlaying()
+    }
+
+    private fun loose() {
+        clip = { server.stream(it.videoId).copy(loose = true) }
+    }
+
+    /** Клип на 5 секунд впереди песни. */
+    private fun shifted(s: ClipStream) =
+        ClipCheck.Show(s.copy(loose = false, audioSync = true, needsCheck = false, segments = listOf(ClipSegment(0, 5_000, 20_000))))
+
+    @Test fun quickComparisonIsAppliedBeforeTheFirstFrame() {
+        loose()
+        align = { shifted(it) }
+        play("a")
+        line("клип a: показан (320×180 h264, сдвиг 5000 мс по звуку)")
+        // номер кадра × 40 мс: картинка сразу с пятой секунды
+        assertTrue("первый кадр ${frames.first()}", frames.first() >= 120)
+    }
+
+    @Test fun slowComparisonShiftsTheShownClipWithoutHidingIt() {
+        loose()
+        val ready = CompletableDeferred<Unit>()
+        align = { ready.await(); shifted(it) }
+        play("a")
+        line("клип a: показан (320×180 h264, без синхронизации)")
+        assertPlaying()
+        assertTrue(frames.last() < 120)
+        ready.complete(Unit)
+        waitFor(what = "сдвиг") { assertTrue("клип гас", surface.visible); frames.last() > 130 }
+        line("клип a: синхронизирован (сдвиг 5000 мс по звуку)")
+        assertEquals("клип не открывался заново", 1, resolved.size)
+    }
+
+    @Test fun changingTheTrackDropsTheComparison() {
+        loose()
+        align = { awaitCancellation() }
+        play("a")
+        assertPlaying()
+        play("b")
+        waitFor(what = "отмена") { "a" in dropped }
+        assertPlaying()
+        controller.setWindowActive(false)
+        waitFor(what = "отмена при сворачивании") { "b" in dropped }
+    }
+
+    @Test fun clipThatNeedsTheCheckIsNotShownBeforeTheAnswer() {
+        clip = { server.stream(it.videoId).copy(loose = true, needsCheck = true) }
+        val ready = CompletableDeferred<Unit>()
+        align = { ready.await(); shifted(it) }
+        play("a")
+        Thread.sleep(900) // дольше обычного ожидания
+        assertTrue(frames.isEmpty())
+        assertFalse(surface.visible)
+        assertTrue(surface.searching)
+        ready.complete(Unit)
+        line("клип a: показан (320×180 h264, сдвиг 5000 мс по звуку)")
+    }
+
+    @Test fun clipRejectedBySoundIsNotShown() {
+        clip = { server.stream(it.videoId).copy(loose = true, needsCheck = true) }
+        align = { ClipCheck.Hide("другой звук") }
+        play("a")
+        line("клип a: не показывается: другой звук")
+        assertIdle()
+        assertFalse(surface.searching)
+        assertTrue(server.requests.isEmpty())
+    }
+
+    @Test fun unmatchedSoundIsNamedInTheLog() {
+        loose()
+        align = { ClipCheck.Show(it, "другой звук") }
+        play("a")
+        line("клип a: показан (320×180 h264, без синхронизации: другой звук)")
+    }
+
+    @Test fun exactClipIsNotCompared() {
+        play("a")
+        assertPlaying()
+        assertTrue(compared.isEmpty())
+    }
+
+    @Test fun failingComparisonLeavesTheClipPlaying() {
+        loose()
+        align = { throw java.io.IOException("нет сети") }
+        play("a")
+        assertPlaying()
+        line("клип a: показан (320×180 h264, без синхронизации)")
     }
 
     @Test fun closeStopsDecoderThreads() {
