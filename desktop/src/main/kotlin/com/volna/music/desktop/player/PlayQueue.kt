@@ -35,7 +35,7 @@ class PlayQueue(private val random: Random = Random.Default) {
     val current: Track? get() = currentEntry?.track
     val currentIndex: Int get() = currentEntry?.let { items.indexOf(it) } ?: -1
 
-    /** Уточнить данные треков [videoId] на месте (нашёлся артист). true — что-то изменилось. */
+    /** Уточнить данные треков [videoId] на месте, не трогая порядок (артист, настоящая длина, песня вместо клипа). true — что-то изменилось. */
     fun update(videoId: String, change: (Track) -> Track): Boolean {
         var changed = false
         for (e in items) {
@@ -55,11 +55,6 @@ class PlayQueue(private val random: Random = Random.Default) {
     }
 
     fun clear() { items.clear(); playOrder.clear(); currentEntry = null }
-
-    /** Поправить данные трека во всех его вхождениях (настоящая длина, песня вместо клипа), не трогая порядок. */
-    fun update(videoId: String, transform: (Track) -> Track) {
-        for (e in items) if (e.track.videoId == videoId) { e.track = transform(e.track); cachedMods = -1 }
-    }
 
     private fun rebuildOrder() {
         val cur = currentEntry
