@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
@@ -123,24 +122,5 @@ private fun DrawScope.drawGarland(dark: Boolean) {
         drawRect(wire, Offset(x - 1.5f * unit, y - 0.5f * unit), Size(3f * unit, 3f * unit))
         drawOval(bulb, Offset(x - 2.6f * unit, y + 2f * unit), Size(5.2f * unit, 7.5f * unit))
         drawCircle(Color.White.copy(alpha = 0.65f), 0.9f * unit, Offset(x - 0.9f * unit, y + 4.2f * unit))
-    }
-}
-
-/** Маленький колпак у логотипа. Положение задаёт [modifier]; без новогоднего оформления не рисуется. */
-@Composable
-fun SeasonHat(modifier: Modifier = Modifier) {
-    if (!LocalVolnaColors.current.festive) return
-    Canvas(modifier.size(22.dp)) {
-        val s = size.minDimension
-        val cap = Path().apply {
-            moveTo(s * 0.12f, s * 0.74f)
-            cubicTo(s * 0.20f, s * 0.20f, s * 0.55f, s * 0.02f, s * 0.86f, s * 0.30f)
-            lineTo(s * 0.90f, s * 0.50f)
-            cubicTo(s * 0.74f, s * 0.36f, s * 0.68f, s * 0.40f, s * 0.70f, s * 0.74f)
-            close()
-        }
-        drawPath(cap, Festive.Red)
-        drawLine(Color.White, Offset(s * 0.12f, s * 0.77f), Offset(s * 0.72f, s * 0.77f), s * 0.20f, StrokeCap.Round)
-        drawCircle(Color.White, s * 0.13f, Offset(s * 0.87f, s * 0.55f))
     }
 }
