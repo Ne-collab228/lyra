@@ -58,7 +58,7 @@ import com.volna.music.ui.theme.Motion
 fun StatsScreen(vm: StatsViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
-    StatsContent(ui, onKind = vm::selectKind, onStep = vm::step, onPick = vm::pick, onBack = nav.back)
+    StatsContent(ui, onKind = vm::selectKind, onStep = vm::step, onPick = vm::pick, onBack = nav.back, onEnableGenres = vm::enableGenres)
 }
 
 private fun PeriodKind.byPeriod() = when (this) {
@@ -78,6 +78,7 @@ fun StatsContent(
     onPick: (StatsPeriod) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onEnableGenres: () -> Unit = {},
 ) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = LocalChromeBottomPadding.current
@@ -173,11 +174,11 @@ fun StatsContent(
                 TopTracksCard(report.topTracks, lists, Modifier.padding(horizontal = 16.dp))
             }
         }
-        if (report.topGenres.isNotEmpty() || report.topMoods.isNotEmpty()) item(key = "genres") {
+        item(key = "genres") {
             Column(Modifier.cascadeIn("stats/genres", 8)) {
-                SectionHeader("Жанры и настроения", subtitle = "из «Моей волны»")
+                SectionHeader("Жанры и настроения", subtitle = "по времени")
                 Spacer(Modifier.height(10.dp))
-                GenresCard(report.topGenres, report.topMoods, lists, Modifier.padding(horizontal = 16.dp))
+                GenresCard(report, lists, Modifier.padding(horizontal = 16.dp), onEnableGenres)
             }
         }
         item(key = "wave") {

@@ -134,15 +134,15 @@ class StatsAggregatorTest {
         assertEquals(10, r.topArtists.size)
     }
 
-    @Test fun `genres and moods with labels`() {
+    @Test fun `moods come from wave tags and genres do not`() {
         val l = listOf(
             listen("a", at(d1), 100_000, tags = listOf("genre:hip_hop", "mood:energetic")),
             listen("b", at(d1, 13), 200_000, tags = listOf("genre:indie_pop", "mood:calm")),
             listen("c", at(d1, 14), 50_000, tags = listOf("genre:indie_pop")),
         )
         val r = agg(dec, l)
-        assertEquals(listOf("Indie pop", "Hip hop"), r.topGenres.map { it.label })
-        assertEquals(250_000, r.topGenres[0].playedMs)
+        assertTrue(r.topGenres.isEmpty())
+        assertFalse(r.genresEnabled)
         assertEquals(listOf("Спокойное", "Энергичное"), r.topMoods.map { it.label })
     }
 

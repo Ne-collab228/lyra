@@ -88,7 +88,10 @@ class StatsShotsTest {
     private val first = LocalDate.of(2026, 10, 12)
 
     private fun report(kind: PeriodKind) =
-        StatsAggregator.aggregate(StatsPeriod.current(kind, today), listens, events, StatsFixtures.zone, today)
+        StatsAggregator.aggregate(StatsPeriod.current(kind, today), listens, events, StatsFixtures.zone, today, genres = demoGenres)
+
+    private val demoGenres = listens.flatMap { it.artists }.map { com.volna.music.data.stats.ArtistNames.key(it.name) }.distinct()
+        .withIndex().associate { (i, k) -> k to listOf("Hip-Hop/Rap", "Rock", "Pop", "Electronic", "Alternative")[i % 5] as String? }
 
     private fun ui(kind: PeriodKind = PeriodKind.MONTH, any: Boolean = true, empty: Boolean = false) = StatsUi(
         period = StatsPeriod.current(kind, today),
@@ -264,7 +267,7 @@ class StatsShotsTest {
         shot("stats_picker")
     }
 
-    @Test fun genresCardRenders() = block("stats_genres", 1f) { p -> GenresCard(r.topGenres, r.topMoods, p) }
+    @Test fun genresCardRenders() = block("stats_genres", 1f) { p -> GenresCard(r, p) }
 
     @Test fun topTracksRenders() = block("stats_tracks", 1f) { p -> TopTracksCard(r.topTracks.take(4), p) }
 }
