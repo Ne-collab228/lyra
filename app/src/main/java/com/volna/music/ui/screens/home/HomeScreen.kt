@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -315,7 +314,6 @@ private fun HomeTopBar(
         // на desktop аватар и шестерёнка уже есть в боковой панели
         val desktop = com.volna.music.ui.LocalDesktopUi.current
         if (!desktop) {
-        Box {
         Box(
             Modifier.size(44.dp).clip(CircleShape).background(brandBrush())
                 .semantics { contentDescription = "Профиль" }.clickable(onClick = onProfile),
@@ -323,8 +321,6 @@ private fun HomeTopBar(
         ) {
             if (name != null) Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = Color(0xFF06141A))
             else Icon(Icons.Rounded.Person, null, tint = Color(0xFF06141A))
-        }
-        com.volna.music.ui.season.SeasonHat(Modifier.offset((-7).dp, (-9).dp))
         }
         Spacer(Modifier.width(8.dp))
         }

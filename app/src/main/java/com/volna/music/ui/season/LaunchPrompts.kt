@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -199,11 +198,8 @@ private fun Preview() {
         Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
             SeasonGarland()
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    Box(Modifier.size(40.dp).clip(CircleShape).background(brandBrush()), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Person, null, tint = Color(0xFF06141A))
-                    }
-                    SeasonHat(Modifier.offset((-7).dp, (-9).dp))
+                Box(Modifier.size(40.dp).clip(CircleShape).background(brandBrush()), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Person, null, tint = Color(0xFF06141A))
                 }
                 Spacer(Modifier.width(12.dp))
                 Chip("Для вас", true)
