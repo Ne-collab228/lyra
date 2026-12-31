@@ -62,7 +62,9 @@ class CleanPlayerTest {
     private fun shot(name: String) = ui {
         frame += 50_000_000L
         val png = scene!!.render(frame).encodeToData(EncodedImageFormat.PNG)!!.bytes
-        File("build/frames/clean-player").apply { mkdirs() }.resolve("$name.png").writeBytes(png)
+        val file = File("build/frames/clean-player/$name.png")
+        file.absoluteFile.parentFile.mkdirs()
+        file.writeBytes(png)
     }
 
     /** Все подписи на экране (тексты и описания значков) с их местами. */
@@ -112,6 +114,23 @@ class CleanPlayerTest {
     private class Stage(val container: AppContainer, val back: BackDispatcher) {
         val source = Any()
         val surface get() = container.clips.surface
+    }
+
+    /** Пёстрый кадр: яркие и тёмные клетки и белые пятна — худшее для букв. */
+    private fun motley(): Image {
+        val surface = Surface.makeRasterN32Premul(1280, 720)
+        val colors = intArrayOf(0xFFFFE14D.toInt(), 0xFFE0457A.toInt(), 0xFF3D6BFF.toInt(), 0xFFFFFFFF.toInt(), 0xFF2EC27E.toInt(), 0xFF101010.toInt())
+        for (x in 0 until 16) for (y in 0 until 9) {
+            surface.canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(x * 80f, y * 80f, 80f, 80f), Paint().apply { color = colors[(x * 5 + y * 3) % colors.size] })
+        }
+        surface.canvas.drawCircle(1000f, 360f, 180f, Paint().apply { color = 0xFFFFFFFF.toInt() })
+        return surface.makeImageSnapshot().also { surface.close() }
+    }
+
+    private fun Stage.motleyClip() {
+        surface.begin(source)
+        surface.publish(source, motley(), 0.8f)
+        frames(40)
     }
 
     private fun Stage.clip(light: Boolean = false) {
@@ -173,7 +192,9 @@ class CleanPlayerTest {
     /** Содержимое обычного плеера на экране, а кнопок панели внизу нет. */
     private fun assertNormal(why: String) {
         for (label in listOf("Таймер сна", "Не нравится")) assertTrue("$why: нет «$label»", has(label))
-        assertFalse("$why: кнопка панели в обычном виде", labels().any { it.first == "Очередь" && it.second.center.y > barTop })
+        for (label in listOf("Очередь", "Текст")) assertTrue("$why: нет вкладки «$label»", labels().any { it.first == label && it.second.center.y < barTop })
+        assertTrue("$why: нет «Текст» внизу", labels().any { it.first == "Текст" && it.second.center.y > barTop })
+        assertFalse("$why: кнопка очереди в обычном виде", labels().any { it.first == "Очередь" && it.second.center.y > barTop })
         assertEquals("$why: нет «свернуть» в плеере", 2, labels().count { it.first == "Свернуть плеер" })
     }
 
@@ -262,6 +283,76 @@ class CleanPlayerTest {
         clip(light = true)
         for (y in listOf(120, 500, 800)) assertEquals("просвет у края, y=$y", 0xFF0B0C10.toInt(), pixel(1599, y))
         clip()
+    }
+
+    /** «Текст» поверх клипа: сплошной подложки нет, строки нажимаются, щелчок мимо и Esc — как раньше. */
+    @Test(timeout = 180_000) fun lyricsLieOnTheClipWithoutBacking() = stage(1600, 1000, 1.25f) {
+        clip(light = true)
+        // точка кадра справа, между строками кнопок и краем окна: там белый фон кадра
+        fun edge() = pixel(1596, 500) and 0xFF
+        val bare = edge()
+        click("Текст")
+        frames(60)
+        assertTrue("подложка закрыла клип: ${edge()}", edge() > 90)
+        assertTrue("под строками клип слегка затемнён: $bare -> ${edge()}", edge() < bare - 30)
+        assertTrue("слева кадр как был", pixel(400, 500) and 0xFF > 200)
+        shot("../lyrics-over-clip/lyrics-white")
+
+        // щелчки мимо строк — по клипу слева и между кнопками панели — ничего не нажимают
+        val before = container.player.state.value
+        click(Offset(700f, 400f))
+        click(Offset(bounds("Не нравится").left - 25f, bounds("Не нравится").center.y)) // промежуток между кнопками
+        frames(20)
+        assertEquals(before.current, container.player.state.value.current)
+        assertTrue(container.player.state.value.positionMs >= before.positionMs)
+        assertTrue(has("Закрыть панель"))
+        assertFalse("щелчок мимо открыл таймер сна", has("30 мин"))
+
+        // нажатие на строку перематывает к её началу (пятая строка демо-текста — 44 с)
+        container.player.seekTo(20_000)
+        frames(60)
+        click("Тише, тише, ветер, не буди тишину")
+        frames(20)
+        val position = container.player.state.value.positionMs
+        assertTrue("нажатие на строку не перемотало: $position", position in 43_000..60_000)
+
+        clip()
+        shot("../lyrics-over-clip/lyrics-dark")
+        motleyClip()
+        shot("../lyrics-over-clip/lyrics-motley")
+
+        click("Очередь")
+        frames(20)
+        assertEquals("очередь на плотной подложке", 0xFF0B0C10.toInt(), pixel(1596, 500))
+        click("Текст")
+        ui { back.dispatch() }
+        frames(30)
+        assertFalse(has("Закрыть панель"))
+        assertClean("Esc закрыл только панель")
+
+        // без клипа — обычный плеер с текстом, как раньше
+        click("Текст")
+        ui { surface.hide() }
+        frames(40)
+        assertNormal("клип пропал")
+        assertTrue(has("Тише, тише, ветер, не буди тишину"))
+    }
+
+    @Test(timeout = 180_000) fun lyricsOnClipInSmallestWindow() = stage(960, 600, 1f) {
+        clip(light = true)
+        click("Текст")
+        frames(60)
+        shot("../lyrics-over-clip/lyrics-min-white")
+        motleyClip()
+        shot("../lyrics-over-clip/lyrics-min-motley")
+    }
+
+    @Test(timeout = 180_000) fun lyricsOnClipInLightTheme() = stage(1600, 1000, 1.25f, ThemeMode.LIGHT) {
+        clip(light = true)
+        click("Текст")
+        frames(60)
+        assertTrue(pixel(1596, 500) and 0xFF > 90)
+        shot("../lyrics-over-clip/lyrics-light-theme")
     }
 
     @Test(timeout = 180_000) fun lightThemeHasCleanViewToo() = stage(1600, 1000, 1.25f, ThemeMode.LIGHT) {
@@ -389,6 +480,95 @@ class CleanPlayerTest {
         assertFalse("вкладка «Текст» осталась", queueShown())
         clip()
         assertFalse(has("Закрыть панель"))
+    }
+
+    /** Какие кнопки нижней панели подсвечены. */
+    private fun selected(): List<String> {
+        val found = ArrayList<String>()
+        fun name(n: SemanticsNode): String? =
+            n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() ?: n.children.firstNotNullOfOrNull(::name)
+        fun walk(n: SemanticsNode) {
+            if (n.config.getOrNull(SemanticsProperties.Selected) == true) name(n)?.let { if (it == "Очередь" || it == "Текст") found += it }
+            n.children.forEach(::walk)
+        }
+        ui { scene!!.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) } }
+        return found
+    }
+
+    private fun queueShown() = labels().any { it.first.startsWith("Очередь · ") }
+
+    /** Кнопка нижней панели: самая нижняя из одноимённых (выше стоят вкладки плеера). */
+    private fun bar(label: String): Rect = labels().filter { it.first == label }.maxByOrNull { it.second.center.y }!!.second
+    private fun clickBar(label: String) {
+        click(bar(label).center)
+        ui { scene!!.sendPointerEvent(PointerEventType.Move, Offset(1f, 1f), timeMillis = 20.let { time += it; time }) }
+        frames(20)
+    }
+
+    /** «Текст» внизу: свёрнутый плеер, развёрнутый без клипа, клип во весь плеер — всегда на одном месте. */
+    @Test(timeout = 180_000) fun lyricsButtonInEveryState() = stage(1600, 1000, 1.25f) {
+        val place = bar("Текст")
+        assertNormal("развёрнут без клипа")
+        assertEquals(emptyList<String>(), selected())
+        clickBar("Текст")
+        assertFalse(queueShown())
+        assertEquals(listOf("Текст"), selected())
+        shot("../lyrics-over-clip/expanded-without-clip")
+        clickBar("Текст")
+        assertTrue("повторное нажатие возвращает очередь", queueShown())
+        assertEquals(emptyList<String>(), selected())
+        click("Текст") // верхняя вкладка подсвечивает и нижнюю кнопку
+        assertEquals(listOf("Текст"), selected())
+
+        clip()
+        assertEquals("кнопка не прыгает", place, bar("Текст"))
+        assertEquals(listOf("Текст"), selected())
+        assertTrue(has("Закрыть панель"))
+        clickBar("Текст")
+        assertFalse(has("Закрыть панель"))
+        assertEquals(emptyList<String>(), selected())
+        clickBar("Очередь")
+        assertTrue(queueShown())
+        assertEquals("кнопка не прыгает", place, bar("Текст"))
+
+        click("Свернуть плеер")
+        ui { surface.hide() }
+        frames(30)
+        assertEquals("кнопка не прыгает", place, bar("Текст"))
+        assertEquals(emptyList<String>(), selected())
+        assertFalse(has("Очередь"))
+        shot("../lyrics-over-clip/collapsed")
+        clickBar("Текст")
+        assertTrue("из свёрнутого открылся плеер", has("Таймер сна"))
+        assertEquals(listOf("Текст"), selected())
+        assertFalse(queueShown())
+
+        // из свёрнутого при идущем клипе — сразу с текстом поверх видео
+        click("Свернуть плеер")
+        clip()
+        clickBar("Текст")
+        assertTrue(has("Закрыть панель"))
+        assertEquals(listOf("Текст"), selected())
+    }
+
+    @Test(timeout = 180_000) fun lyricsButtonInSmallestWindow() = stage(960, 600, 1f) {
+        fun fits(vararg names: String) {
+            val row = names.map { bar(it) }
+            row.zipWithNext().forEach { (a, b) -> assertTrue("кнопки наезжают: $row", a.right <= b.left) }
+            assertTrue("кнопка за краем: $row", row.last().right <= 960f && row.all { it.width >= 20f })
+        }
+        val place = bar("Текст")
+        fits("Текст", "Громкость", "Свернуть плеер")
+        shot("../lyrics-over-clip/expanded-without-clip-min")
+        clip(light = true)
+        fits("Очередь", "Текст", "Громкость", "Свернуть плеер")
+        assertEquals("кнопка не прыгает", place, bar("Текст"))
+        ui { surface.hide() }
+        frames(30)
+        click("Свернуть плеер")
+        fits("Текст", "Громкость", "Открыть плеер")
+        assertEquals("кнопка не прыгает", place, bar("Текст"))
+        shot("../lyrics-over-clip/collapsed-min")
     }
 
     @Test fun frameIsCroppedOnlySlightly() {

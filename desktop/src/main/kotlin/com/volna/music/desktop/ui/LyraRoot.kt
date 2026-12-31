@@ -261,6 +261,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
     var overlayTab by remember { mutableStateOf(PlayerPanel.Queue) }
     if (playerOpen) overlayTab = tab
     LaunchedEffect(playerOpen) { if (!playerOpen) { panel = null; tab = PlayerPanel.Queue } }
+    val switchTab: (PlayerPanel) -> Unit = { if (it != tab) { tab = it; panel = it.takeIf { t -> t == PlayerPanel.Lyrics } } }
     androidx.activity.compose.BackHandler(enabled = clean && panel != null) { panel = null }
     val cleanAmount = animateFloatAsState(if (clean) 1f else 0f, tween(CLEAN_FADE_MS), label = "cleanRoot")
     // уезжающий при сворачивании плеер остаётся в том виде, в каком был
@@ -365,8 +366,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                                         DesktopFullPlayer(
                                             onCollapse = { playerOpen = false }, vm = playerVm,
                                             clean = if (playerOpen) clean else overlayClean, panel = panel, onClosePanel = { panel = null },
-                                            tab = if (playerOpen) tab else overlayTab,
-                                            onTab = { if (it != tab) { tab = it; panel = it.takeIf { t -> t == PlayerPanel.Lyrics } } },
+                                            tab = if (playerOpen) tab else overlayTab, onTab = switchTab,
                                         )
                                     }
                                 }
@@ -376,7 +376,17 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                             if (!online) OfflineBanner()
                             PlayerBar(
                                 playerVm, playerOpen, onTogglePlayer = { playerOpen = !playerOpen },
-                                panelButtons = clean, panel = panel, onPanel = { if (panel == it) panel = null else { panel = it; tab = it } },
+                                clean = clean, selected = if (!playerOpen) null else if (clean) panel else tab,
+                                onPanel = {
+                                    when {
+                                        // из свёрнутого плеер открывается сразу с текстом
+                                        !playerOpen -> { playerOpen = true; tab = it; panel = it }
+                                        // поверх клипа панель открывается и закрывается
+                                        clean -> if (panel == it) panel = null else { panel = it; tab = it }
+                                        // без клипа это вкладка справа; повторное нажатие возвращает «Очередь»
+                                        else -> switchTab(if (tab == it) PlayerPanel.Queue else it)
+                                    }
+                                },
                             )
                         }
                     }

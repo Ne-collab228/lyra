@@ -93,6 +93,28 @@ fun ClipBackdrop(
     )
 }
 
+/**
+ * Затемнение под текстом, лежащим прямо на клипе: только справа, где строки шириной [textWidth], с плавным краем —
+ * прямоугольника не видно. Чем светлее клип, тем плотнее; без кадра его нет.
+ */
+@Composable
+fun ClipTextShade(surface: ClipSurface, textWidth: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val alpha by rememberFade(surface.visible)
+    val level = remember { Animatable(surface.brightness) }
+    LaunchedEffect(surface) { snapshotFlow { surface.brightness }.collectLatest { level.animateTo(it, tween(1_500)) } }
+    Box(
+        modifier.graphicsLayer().drawBehind {
+            if (alpha <= 0f) return@drawBehind
+            val dense = Color.Black.copy(alpha = clipShade(level.value, limit = TEXT_LIMIT, floor = TEXT_FLOOR) * alpha)
+            val text = textWidth.toPx()
+            drawRect(Brush.horizontalGradient(0f to Color.Transparent, 1f to dense, startX = size.width - text * 1.45f, endX = size.width - text * 0.8f))
+        },
+    )
+}
+
+private const val TEXT_LIMIT = 0.5f
+private const val TEXT_FLOOR = 0.12f
+
 @Composable
 private fun rememberFade(visible: Boolean) = animateFloatAsState(if (visible) 1f else 0f, tween(600), label = "clip")
 

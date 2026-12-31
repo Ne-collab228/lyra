@@ -1,6 +1,7 @@
 package com.volna.music.ui.components
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -19,12 +20,13 @@ fun AppSheet(
     onDismissRequest: () -> Unit,
     skipPartiallyExpanded: Boolean = false,
     containerColor: Color = sheetContainerColor,
+    scrimColor: Color = BottomSheetDefaults.ScrimColor,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded),
-        containerColor = containerColor, shape = SheetShape, content = content,
+        containerColor = containerColor, shape = SheetShape, scrimColor = scrimColor, content = content,
     )
 }
 
