@@ -64,6 +64,7 @@ object DemoMode {
             val theme = System.getProperty("lyra.theme")?.let { n -> runCatching { com.volna.music.domain.ThemeMode.valueOf(n) }.getOrNull() }
             if (System.getProperty("lyra.onboarding") == null) s.update { it.copy(onboardingDone = true) }
             if (System.getProperty("lyra.tour") == null) s.update { it.copy(tourDone = true) }
+            if (System.getProperty("lyra.newYear") == null) s.update { it.copy(newYearAsked = true) }
             if (theme != null) { kotlinx.coroutines.delay(2500); s.update { it.copy(theme = theme) } }
             seedStats(c.registry.get(), repo)
             if (System.getProperty("lyra.demo.play") != null) c.player.playQueue(repo.allTracks.take(8), 0, QueueSource.Other)

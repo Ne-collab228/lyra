@@ -85,3 +85,33 @@ fun totalMemoryMb(): Long? = runCatching {
     val status = WinBase.MEMORYSTATUSEX()
     if (Kernel32.INSTANCE.GlobalMemoryStatusEx(status)) status.ullTotalPhys.toLong() / (1024 * 1024) else null
 }.getOrNull()
+
+@Structure.FieldOrder("acLine", "batteryFlag", "batteryPercent", "systemFlag", "lifeTime", "fullLifeTime")
+internal class PowerStatus : Structure() {
+    @JvmField var acLine: Byte = 0
+    @JvmField var batteryFlag: Byte = 0
+    @JvmField var batteryPercent: Byte = 0
+    @JvmField var systemFlag: Byte = 0
+    @JvmField var lifeTime: Int = 0
+    @JvmField var fullLifeTime: Int = 0
+}
+
+private interface SavingApi : StdCallLibrary {
+    fun GetSystemPowerStatus(status: PowerStatus): Boolean
+}
+
+private interface AnimationApi : StdCallLibrary {
+    fun SystemParametersInfoW(action: Int, param: Int, value: com.sun.jna.ptr.IntByReference, flags: Int): Boolean
+}
+
+private val savingApi by lazy { runCatching { Native.load("kernel32", SavingApi::class.java) }.getOrNull() }
+private val animationApi by lazy { runCatching { Native.load("user32", AnimationApi::class.java) }.getOrNull() }
+
+/** Включена экономия заряда или в Windows выключены эффекты анимации. Не удалось узнать (или не Windows) — false. */
+fun savesPower(): Boolean = runCatching {
+    val status = PowerStatus()
+    val saver = savingApi?.GetSystemPowerStatus(status) == true && status.systemFlag.toInt() == 1
+    val animations = com.sun.jna.ptr.IntByReference(1)
+    val still = animationApi?.SystemParametersInfoW(0x1042, 0, animations, 0) == true && animations.value == 0 // SPI_GETCLIENTAREAANIMATION
+    saver || still
+}.getOrDefault(false)

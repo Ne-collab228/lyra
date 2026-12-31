@@ -44,6 +44,7 @@ class SettingsRepositoryTest {
             autoDownloadLiked = true, sendHistoryToYoutube = false, theme = ThemeMode.LIGHT,
             wave = WaveSettings(WaveActivity.WORK, WaveCharacter.DISCOVER, WaveMood.CALM, WaveLanguage.INSTRUMENTAL),
             onboardingDone = true, tourDone = true, crossfadeSeconds = 9, crossfadeSkipSameAlbum = false, clipMode = ClipMode.ALWAYS,
+            newYear = true, newYearAsked = true, newYearOffSeason = 2026,
         )
         repo.update { want }
         val again = SettingsRepositoryImpl(ds, scope)

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -54,7 +55,7 @@ fun LikeButton(
     val burst = remember { Animatable(1f) }
     var first by remember { mutableStateOf(true) }
     val haptic = LocalHapticFeedback.current
-    val likeColor = MaterialTheme.colorScheme.primary
+    val likeColor = MaterialTheme.volna.likedThumb.takeOrElse { MaterialTheme.colorScheme.primary }
     LaunchedEffect(liked) {
         if (first) { first = false; return@LaunchedEffect }
         if (liked) {
@@ -126,7 +127,7 @@ fun LikeBurst(trigger: Int, modifier: Modifier = Modifier) {
         val scale = if (v < 0.3f) 0.4f + v / 0.3f * 0.9f else 1.3f - (v - 0.3f) * 0.2f
         Icon(
             Icons.Rounded.ThumbUp, null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = MaterialTheme.volna.likedThumb.takeOrElse { MaterialTheme.colorScheme.primary },
             modifier = modifier.size(96.dp).graphicsLayer {
                 scaleX = scale; scaleY = scale
                 alpha = if (v < 0.6f) 1f else (1f - (v - 0.6f) / 0.4f)

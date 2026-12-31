@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,7 +63,10 @@ fun Sidebar(
         modifier.width(232.dp).fillMaxHeight().background(if (MaterialTheme.volna.isDark) Color.Black.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 12.dp, vertical = 16.dp),
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource("icons/lyra-logo.png"), null, Modifier.size(34.dp))
+            Box {
+                Image(painterResource("icons/lyra-logo.png"), null, Modifier.size(34.dp))
+                com.volna.music.ui.season.SeasonHat(Modifier.offset((-6).dp, (-8).dp))
+            }
             Spacer(Modifier.width(10.dp))
             Text("Lyra", style = MaterialTheme.typography.titleLarge)
         }

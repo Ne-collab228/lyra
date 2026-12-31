@@ -6,6 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import com.volna.music.ui.season.Festive
 
 /** Базовые тона «Ауры»: почти чёрный фон и стекло. */
 object Aura {
@@ -128,6 +129,12 @@ class VolnaColors(
     val glow: Boolean = false,
     /** Чистая чёрная тема: стекло плотнее и темнее, фон без цвета. */
     val black: Boolean = false,
+    /** Градиент акцента: фирменный или праздничный. */
+    val brand: List<Color> = Aura.Brand,
+    /** Включено новогоднее оформление (гирлянда, снег). */
+    val festive: Boolean = false,
+    /** Цвет отмеченного лайка, если акцент темы подменён праздничным; иначе Unspecified (акцент темы). */
+    val likedThumb: Color = Color.Unspecified,
 )
 
 private val Genres = listOf(
@@ -151,7 +158,14 @@ internal val LightVolna = VolnaColors(
 )
 
 private fun VolnaColors.copy(glow: Boolean = this.glow, black: Boolean = this.black) = VolnaColors(
-    isDark, waveStart, waveMid, waveEnd, like, accentText, genreTiles, onMedia, onMediaVariant, glow, black,
+    isDark, waveStart, waveMid, waveEnd, like, accentText, genreTiles, onMedia, onMediaVariant, glow, black, brand, festive, likedThumb,
+)
+
+/** Праздничные акценты; цвет лайков и плитки жанров не меняются. */
+internal fun VolnaColors.festive() = VolnaColors(
+    isDark, Festive.Brand[0], Festive.Brand[1], Festive.Brand[2], like, if (isDark) Color(0xFF6FD19B) else Color(0xFF1B6B42),
+    genreTiles, onMedia, onMediaVariant, glow, black, Festive.Brand, festive = true,
+    likedThumb = (if (isDark) DarkScheme else LightScheme).primary,
 )
 
 val LocalVolnaColors = staticCompositionLocalOf { DarkVolna }

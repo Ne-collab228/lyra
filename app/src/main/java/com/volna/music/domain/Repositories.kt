@@ -277,6 +277,12 @@ data class AppSettings(
     val dataSaverMobile: Boolean = true,
     /** Клип на фоне вместо градиента (Android). */
     val clipMode: ClipMode = ClipMode.WIFI_ONLY,
+    /** Новогоднее оформление поверх выбранной темы. */
+    val newYear: Boolean = false,
+    /** Вопрос о новогоднем оформлении при входе уже задавали. */
+    val newYearAsked: Boolean = false,
+    /** Год декабря зимы, после которой оформление уже выключалось само; 0 — ещё ни разу. */
+    val newYearOffSeason: Int = 0,
 )
 
 interface SettingsRepository {

@@ -76,6 +76,7 @@ fun DesktopSettingsScreen() {
 
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
+            com.volna.music.ui.season.SeasonGarland()
             Text("Настройки", style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
             Group("Аккаунт") {
                 when (val a = ui.auth) {
@@ -141,6 +142,10 @@ fun DesktopSettingsScreen() {
             }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
+                if (com.volna.music.ui.season.newYearSwitchVisible(s, com.volna.music.ui.season.SeasonClock.today())) {
+                    Divider()
+                    Switch2("Новогоднее оформление", "Праздничные цвета, снег и гирлянда поверх темы", s.newYear) { v -> vm.update { it.copy(newYear = v) } }
+                }
                 Divider()
                 val clip by container.clips.enabled.collectAsStateWithLifecycle()
                 Switch2("Клип на фоне", "Видео без звука, около 15–30 МБ на песню. На лимитном подключении не показывается" + if (LowPower.enabled) ". Сейчас не показывается: включена меньшая нагрузка" else "", clip) { v ->
