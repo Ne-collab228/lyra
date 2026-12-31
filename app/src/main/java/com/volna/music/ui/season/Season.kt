@@ -1,6 +1,7 @@
 package com.volna.music.ui.season
 
 import com.volna.music.domain.AppSettings
+import com.volna.music.domain.GenreConsent
 import java.time.LocalDate
 
 /** Часы сезонных вещей. Подменяются только в тестах. */
@@ -26,13 +27,17 @@ fun newYearAutoOff(s: AppSettings, today: LocalDate): AppSettings? {
 }
 
 /**
- * Вопросы при входе в порядке показа: по одному, следующий — после ответа на предыдущий. Новый вопрос (жанры из
- * Apple Music) добавляется строкой здесь и веткой в [LaunchPrompts]; ответ обязан менять настройки так, чтобы
- * [pending] стал false.
+ * Вопросы при входе в порядке показа: по одному, следующий — после ответа на предыдущий. Новый вопрос добавляется
+ * строкой здесь и веткой в [LaunchPrompts]; ответ обязан менять настройки так, чтобы [pending] стал false.
  */
 enum class LaunchPrompt {
     NewYear {
         override fun pending(s: AppSettings, today: LocalDate) = !s.newYearAsked && newYearPromptSeason(today)
+    },
+
+    /** Жанры артистов из Apple: без ответа спрашиваем не больше [GENRE_MAX_ASKS] раз, потом считаем, что «нет». */
+    Genres {
+        override fun pending(s: AppSettings, today: LocalDate) = s.genreConsent == GenreConsent.NOT_ASKED && s.genreAsks < GENRE_MAX_ASKS
     };
 
     abstract fun pending(s: AppSettings, today: LocalDate): Boolean
@@ -47,3 +52,7 @@ fun nextLaunchPrompt(s: AppSettings, today: LocalDate, deferred: Boolean = false
 
 /** Ответ на новогодний вопрос; закрытие вопроса — это «не сейчас». */
 fun answerNewYear(s: AppSettings, enable: Boolean): AppSettings = s.copy(newYearAsked = true, newYear = s.newYear || enable)
+
+const val GENRE_MAX_ASKS = 2
+
+fun answerGenres(s: AppSettings, enable: Boolean): AppSettings = s.copy(genreConsent = if (enable) GenreConsent.YES else GenreConsent.NO)

@@ -2,6 +2,7 @@ package com.volna.music
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -63,10 +64,10 @@ class StartupHiltTest {
 
     @After fun tearDown() { scenario?.close(); controller?.close() }
 
-    private fun finishOnboarding() = runBlocking { settings.update { it.copy(onboardingDone = true, tourDone = true, newYearAsked = true) } }
+    private fun finishOnboarding() = runBlocking { settings.update { it.copy(onboardingDone = true, tourDone = true, newYearAsked = true, genreConsent = com.volna.music.domain.GenreConsent.NO) } }
 
     /** Как у обновившегося с версии без знакомства: артисты выбраны, знакомства не было. */
-    private fun updatedUser() = runBlocking { settings.update { it.copy(onboardingDone = true) } }
+    private fun updatedUser() = runBlocking { settings.update { it.copy(onboardingDone = true, genreConsent = com.volna.music.domain.GenreConsent.NO) } }
 
     private fun exists(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
@@ -165,7 +166,8 @@ class StartupHiltTest {
         compose.onNodeWithContentDescription("Настройки").performClick()
         waitForText("Качество по Wi-Fi")
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Как пользоваться Lyra"))
-        compose.onNodeWithText("Как пользоваться Lyra").performClick()
+        // строка может оказаться под нижней навигацией: нажимаем по смыслу, а не касанием в её середину
+        compose.onNodeWithText("Как пользоваться Lyra").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitForText("Бесконечный поток")
         compose.onNodeWithText("Далее").performClick()
         waitForText("Поиск и коллекция")
