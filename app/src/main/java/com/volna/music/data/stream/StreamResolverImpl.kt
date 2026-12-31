@@ -160,6 +160,12 @@ class StreamResolverImpl(
         throw StreamUnavailableException(attempts)
     }
 
+    /** Уже полученная ссылка на звук трека (самая лёгкая из действующих); нового запроса не делает. */
+    fun cachedInfo(videoId: String): StreamInfo? {
+        val prefix = "$videoId|"
+        return cache.entries.filter { it.key.startsWith(prefix) && it.value.expiresAtMs > clock() }.minByOrNull { it.value.bitrate }?.value
+    }
+
     override fun forget(videoId: String) {
         val prefix = "$videoId|"
         cache.keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }

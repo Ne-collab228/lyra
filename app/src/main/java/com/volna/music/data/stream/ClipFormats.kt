@@ -28,6 +28,16 @@ object ClipFormats {
         }
     }
 
+    /**
+     * Самая лёгкая звуковая дорожка для сравнения с песней. Сначала Opus: у него точное начало, а AAC добавляет
+     * в начале тишину кодера. null — звука нет.
+     */
+    fun pickSound(formats: List<PlayerFormat>): PlayerFormat? {
+        val sound = formats.filter { it.isAudio && !it.muxed && it.isUsable }
+        val usual = sound.filter { it.isDefaultTrack && !it.isDrc }.ifEmpty { sound.filter { it.isDefaultTrack } }.ifEmpty { sound }
+        return usual.filter { "opus" in it.mimeType }.ifEmpty { usual }.minByOrNull { it.effectiveBitrate }
+    }
+
     /** null — подходящей дорожки нет. */
     fun pick(formats: List<PlayerFormat>): PlayerFormat? {
         val fit = formats.filter { f ->

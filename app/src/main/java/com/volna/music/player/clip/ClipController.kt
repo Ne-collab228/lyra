@@ -11,11 +11,13 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.MediaSource
+import com.volna.music.domain.ClipCheck
 import com.volna.music.domain.ClipResolver
 import com.volna.music.domain.ClipStream
 import com.volna.music.domain.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -112,6 +114,13 @@ internal class ClipController(
     private var resolving: String? = null
     private var resolveJob: Job? = null
 
+    /** Сравнение звука неточного клипа с песней: раз на включение трека. */
+    private var alignJob: Job? = null
+    private var alignTried = false
+    /** Ждём сравнение, прежде чем открыть клип: не дольше [ALIGN_WAIT_MS]. */
+    private var alignHold = false
+    private val alignWaited = Runnable { alignHold = false; update() }
+
     internal var player: ExoPlayer? = null
         private set
     private var playerFor: String? = null
@@ -152,12 +161,14 @@ internal class ClipController(
         if (current?.videoId != track?.videoId) {
             closePlayer()
             cancelResolve()
+            cancelAlign()
             resolvedFor = null
             stream = null
             failedFor = null
             refreshedFor = null
             openedFor = null
             rebuffers = 0
+            alignTried = false
         }
         track = current
         update()
@@ -177,6 +188,7 @@ internal class ClipController(
     fun release() {
         released = true
         cancelResolve()
+        cancelAlign()
         closePlayer()
         retired.toList().forEach(::dispose)
         handler.removeCallbacks(tick)
@@ -215,6 +227,49 @@ internal class ClipController(
         }
     }
 
+    private fun align(t: Track, s: ClipStream) {
+        alignTried = true
+        // кому без проверки нельзя, тот и так не откроется до ответа
+        alignHold = player == null && !s.needsCheck
+        if (alignHold) handler.postDelayed(alignWaited, ALIGN_WAIT_MS)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val result = try {
+                resolver.align(t, s)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (s.needsCheck) ClipCheck.Hide("проверка не удалась") else ClipCheck.Show(s)
+            }
+            if (track?.videoId != t.videoId) return@launch
+            alignJob = null
+            alignHold = false
+            handler.removeCallbacks(alignWaited)
+            val current = stream
+            if (current != null && current.clipVideoId == s.clipVideoId) stream = when (result) {
+                is ClipCheck.Show -> result.stream.let {
+                    // ждавшему проверки клип ещё не открыт и может смениться целиком; открытому — только карта
+                    // времени: ссылка за это время могла обновиться
+                    if (s.needsCheck) it.copy(needsCheck = false)
+                    else current.copy(segments = it.segments, loose = it.loose, audioSync = it.audioSync)
+                }
+                is ClipCheck.Hide -> null
+            }
+            handler.removeCallbacks(updateSoon)
+            handler.post(updateSoon)
+        }
+        alignJob = job
+        job.start()
+    }
+
+    /** Прерванное сравнение начнётся заново, когда клип снова можно будет показать. */
+    private fun cancelAlign() {
+        handler.removeCallbacks(alignWaited)
+        alignHold = false
+        if (alignJob != null) alignTried = false
+        alignJob?.cancel()
+        alignJob = null
+    }
+
     private fun expired(s: ClipStream) = s.expiresAtMs > 0 && s.expiresAtMs - EXPIRY_MARGIN_MS <= wallClockMs()
 
     /** Ссылка больше не годится: следующий поиск получит новую. */
@@ -241,6 +296,7 @@ internal class ClipController(
         val t = track
         if (t == null || !conditions.allowed || health.blocked(t.videoId) || failedFor == t.videoId) {
             cancelResolve()
+            cancelAlign()
             closePlayer()
             return
         }
@@ -250,7 +306,10 @@ internal class ClipController(
             return
         }
         val s = stream ?: return // клипа нет
-        sync(t.videoId, s)
+        // звук клипа качаем, только когда канал свободен от звука песни
+        val unchecked = s.loose && !alignTried || s.needsCheck && alignJob == null
+        if (unchecked && !loadingHeld && (audio.audioAdvancing || openedFor == t.videoId)) align(t, s)
+        sync(t.videoId, stream ?: return)
         if (!tickScheduled && stream != null) {
             tickScheduled = true
             handler.postDelayed(tick, if (audio.audioAdvancing) TICK_MS else IDLE_TICK_MS)
@@ -263,7 +322,7 @@ internal class ClipController(
         val p = player
         if (p == null) {
             // пока звук ни разу не пошёл, ничего не качаем (восстановленная на паузе очередь)
-            if (target == null || (!advancing && openedFor != id) || loadingHeld) return
+            if (target == null || (!advancing && openedFor != id) || loadingHeld || alignHold || s.needsCheck) return
             if (expired(s) && refreshedFor != id) { // ссылку берём заново до того, как она откажет; только раз
                 refreshedFor = id
                 forget(id)
@@ -467,6 +526,7 @@ internal class ClipController(
         private const val MAX_LEAD_MS = 2_000L
         private const val SETTLE_MS = 2_000L
         private const val EXPIRY_MARGIN_MS = 60_000L
+        const val ALIGN_WAIT_MS = 2_500L
         const val MAX_REBUFFERS = 4
         /** Запас звука, при котором на мобильной сети можно качать видео. */
         const val MOBILE_AUDIO_RESERVE_MS = 10_000L

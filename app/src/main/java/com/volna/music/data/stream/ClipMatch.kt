@@ -42,8 +42,16 @@ object ClipTypes {
         if (songMs == null || songMs <= 0) clipMs in UNKNOWN_SONG_RANGE_MS else clipMs * 2 >= songMs && clipMs * 2 <= songMs * 5
 }
 
-/** Найденный клип: какое видео брать и как его время соотносится со временем трека ([loose] — только примерно). */
-data class ClipCandidate(val videoId: String, val segments: List<ClipSegment> = emptyList(), val loose: Boolean = false)
+/**
+ * Найденный клип: какое видео брать и как его время соотносится со временем трека ([loose] — только примерно).
+ * [otherVersion] — в названии другая пометка версии: годится, только если звук уверенно совпал.
+ */
+data class ClipCandidate(
+    val videoId: String,
+    val segments: List<ClipSegment> = emptyList(),
+    val loose: Boolean = false,
+    val otherVersion: Boolean = false,
+)
 
 /** Что известно о треке из ответа `next`: его тип и официальная пара (приходит не всем, гостю обычно нет). */
 data class WatchClipInfo(val selfType: String?, val pair: ClipCandidate?, val selfDurationMs: Long? = null)
@@ -139,6 +147,25 @@ object ClipSearch {
         }
     }
 
+    /**
+     * Клипы того же артиста с тем же названием без пометок в скобках, но с другой пометкой версии («ДУЛО» и
+     * «ДУЛО (ROCK REMIX)»). Сами по себе не подходят: только после совпадения звука.
+     */
+    fun pickOtherVersion(track: Track, hits: List<VideoHit>): List<VideoHit> {
+        val artists = track.artists.map { it.name }
+        val primary = artists.firstOrNull() ?: return emptyList()
+        val full = ClipTitles.normalize(track.title, artists)
+        val base = ClipTitles.normalize(ClipTitles.withoutBrackets(track.title), artists)
+        if (base.isEmpty()) return emptyList()
+        val duration = track.durationMs
+        return hits.filter { h ->
+            h.type == ClipTypes.OMV && h.videoId != track.videoId && ClipTitles.sameArtist(primary, h.artists) &&
+                ClipTitles.normalize(ClipTitles.withoutBrackets(h.title), artists + h.artists) == base &&
+                ClipTitles.normalize(h.title, artists + h.artists) != full &&
+                (h.durationMs == null || ClipTypes.plausibleLength(h.durationMs, duration))
+        }.sortedBy { h -> if (duration == null || h.durationMs == null) Long.MAX_VALUE else abs(h.durationMs - duration) }
+    }
+
     /** Та же песня и та же длина ±3 с: клип идёт точно в такт. */
     fun pick(track: Track, hits: List<VideoHit>): VideoHit? {
         val duration = track.durationMs ?: return null
@@ -158,6 +185,10 @@ object ClipSearch {
 
 object ClipTitles {
     private val BRACKETS = Regex("""[(\[\{【]([^()\[\]\{\}【】]*)[)\]\}】]""")
+    private val SPACES = Regex("""\s+""")
+
+    /** Название без всего, что в скобках. */
+    fun withoutBrackets(title: String): String = title.replace(BRACKETS, " ").replace(SPACES, " ").trim()
 
     /** Слова, которые не меняют запись. Lyric video, visualizer, audio, slowed, remix, live сюда НЕ входят. */
     private const val NOISE =

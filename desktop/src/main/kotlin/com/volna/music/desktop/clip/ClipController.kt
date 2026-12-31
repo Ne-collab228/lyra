@@ -1,6 +1,7 @@
 package com.volna.music.desktop.clip
 
 import com.volna.music.desktop.audio.EngineState
+import com.volna.music.domain.ClipCheck
 import com.volna.music.domain.ClipResolver
 import com.volna.music.domain.ClipStream
 import com.volna.music.domain.PlayerState
@@ -11,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -57,6 +59,8 @@ class ClipController(
     private val watchdogMs: Long = 15_000,
     /** Столько причина «негде показать» должна держаться при играющем треке, чтобы попасть в журнал. */
     private val blockedReportMs: Long = 2_000,
+    /** Столько неточный клип ждёт сравнения звука, прежде чем показаться как есть. */
+    private val alignWaitMs: Long = ALIGN_WAIT_MS,
     private val onFrame: (ptsMs: Long, clipMs: Long) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val setting = MutableStateFlow(enabled)
@@ -169,7 +173,27 @@ class ClipController(
                     break
                 }
                 if (stream == null) { tell("клипа нет"); break }
-                val session = session(track, stream) { tell("показан ($it)") }
+                // неточный клип сверяется по звуку: немного ждём, дольше — показываем и поправляем на ходу.
+                // Кому без проверки показываться нельзя, тот ждёт ответа до конца
+                val alignment = if (stream.loose) async { align(track, stream) } else null
+                val early = alignment?.let {
+                    if (stream.needsCheck) it.await() else withTimeoutOrNull(alignWaitMs) { it.await() }
+                }
+                if (early is ClipCheck.Hide) { tell("не показывается: ${early.reason}"); break }
+                var timing = (early as? ClipCheck.Show)?.stream ?: stream
+                var note = (early as? ClipCheck.Show)?.note
+                val session = session(track, timing) { tell("показан ($it, ${syncLabel(timing, note)})") }
+                val late = if (alignment != null && early == null) launch {
+                    val found = alignment.await() as? ClipCheck.Show ?: return@launch
+                    note = found.note
+                    if (found.stream.audioSync) {
+                        timing = found.stream
+                        session.retime(found.stream)
+                    }
+                    if (session.shown) tell(
+                        if (found.stream.audioSync) "синхронизирован (${syncLabel(found.stream, null)})" else syncLabel(timing, note),
+                    )
+                } else null
                 val error = try {
                     session.start()
                     val watchdog = launch {
@@ -178,6 +202,8 @@ class ClipController(
                     }
                     try { session.failed.await() } finally { watchdog.cancel() }
                 } finally {
+                    late?.cancel()
+                    alignment?.cancel()
                     surface.hide(session)
                     session.close()
                     // уже остановившиеся потоки прежних сеансов; не ждём никого
@@ -203,6 +229,25 @@ class ClipController(
             tell("ошибка: ${reason(e)}")
             surface.giveUp()
         }
+    }
+
+    private suspend fun align(track: Track, stream: ClipStream): ClipCheck = try {
+        resolver().align(track, stream)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (stream.needsCheck) ClipCheck.Hide("проверка не удалась: ${reason(e)}") else ClipCheck.Show(stream)
+    }
+
+    /** Как клип идёт относительно песни — для журнала. */
+    private fun syncLabel(stream: ClipStream, note: String?): String = when {
+        stream.audioSync && stream.segments.isNotEmpty() -> {
+            val first = stream.segments.first()
+            "сдвиг ${first.clipStartMs - first.trackStartMs} мс по звуку" +
+                if (stream.segments.size > 1) ", участков ${stream.segments.size}" else ""
+        }
+        stream.loose -> "без синхронизации" + if (note == null) "" else ": $note"
+        else -> "точный"
     }
 
     private fun session(track: Track, stream: ClipStream, onShown: (String) -> Unit): ClipSession {
@@ -239,6 +284,7 @@ class ClipController(
 
     private companion object {
         const val FADE_MS = 800L
+        const val ALIGN_WAIT_MS = 2_500L
         /** Адреса из текстов ошибок в журнал не идут. */
         val ADDRESS = Regex("""\b(?:https?://|rr\d+---)\S+""")
     }

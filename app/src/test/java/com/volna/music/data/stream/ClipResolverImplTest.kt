@@ -1,9 +1,12 @@
 package com.volna.music.data.stream
 
 import com.volna.music.data.innertube.InnertubeHttpException
+import com.volna.music.domain.ClipCheck
 import com.volna.music.domain.ClipSegment
 import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.Track
+import com.volna.music.player.source.HttpStatusException
+import com.volna.music.player.source.RangeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -34,6 +37,13 @@ class ClipResolverImplTest {
     private val calls = mutableListOf<String>()
     private var watches = 0
     private var searches = 0
+    private val queries = mutableListOf<String>()
+    private var foundFor: (String) -> JsonElement? = { found }
+    private var aligner: ClipAligner? = null
+    private var songAudio: (String) -> RangeSource? = { RangeSource("https://g/song") }
+    private val aligned = mutableListOf<Pair<String, String>>()
+
+    private fun ClipCheck.shown() = (this as ClipCheck.Show).stream
     private var watch: suspend (String) -> JsonElement = { ClipJson.next(ClipJson.single(it, ClipTypes.ATV)) }
     private var found: JsonElement? = null
     private var players: suspend (String, String) -> ParsedPlayer? = { _, _ -> ok() }
@@ -53,7 +63,8 @@ class ClipResolverImplTest {
 
         override suspend fun searchVideos(query: String): JsonElement? {
             searches++
-            return found
+            queries += query
+            return foundFor(query)
         }
     }
 
@@ -85,6 +96,8 @@ class ClipResolverImplTest {
         awaitAudio = { awaitAudio(it) },
         clock = { now },
         timeoutMs = timeoutMs,
+        aligner = aligner,
+        songAudio = { songAudio(it) },
     )
 
     private fun track(id: String = "song", video: Boolean = false) =
@@ -390,6 +403,234 @@ class ClipResolverImplTest {
         calls.clear()
         failure(r, track())
         assertEquals(ClipResolverImpl.MAX_PLAYER_CALLS, calls.size)
+    }
+
+    // ───── второй поиск без пометок в скобках ─────
+
+    private fun remix(title: String = "ДУЛО (ROCK REMIX)") = Track("song", title, listOf(ArtistRef(null, "MORGENSHTERN")), durationMs = 125_000)
+
+    @Test fun secondSearchWithoutBracketsFindsTheSameVersionOnly() = runTest {
+        foundFor = { q ->
+            if (q == "MORGENSHTERN ДУЛО") ClipJson.search(
+                ClipJson.row("plain", "ДУЛО", "MORGENSHTERN", "2:05"), ClipJson.row("rock", "ДУЛО (ROCK REMIX)", "MORGENSHTERN", "2:10"),
+            ) else ClipJson.search(ClipJson.row("other", "Cadillac", "MORGENSHTERN", "2:05"))
+        }
+        players = { _, _ -> ok(durationMs = 130_000) }
+        val s = resolver().clip(remix())!!
+        assertEquals("rock", s.clipVideoId)
+        assertTrue(s.loose)
+        assertEquals(listOf("MORGENSHTERN ДУЛО (ROCK REMIX)", "MORGENSHTERN ДУЛО"), queries)
+    }
+
+    @Test fun clipOfAnotherVersionIsNotTakenWithoutSoundCheck() = runTest {
+        found = ClipJson.search(ClipJson.row("plain", "ДУЛО", "MORGENSHTERN", "2:05"))
+        assertNull(resolver().clip(remix()))
+        assertEquals(2, searches)
+        found = ClipJson.search(ClipJson.row("rock", "ДУЛО (ROCK REMIX)", "MORGENSHTERN", "2:05"))
+        assertNull(resolver().clip(remix("ДУЛО")))
+        // без скобок второй запрос повторял бы первый
+        assertEquals(3, searches)
+    }
+
+    private fun mislabelled() {
+        found = ClipJson.search(ClipJson.row("rock", "ДУЛО (ROCK REMIX)", "MORGENSHTERN", "2:10"))
+        players = { _, _ -> ok(video(), sound(249, 50_000), durationMs = 130_000) }
+    }
+
+    private fun match(score: Float, covered: Float = 1f) = ClipAlignment(listOf(ClipSegment(0, 5_000, 125_000)), score, covered)
+
+    @Test fun otherVersionIsShownOnlyAfterAConfidentMatch() = runTest {
+        mislabelled()
+        aligning { match(0.9f) }
+        val r = resolver()
+        val plain = remix("ДУЛО")
+        val s = r.clip(plain)!!
+        assertEquals("rock", s.clipVideoId)
+        assertTrue(s.needsCheck && s.loose)
+        assertTrue(r.align(plain, s).shown().audioSync)
+        assertFalse(r.clip(plain)!!.needsCheck)
+        assertEquals(1, searches)
+    }
+
+    @Test fun otherVersionWithAWeakOrNoMatchIsHidden() = runTest {
+        mislabelled()
+        val plain = remix("ДУЛО")
+        // общие слова на другой музыке дают схожесть около 0,6; кусок песни — тоже мало
+        for (result in listOf(match(0.6f), match(0.9f, 0.6f), null)) {
+            aligning { result }
+            val r = resolver()
+            assertEquals(ClipCheck.Hide("другой звук"), r.align(plain, r.clip(plain)!!))
+            assertTrue(r.clip(plain)!!.needsCheck)
+        }
+        aligning { throw IOException("обрыв") }
+        val r = resolver()
+        assertEquals(ClipCheck.Hide("сравнить не удалось"), r.align(plain, r.clip(plain)!!))
+    }
+
+    private fun bothVersions() {
+        found = ClipJson.search(
+            ClipJson.row("rock", "ДУЛО (ROCK REMIX)", "MORGENSHTERN", "2:05"), ClipJson.row("own", "ДУЛО", "MORGENSHTERN", "2:40"),
+        )
+        players = { _, id -> ok(video(), sound(249, 50_000).copy(url = "https://g/$id"), durationMs = if (id == "own") 160_000 else 130_000) }
+    }
+
+    @Test fun matchingOtherVersionBeatsTheClipWithAnotherSound() = runTest {
+        bothVersions()
+        aligner = ClipAligner { _, clip -> aligned += "" to clip.url; match(0.9f).takeIf { clip.url == "https://g/rock" } }
+        val r = resolver()
+        val plain = remix("ДУЛО")
+        val s = r.clip(plain)!!
+        assertEquals("own", s.clipVideoId)
+        assertTrue(s.needsCheck)
+        val shown = r.align(plain, s).shown()
+        assertEquals("rock", shown.clipVideoId)
+        assertTrue(shown.audioSync)
+        assertEquals(shown, r.clip(plain))
+        assertEquals(listOf("https://g/own", "https://g/rock"), aligned.map { it.second })
+    }
+
+    @Test fun ownClipStaysWhenTheOtherVersionDoesNotMatchEither() = runTest {
+        bothVersions()
+        aligning { null }
+        val r = resolver()
+        val plain = remix("ДУЛО")
+        val first = r.align(plain, r.clip(plain)!!)
+        assertEquals("own", first.shown().clipVideoId)
+        assertEquals("другой звук", (first as ClipCheck.Show).note)
+        calls.clear()
+        assertEquals("own", r.align(plain, r.clip(plain)!!).shown().clipVideoId)
+        assertTrue(calls.isEmpty())
+        assertEquals(2, aligned.size)
+    }
+
+    @Test fun noSecondSearchWhenTheFullNameWasEnough() = runTest {
+        found = ClipJson.search(ClipJson.row("rock", "ДУЛО (ROCK REMIX)", "MORGENSHTERN", "2:10"))
+        players = { _, _ -> ok(durationMs = 130_000) }
+        assertEquals("rock", resolver().clip(remix())!!.clipVideoId)
+        assertEquals(1, searches)
+    }
+
+    // ───── сравнение звука ─────
+
+    private fun sound(itag: Int, bitrate: Int, mime: String = "audio/webm; codecs=\"opus\"") =
+        PlayerFormat(itag, mime, "https://g/$itag?expire=4000000", averageBitrate = bitrate, contentLength = 800_000)
+
+    private fun looseClip() {
+        found = ClipJson.search(ClipJson.row("omv", "Blinding Lights", "The Weeknd", "4:22"))
+        players = { _, _ -> ok(video(), sound(251, 130_000), sound(139, 48_000, "audio/mp4"), sound(249, 50_000), durationMs = 262_000) }
+    }
+
+    private fun found(lagMs: Long) = ClipAlignment(listOf(ClipSegment(0, lagMs, 200_000)), 0.9f)
+
+    private fun aligning(result: () -> ClipAlignment?) {
+        aligner = ClipAligner { song, clip -> aligned += song.url to clip.url; result() }
+    }
+
+    @Test fun looseClipIsAlignedByItsLightestOpusAndRemembered() = runTest {
+        looseClip()
+        aligning { found(8_000) }
+        val r = resolver()
+        val s = r.clip(track())!!
+        assertTrue(s.loose)
+        val timed = r.align(track(), s).shown()
+        assertFalse(timed.loose)
+        assertTrue(timed.audioSync)
+        assertEquals(68_000L, timed.clipPositionMs(60_000))
+        assertEquals(listOf("https://g/song" to "https://g/249?expire=4000000"), aligned)
+        // звук клипа — из того же ответа плеера
+        assertEquals(1, calls.size)
+        // дальше клип сразу с картой времени, в том числе после обновления ссылки
+        assertEquals(timed, r.clip(track()))
+        r.invalidate("song")
+        val again = r.clip(track())!!
+        assertTrue(again.audioSync)
+        assertEquals(ClipCheck.Show(again), r.align(track(), again))
+        assertEquals(1, aligned.size)
+    }
+
+    @Test fun anotherSoundIsShownAsItWasAndIsNotComparedAgain() = runTest {
+        looseClip()
+        aligning { null }
+        val r = resolver()
+        val s = r.clip(track())!!
+        assertFalse(s.needsCheck)
+        repeat(2) { assertEquals(ClipCheck.Show(s, "другой звук"), r.align(track(), s)) }
+        assertEquals(1, aligned.size)
+        assertTrue(r.clip(track())!!.loose)
+    }
+
+    @Test fun failedComparisonIsNotAnotherSound() = runTest {
+        looseClip()
+        aligning { throw IOException("обрыв") }
+        val r = resolver()
+        val s = r.clip(track())!!
+        // клип остаётся как есть; качаем не больше двух раз
+        repeat(4) { assertEquals(ClipCheck.Show(s, "сравнить не удалось"), r.align(track(), s)) }
+        assertEquals(2, aligned.size)
+        assertTrue(r.clip(track())!!.loose)
+    }
+
+    @Test fun throttledSoundDownloadCountsAsRefusal() = runTest {
+        looseClip()
+        aligning { throw HttpStatusException(429) }
+        val r = resolver()
+        val s = r.clip(track())!!
+        r.align(track(), s)
+        r.align(track(), s)
+        // два отказа подряд — поиск клипов молчит
+        try {
+            r.clip(track("other", video = true))
+            fail("ожидалась пауза")
+        } catch (_: ClipUnavailableException) {
+        }
+    }
+
+    @Test fun songWithoutAReadyLinkCostsOnePlayerRequest() = runTest {
+        looseClip()
+        aligning { found(1_000) }
+        songAudio = { null }
+        val r = resolver()
+        val s = r.clip(track())!!
+        calls.clear()
+        assertTrue(r.align(track(), s).shown().audioSync)
+        assertEquals(listOf("song:VISIONOS"), calls)
+        assertEquals("https://g/249?expire=4000000", aligned.single().first)
+    }
+
+    @Test fun exactClipIsNotCompared() = runTest {
+        aligning { found(1_000) }
+        val r = resolver()
+        val s = r.clip(track(video = true))!!
+        assertEquals(ClipCheck.Show(s), r.align(track(video = true), s))
+        assertTrue(aligned.isEmpty())
+    }
+
+    @Test fun cancelledComparisonStartsAgainLater() = runTest {
+        looseClip()
+        var hang = true
+        aligner = ClipAligner { song, clip ->
+            aligned += song.url to clip.url
+            if (hang) awaitCancellation()
+            found(2_000)
+        }
+        val r = resolver()
+        val s = r.clip(track())!!
+        repeat(3) {
+            val job = launch { r.align(track(), s) }
+            runCurrent()
+            job.cancelAndJoin()
+        }
+        hang = false
+        assertTrue(r.align(track(), s).shown().audioSync)
+        assertEquals(4, aligned.size)
+    }
+
+    @Test fun lightestSoundPrefersOpusAndTheOriginalTrack() {
+        val dub = sound(249, 40_000).copy(isDefaultTrack = false)
+        val drc = sound(249, 45_000).copy(isDrc = true)
+        assertEquals(250, ClipFormats.pickSound(listOf(video(), dub, drc, sound(139, 48_000, "audio/mp4"), sound(250, 70_000)))!!.itag)
+        assertEquals(139, ClipFormats.pickSound(listOf(sound(140, 128_000, "audio/mp4"), sound(139, 48_000, "audio/mp4")))!!.itag)
+        assertNull(ClipFormats.pickSound(listOf(video())))
     }
 
     @Test fun ordinaryTrackCostsFewRequests() = runTest {

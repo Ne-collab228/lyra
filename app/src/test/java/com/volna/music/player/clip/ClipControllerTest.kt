@@ -22,11 +22,14 @@ import androidx.media3.test.utils.FakeTimeline
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.media3.test.utils.robolectric.RobolectricUtil
 import androidx.test.core.app.ApplicationProvider
+import com.volna.music.domain.ClipCheck
 import com.volna.music.domain.ClipMode
 import com.volna.music.domain.ClipResolver
 import com.volna.music.domain.ClipSegment
 import com.volna.music.domain.ClipStream
 import com.volna.music.domain.model.Track
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,6 +76,18 @@ class ClipControllerTest {
         var answer: (Track) -> ClipStream? = { stream(it.videoId) }
         override suspend fun clip(track: Track): ClipStream? { asked += track.videoId; return answer(track) }
         override fun invalidate(trackId: String) { invalidated += trackId }
+        val compared = ArrayList<String>()
+        val dropped = ArrayList<String>()
+        var alignment: CompletableDeferred<ClipCheck?> = CompletableDeferred(null as ClipCheck?)
+        override suspend fun align(track: Track, stream: ClipStream): ClipCheck {
+            compared += track.videoId
+            return try {
+                alignment.await() ?: ClipCheck.Show(stream)
+            } catch (e: CancellationException) {
+                dropped += track.videoId
+                throw e
+            }
+        }
     }
 
     private val audio = FakeAudio()
@@ -552,6 +567,86 @@ class ClipControllerTest {
         watch.cancel()
         assertEquals("ни одного провала в градиент за два круга", listOf(true), seen)
         assertTrue("клип идёт с начала круга: ${controller.player!!.currentPosition}", controller.player!!.currentPosition < 15_000)
+    }
+
+    private fun shifted() = ClipCheck.Show(stream("a").copy(audioSync = true, segments = listOf(ClipSegment(0, 8_000, 200_000))))
+
+    private fun looseClip() {
+        resolver.answer = { t -> stream(t.videoId).copy(loose = true) }
+        resolver.alignment = CompletableDeferred()
+    }
+
+    @Test fun `loose clip waits for the sound comparison and opens with the shift`() {
+        looseClip()
+        allow()
+        audio.play()
+        controller.onAudio(a, false)
+        runFor(2_000)
+        assertNull("ждём сравнение", controller.player)
+        resolver.alignment.complete(shifted())
+        runUntil { controller.visible.value }
+        runFor(4_000)
+        assertTrue("расхождение ${drift()}", abs(drift() - 8_000) <= 300)
+        assertEquals(1, players.size)
+    }
+
+    @Test fun `late comparison moves the shown clip without reopening it`() {
+        looseClip()
+        startPlaying()
+        runFor(4_000)
+        assertTrue("расхождение ${drift()}", abs(drift()) <= 300)
+        val seen = ArrayList<Boolean>()
+        val watch = CoroutineScope(Dispatchers.Unconfined).launch { controller.visible.collect { seen += it } }
+        resolver.alignment.complete(shifted())
+        runFor(6_000)
+        watch.cancel()
+        assertTrue("расхождение ${drift()}", abs(drift() - 8_000) <= 300)
+        assertEquals("без провала в градиент", listOf(true), seen)
+        assertEquals(1, players.size)
+        assertEquals(1, sourcesMade)
+    }
+
+    @Test fun `comparison is dropped with the track and restarted after returning to the screen`() {
+        looseClip()
+        startPlaying()
+        controller.setConditions { it.copy(foreground = false) }
+        assertEquals(listOf("a"), resolver.dropped)
+        allow()
+        runUntil { controller.visible.value }
+        assertEquals(listOf("a", "a"), resolver.compared)
+        controller.onAudio(b, false)
+        assertEquals(listOf("a", "a"), resolver.dropped)
+    }
+
+    @Test fun `clip that needs the check does not open until the answer`() {
+        resolver.answer = { t -> stream(t.videoId).copy(loose = true, needsCheck = true) }
+        resolver.alignment = CompletableDeferred()
+        allow()
+        audio.play()
+        controller.onAudio(a, false)
+        runFor(8_000)
+        assertNull(controller.player)
+        resolver.alignment.complete(shifted())
+        runUntil { controller.visible.value }
+        runFor(4_000)
+        assertTrue("расхождение ${drift()}", abs(drift() - 8_000) <= 300)
+    }
+
+    @Test fun `clip rejected by sound is never opened`() {
+        resolver.answer = { t -> stream(t.videoId).copy(loose = true, needsCheck = true) }
+        resolver.alignment = CompletableDeferred(ClipCheck.Hide("другой звук"))
+        allow()
+        audio.play()
+        controller.onAudio(a, false)
+        runFor(5_000)
+        assertNull(controller.player)
+        assertEquals(0, sourcesMade)
+        assertEquals(listOf("a"), resolver.compared)
+    }
+
+    @Test fun `exact clip is not compared`() {
+        startPlaying()
+        assertTrue(resolver.compared.isEmpty())
     }
 
     @Test fun `search error is silent and not repeated until the track is played again`() {

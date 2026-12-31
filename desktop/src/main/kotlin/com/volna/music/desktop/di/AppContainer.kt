@@ -167,6 +167,7 @@ class AppContainer(
             com.volna.music.data.stream.createClipResolver(
                 innerTubeClient(), json, get<AuthRepository>(), get<InnertubeConfig>(),
                 get<PlayerApi>(), get<JsPlayer>(), get<StreamResolverImpl>(),
+                com.volna.music.desktop.clip.FfmpegPcmDecoder(),
             )
         }
         bind<StreamResolverExtras> { get<StreamResolverImpl>() }
