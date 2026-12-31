@@ -292,14 +292,19 @@ private fun ResultsView(
                 if (best != null) item(key = "best") { TopResult(best, r.data.first().items.mapNotNull { (it as? BrowseItem.TrackItem)?.track }, actions) }
                 r.data.forEachIndexed { si, section ->
                     val tracks = section.items.mapNotNull { (it as? BrowseItem.TrackItem)?.track }
-                    if (showSectionHeader(si, best != null, section.title)) item(key = "h_$si") { SectionHeader(section.title, Modifier.padding(top = 16.dp, bottom = 4.dp)) }
-                    val list = if (si == 0 && best != null) section.items.drop(1) else section.items
+                    val list = shelfRows(si, best != null, section.items)
+                    // у опустевшей полки (её единственная строка стала карточкой) заголовка нет
+                    if (list.isNotEmpty() && showSectionHeader(si, best != null, section.title)) item(key = "h_$si") { SectionHeader(section.title, Modifier.padding(top = 16.dp, bottom = 4.dp)) }
                     items(list.size, key = { "r_${si}_$it" }) { i -> BrowseItemRow(list[i], tracks, actions) }
                 }
             }
         }
     }
 }
+
+/** Строки полки под карточкой: ставшая карточкой вторично не рисуется. */
+internal fun shelfRows(index: Int, hasTopResult: Boolean, items: List<BrowseItem>): List<BrowseItem> =
+    if (index == 0 && hasTopResult) items.drop(1) else items
 
 /** Заголовок полки не нужен, если это карточка «Лучший результат»: её заголовок уже нарисован над самой карточкой ([TopResult]). */
 internal fun showSectionHeader(index: Int, hasTopResult: Boolean, title: String): Boolean =

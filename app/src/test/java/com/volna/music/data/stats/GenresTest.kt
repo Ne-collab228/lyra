@@ -195,6 +195,28 @@ class GenresTest {
         assertEquals(listOf("Много", "Средне", "Мало"), asked)
     }
 
+    @Test fun resettingStatsStopsTheOldQueueAndItsAnswerIsNotCached() = runTest {
+        var listens = queueListens
+        val asked = mutableListOf<String>()
+        val late = kotlinx.coroutines.CompletableDeferred<GenreAnswer>()
+        val cache = GenreCache(File(tmp.root, "reset.json"))
+        val service = GenreService(
+            { listens }, MutableStateFlow(4), Settings(AppSettings(genreConsent = GenreConsent.YES)), Net(),
+            { a, _ -> asked += a; if (a == "Средне") late.await() else GenreAnswer.Found("Rock") },
+            cache, backgroundScope, startDelayMs = 30_000, gapMs = 4_000,
+        )
+        service.start()
+        step(30_001)
+        step(4_001)
+        assertEquals(listOf("Много", "Средне"), asked)
+        listens = emptyList() // статистику сбросили
+        service.forget()
+        late.complete(GenreAnswer.Found("Rock"))
+        step(3_600_000)
+        assertEquals("по удалённым прослушиваниям больше не спрашиваем", listOf("Много", "Средне"), asked)
+        assertTrue("в кэше имён не осталось", cache.fresh().isEmpty())
+    }
+
     @Test fun limitPausesAndRetries() = runTest {
         val asked = mutableListOf<String>()
         var limited = true

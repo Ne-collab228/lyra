@@ -3,6 +3,7 @@ package com.volna.music.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.media3.common.Player
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -103,6 +104,14 @@ class PlaybackService : MediaSessionService() {
                 else -> return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
+            @Suppress("DEPRECATION")
+            val key = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+            val toggle = key?.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || key?.keyCode == KeyEvent.KEYCODE_HEADSETHOOK
+            if (toggle && key?.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && controller.toggleWhileWaiting()) return true
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
 
         /** Кнопка гарнитуры после смерти процесса: отдаём сохранённую очередь с позицией. */

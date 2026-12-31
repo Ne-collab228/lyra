@@ -88,6 +88,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -111,6 +113,8 @@ class AppContainer(
     val appScope: CoroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> AppLog.e("AppScope", "Необработанное исключение в корутине", e) },
     )
+    /** Scope файла настроек: пока он не завершён, DataStore держит файл и второй контейнер в той же JVM его не откроет. */
+    private val prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val googleLogin: GoogleLogin = browserSession.login
     /** Держит вход живым: время от времени скрыто открывает профиль браузера, в котором выполнен вход. */
     val sessionKeeper = SessionKeeper(browserSession.kept, appScope, log)
@@ -183,7 +187,7 @@ class AppContainer(
             PreferenceDataStoreFactory.create(
                 // повреждённый файл настроек откладывается в сторону (с записью в журнал), запуск идёт с настройками по умолчанию
                 corruptionHandler = ReplaceFileCorruptionHandler { e -> SafeFiles.quarantine(prefsFile, log, e); emptyPreferences() },
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                scope = prefsScope,
             ) { prefsFile }
         }
         bind<SettingsRepository> { SettingsRepositoryImpl(get(), appScope) }
@@ -347,6 +351,8 @@ class AppContainer(
             step("звук") { audio.close() }
             step("медиа-панель") { mediaControls.close() }
             appScope.cancel()
+            // последним: начатая запись настроек успевает, а файл освобождается до возврата из close()
+            step("файл настроек") { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(500) { prefsScope.coroutineContext.job.cancelAndJoin() } } }
         }, "lyra-shutdown").apply { isDaemon = true; start() }
         worker.join(CLOSE_BUDGET_MS)
         if (worker.isAlive) AppLog.w("Lyra", "завершение не уложилось в ${CLOSE_BUDGET_MS} мс, выхожу принудительно")
