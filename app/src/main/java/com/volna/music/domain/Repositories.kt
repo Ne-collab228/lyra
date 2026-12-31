@@ -283,7 +283,13 @@ data class AppSettings(
     val newYearAsked: Boolean = false,
     /** Год декабря зимы, после которой оформление уже выключалось само; 0 — ещё ни разу. */
     val newYearOffSeason: Int = 0,
+    /** Можно ли спрашивать жанры артистов у Apple. Пока не [GenreConsent.YES], запросов нет. */
+    val genreConsent: GenreConsent = GenreConsent.NOT_ASKED,
+    /** Сколько раз вопрос о жанрах показывали: без ответа спрашиваем не больше двух раз. */
+    val genreAsks: Int = 0,
 )
+
+enum class GenreConsent { NOT_ASKED, YES, NO }
 
 interface SettingsRepository {
     val settings: StateFlow<AppSettings>

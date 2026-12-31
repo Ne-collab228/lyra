@@ -12,7 +12,9 @@ import java.time.ZoneId
  *  - «прослушано» (plays) — только записи с [ListenRecord.counted] (≥30 с или ≥50% длины);
  *  - исполнители: трек с несколькими артистами засчитывается каждому (полное время и прослушивание);
  *  - топ исполнителей — по времени, топ треков — по числу прослушиваний, затем по времени;
- *  - обложка исполнителя — обложка его самого прослушиваемого трека периода.
+ *  - обложка исполнителя — обложка его самого прослушиваемого трека периода;
+ *  - жанр — по артистам прослушивания ([genres]) на момент отчёта, время трека идёт одному жанру: первого артиста,
+ *    чей жанр известен. Угаданные теги волны в жанры не идут (настроения берутся из них).
  */
 object StatsAggregator {
 
@@ -23,13 +25,15 @@ object StatsAggregator {
         zone: ZoneId = ZoneId.systemDefault(),
         today: LocalDate = LocalDate.now(zone),
         topN: Int = 10,
+        /** Ключ [ArtistNames.key] → жанр Apple (null — не нашлось); null целиком — жанры выключены. */
+        genres: Map<String, String?>? = null,
     ): StatsReport {
         val from = period.fromMs(zone)
         val to = period.toMs(zone)
         val inPeriod = listens.filter { it.startedAt in from until to }
         val waveEvents = events.filter { it.at in from until to }
         val buckets = bucketsFor(period, zone, inPeriod.minOfOrNull { it.startedAt } ?: listens.minOfOrNull { it.startedAt }, today)
-        if (inPeriod.isEmpty() && waveEvents.isEmpty()) return StatsReport(period, buckets = buckets.map { BucketStat(it.label, it.startMs, 0, 0, it.title) })
+        if (inPeriod.isEmpty() && waveEvents.isEmpty()) return StatsReport(period, genresEnabled = genres != null, buckets = buckets.map { BucketStat(it.label, it.startMs, 0, 0, it.title) })
 
         val counted = inPeriod.filter { it.counted }
 
@@ -51,6 +55,9 @@ object StatsAggregator {
         val tagAcc = HashMap<String, TagAcc>()
         val trackAcc = HashMap<String, TrackAcc>()
         val days = HashSet<LocalDate>()
+        val genreAcc = HashMap<String, TagAcc>()
+        var genreCoveredMs = 0L
+        var genrePendingMs = 0L
 
         for (l in inPeriod) {
             days += Instant.ofEpochMilli(l.startedAt).atZone(zone).toLocalDate()
@@ -61,6 +68,18 @@ object StatsAggregator {
                 acc.ms += l.playedMs
                 if (l.counted) acc.plays++
                 acc.byTrack.getOrPut(l.videoId) { TrackAcc(l.videoId) }.add(l)
+            }
+            if (genres != null && l.durationMs <= GENRE_MAX_TRACK_MS) {
+                val keys = l.artists.map { ArtistNames.key(it.name) }.filter { it.isNotEmpty() }
+                val label = keys.firstNotNullOfOrNull { genres[it] }?.let(GenreNames::label)
+                if (label != null) {
+                    genreCoveredMs += l.playedMs
+                    val acc = genreAcc.getOrPut(label) { TagAcc("genre:$label") }
+                    acc.ms += l.playedMs
+                    if (l.counted) acc.plays++
+                } else if (keys.any { it !in genres }) {
+                    genrePendingMs += l.playedMs
+                }
             }
             for (tag in l.tags.distinct()) {
                 val acc = tagAcc.getOrPut(tag) { TagAcc(tag) }
@@ -110,7 +129,13 @@ object StatsAggregator {
             buckets = buckets.mapIndexed { i, b -> BucketStat(b.label, b.startMs, bucketMs[i], bucketPlays[i], b.title) },
             topArtists = topArtists,
             topTracks = topTracks,
-            topGenres = tagStats("genre:"),
+            topGenres = genreAcc.values
+                .sortedWith(compareByDescending<TagAcc> { it.ms }.thenByDescending { it.plays }.thenBy { it.tag })
+                .take(topN)
+                .map { TagStat(it.tag, it.tag.substringAfter(':'), it.ms, it.plays) },
+            genresEnabled = genres != null,
+            genreCoveredMs = genreCoveredMs,
+            genrePendingMs = genrePendingMs,
             topMoods = tagStats("mood:"),
             wave = wave,
         )

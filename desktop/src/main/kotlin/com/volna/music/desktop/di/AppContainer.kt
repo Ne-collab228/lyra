@@ -22,6 +22,10 @@ import com.volna.music.data.stats.ListenSink
 import com.volna.music.data.stats.StatsDao
 import com.volna.music.data.stats.StatsRecorder
 import com.volna.music.data.stats.StatsRepository
+import com.volna.music.data.stats.GenreCache
+import com.volna.music.data.stats.GenreService
+import com.volna.music.data.stats.ItunesGenres
+import com.volna.music.data.stats.toRecord
 import com.volna.music.data.stats.TrackTagsProvider
 import com.volna.music.data.stats.WaveTrackTags
 import com.volna.music.data.stream.ClientHealth
@@ -198,7 +202,14 @@ class AppContainer(
         bind<StatsDao> { get<FileStatsDao>() }
         bind<TrackTagsProvider> { get<WaveTrackTags>() }
         bind<ListenSink> { get<StatsRecorder>() }
-        bind<StatsRepository> { StatsRepository(get(), get(), AppPaths.exportsDir) }
+        bind<GenreService> {
+            val dao = get<StatsDao>()
+            GenreService(
+                { dao.allListens().map { it.toRecord() } }, dao.observeCount(), get(), get(),
+                ItunesGenres(http, json), GenreCache(File(AppPaths.filesDir, "artist_genres.json")), appScope,
+            )
+        }
+        bind<StatsRepository> { StatsRepository(get(), get(), AppPaths.exportsDir, get()) }
 
         // плеер
         bind<AudioEngine> { audio }
@@ -288,6 +299,8 @@ class AppContainer(
         audio.setNormalization(prefs.normalize)
         prefs.output?.let { runCatching { audio.selectOutput(it) } }
         player.setVolume(prefs.volumePercent / 100f)
+        // жанры артистов: сама ждёт и согласия, и пока пройдёт запуск
+        registry.get<GenreService>().start()
         appScope.launch {
             val s = settings
             s.loaded.first { it }

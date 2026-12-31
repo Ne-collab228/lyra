@@ -1,0 +1,75 @@
+{
+ "resultCount": 10,
+ "results": [
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "2026",
+   "artistId": 1533474221,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "MIKE DEAN",
+   "artistId": 22109189,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Wheezy",
+   "artistId": 383252635,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Southside",
+   "artistId": 292461,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Tainy",
+   "artistId": 193167653,
+   "primaryGenreName": "Latin Urban"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Mustard",
+   "artistId": 304270345,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Tay Keith",
+   "artistId": 1152182223,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "FINNEAS",
+   "artistId": 1138790033,
+   "primaryGenreName": "Alternative"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Shane McAnally",
+   "artistId": 74000759,
+   "primaryGenreName": "Country"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Mike WiLL Made-It",
+   "artistId": 511333957,
+   "primaryGenreName": "Hip-Hop/Rap"
+  }
+ ]
+}
