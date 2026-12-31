@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -224,6 +225,10 @@ fun AuraBackground(
 ) {
     val volnaColors = LocalVolnaColors.current
     val black = volnaColors.black
+    val festive = volnaColors.festive
+    val clipShown by remember(reveal) { derivedStateOf { reveal() > 0f } }
+    @Suppress("NAME_SHADOWING")
+    val colors = if (festive && colors === BrandAura) com.volna.music.ui.season.Festive.Aura else colors
     val base = base ?: if (black) Aura.Black else Aura.Base
     val intensity = when {
         !black -> intensity
@@ -262,7 +267,11 @@ fun AuraBackground(
                 drawRect(Brush.verticalGradient(listOf(Color.Transparent, base.copy(alpha = 0.55f * keep)), startY = h * 0.45f, endY = h))
             }
         },
-        content = content,
+        content = {
+            // снег — часть фона: всё содержимое (обложка, кнопки) рисуется поверх
+            if (festive) com.volna.music.ui.season.SeasonSnow(Modifier.matchParentSize(), clip = clipShown)
+            content()
+        },
     )
 }
 

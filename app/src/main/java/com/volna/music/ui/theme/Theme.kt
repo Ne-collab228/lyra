@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.volna.music.domain.ThemeMode
+import com.volna.music.ui.season.festive
 
 val VolnaShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
@@ -44,6 +45,8 @@ object Dimens {
 @Composable
 fun VolnaTheme(
     themeMode: ThemeMode = ThemeMode.BLACK,
+    /** Новогоднее оформление: праздничные акценты поверх выбранной темы. Вложенная тема (тёмный плеер) берёт у внешней. */
+    festive: Boolean = LocalVolnaColors.current.festive,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -65,12 +68,12 @@ fun VolnaTheme(
     val density = LocalDensity.current
     val capped = Density(density.density, density.fontScale.coerceAtMost(1.6f))
     CompositionLocalProvider(
-        LocalVolnaColors provides (if (!dark) LightVolna else if (aura) AuraVolna else BlackVolna),
+        LocalVolnaColors provides (if (!dark) LightVolna else if (aura) AuraVolna else BlackVolna).let { if (festive) it.festive() else it },
         LocalMotionEnabled provides rememberMotionEnabled(),
         LocalDensity provides capped,
     ) {
         MaterialTheme(
-            colorScheme = if (!dark) LightScheme else if (aura) DarkScheme else BlackScheme,
+            colorScheme = (if (!dark) LightScheme else if (aura) DarkScheme else BlackScheme).let { if (festive) it.festive(dark) else it },
             typography = VolnaTypography,
             shapes = VolnaShapes,
             content = content,

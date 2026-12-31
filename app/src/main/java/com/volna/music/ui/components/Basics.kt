@@ -248,8 +248,10 @@ fun Modifier.clickableScale(
 /** Крупный заголовок корневого экрана. */
 @Composable
 fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
+    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth()) {
+    com.volna.music.ui.season.SeasonGarland()
     androidx.compose.foundation.layout.Row(
-        modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -257,6 +259,7 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier, trailing: @Composab
             modifier = Modifier.weight(1f),
         )
         trailing?.invoke()
+    }
     }
 }
 

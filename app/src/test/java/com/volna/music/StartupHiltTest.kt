@@ -63,7 +63,7 @@ class StartupHiltTest {
 
     @After fun tearDown() { scenario?.close(); controller?.close() }
 
-    private fun finishOnboarding() = runBlocking { settings.update { it.copy(onboardingDone = true, tourDone = true) } }
+    private fun finishOnboarding() = runBlocking { settings.update { it.copy(onboardingDone = true, tourDone = true, newYearAsked = true) } }
 
     /** Как у обновившегося с версии без знакомства: артисты выбраны, знакомства не было. */
     private fun updatedUser() = runBlocking { settings.update { it.copy(onboardingDone = true) } }
@@ -199,7 +199,8 @@ class StartupHiltTest {
         waitForText("Тренды")
         compose.onNodeWithContentDescription("Настройки").performClick()
         waitForText("Качество по Wi-Fi")
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Проверка воспроизведения"))
+        // ниже нужной строки: иначе она может оказаться под нижним меню
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Экспорт статистики"))
         compose.onAllNodesWithText("Проверка воспроизведения")[0].performClick()
         waitForText("Скопировать отчёт")
         back()

@@ -36,7 +36,8 @@ import com.volna.music.ui.theme.Aura
 import com.volna.music.ui.theme.volna
 
 /** Фирменный градиент Lyra: #2EE6C5 → #4FB2F5 → #8B7CFF. */
-fun brandBrush(): Brush = Brush.linearGradient(Aura.Brand)
+@Composable
+fun brandBrush(): Brush = Brush.linearGradient(MaterialTheme.volna.brand)
 
 /** Чип-пилюля: выбран — заливка фирменным градиентом, иначе стеклянная обводка. */
 @Composable

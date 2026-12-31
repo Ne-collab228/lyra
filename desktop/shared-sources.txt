@@ -43,3 +43,4 @@
 -com/volna/music/ui/components/AppSheet.kt
 -com/volna/music/ui/screens/settings/SettingsScreen.kt
 +com/volna/music/player/source/ChunkedRangeReader.kt
+-com/volna/music/ui/season/PowerSave.kt

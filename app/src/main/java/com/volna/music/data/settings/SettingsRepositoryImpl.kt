@@ -78,6 +78,9 @@ class SettingsRepositoryImpl(
         val CrossfadeSkipAlbum = booleanPreferencesKey("crossfade_skip_same_album")
         val DataSaverMobile = booleanPreferencesKey("data_saver_mobile")
         val ClipModeKey = stringPreferencesKey("clip_mode")
+        val NewYear = booleanPreferencesKey("new_year")
+        val NewYearAsked = booleanPreferencesKey("new_year_asked")
+        val NewYearOffSeason = intPreferencesKey("new_year_off_season")
         const val ASK = "ASK"
     }
 }
@@ -113,6 +116,9 @@ internal fun Preferences.toSettings(): AppSettings {
         crossfadeSkipSameAlbum = this[SettingsRepositoryImpl.CrossfadeSkipAlbum] ?: d.crossfadeSkipSameAlbum,
         dataSaverMobile = this[SettingsRepositoryImpl.DataSaverMobile] ?: d.dataSaverMobile,
         clipMode = this[SettingsRepositoryImpl.ClipModeKey].toEnumOrNull<ClipMode>() ?: d.clipMode,
+        newYear = this[SettingsRepositoryImpl.NewYear] ?: d.newYear,
+        newYearAsked = this[SettingsRepositoryImpl.NewYearAsked] ?: d.newYearAsked,
+        newYearOffSeason = this[SettingsRepositoryImpl.NewYearOffSeason] ?: d.newYearOffSeason,
     )
 }
 
@@ -141,4 +147,7 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.write(s: App
     this[SettingsRepositoryImpl.CrossfadeSkipAlbum] = s.crossfadeSkipSameAlbum
     this[SettingsRepositoryImpl.DataSaverMobile] = s.dataSaverMobile
     this[SettingsRepositoryImpl.ClipModeKey] = s.clipMode.name
+    this[SettingsRepositoryImpl.NewYear] = s.newYear
+    this[SettingsRepositoryImpl.NewYearAsked] = s.newYearAsked
+    this[SettingsRepositoryImpl.NewYearOffSeason] = s.newYearOffSeason
 }

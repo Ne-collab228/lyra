@@ -177,7 +177,7 @@ fun LyraRoot(
         val vm: DesktopRootViewModel = hiltViewModel()
         val settings by vm.settings.collectAsStateWithLifecycle()
         val loaded by vm.settingsLoaded.collectAsStateWithLifecycle()
-        VolnaTheme(settings.theme) {
+        VolnaTheme(settings.theme, festive = settings.newYear) {
             val dark = MaterialTheme.volna.isDark
             val background = MaterialTheme.colorScheme.background
             // DisposableEffect выполняется сразу при применении композиции, то есть ещё до показа окна
@@ -343,6 +343,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
                     AuraBackground(auraColors, Modifier.fillMaxSize())
                     ClipBackdrop(clips.surface, ClipShadeMain, Modifier.fillMaxSize(), clean = { cleanAmount.value })
                 }
+                if (!isDark) com.volna.music.ui.season.SeasonSnow()
                 run {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -419,6 +420,7 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
         ArtistPickerHost(coordinator)
         // последним: поверх всего, и его «назад» главнее остальных
         if (showTour) TourScreen(fromSettings = tourRequested, onClose = { vm.finishTour(); tourRequested = false })
+        com.volna.music.ui.season.LaunchPrompts(busy = showTour || showOnboarding || playerOpen || nav.top == Route.Wave || nav.top == Route.Login)
     }
 }
 
