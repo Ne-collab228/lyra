@@ -17,6 +17,7 @@ class StatsRepository(
     private val dao: StatsDao,
     private val recorder: StatsRecorder,
     private val exportDir: File,
+    private val genres: GenreService,
 ) {
     init { cleanExports() }
 
@@ -24,14 +25,19 @@ class StatsRepository(
         combine(
             dao.observeListens(period.fromMs(zone), period.toMs(zone)),
             dao.observeWaveEvents(period.fromMs(zone), period.toMs(zone)),
-        ) { l, e -> StatsAggregator.aggregate(period, l.map { it.toRecord() }, e.map { it.toRecord() }, zone, today()) }
+            genres.lookup,
+        ) { l, e, g -> StatsAggregator.aggregate(period, l.map { it.toRecord() }, e.map { it.toRecord() }, zone, today(), genres = g) }
             .flowOn(Dispatchers.Default)
 
     val earliest: Flow<Long?> = dao.observeEarliest().distinctUntilChanged()
 
     val hasData: Flow<Boolean> = dao.observeCount().map { it > 0 }.distinctUntilChanged()
 
-    suspend fun reset() = recorder.reset()
+    suspend fun reset() {
+        recorder.reset()
+        // в кэше жанров — имена слушанных артистов
+        genres.forget()
+    }
 
     suspend fun export(format: StatsExportFormat): File = withContext(Dispatchers.IO) {
         recorder.flush()

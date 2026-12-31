@@ -1,6 +1,7 @@
 package com.volna.music.ui.screens.stats
 
 import com.volna.music.ui.components.faintLine
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -366,22 +367,50 @@ fun TopTracksCard(tracks: List<TrackStat>, reveal: State<Float>, modifier: Modif
 
 // ───────────── Жанры и настроения ─────────────
 
+private fun percent(part: Long, total: Long): String {
+    val p = Math.round(part * 100.0 / total.coerceAtLeast(1L))
+    return if (p == 0L && part > 0) "<1 %" else "$p %"
+}
+
 private val moodColors = mapOf("energetic" to Color(0xFFFF6F91), "happy" to Sun, "calm" to Lagoon.Aqua, "sad" to Lagoon.Violet)
 
 @Composable
-fun GenresCard(genres: List<TagStat>, moods: List<TagStat>, reveal: State<Float>, modifier: Modifier = Modifier) {
+fun GenresCard(report: StatsReport, reveal: State<Float>, modifier: Modifier = Modifier, onEnable: () -> Unit = {}) {
+    val genres = report.topGenres
+    val moods = report.topMoods
     Column(
         modifier.fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (!report.genresEnabled) {
+            Text(
+                "Жанры не определяются. Lyra может узнавать их в каталоге Apple: туда уйдут только имена артистов, которых вы слушаете (и ваш IP-адрес).",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = onEnable) { Text("Включить жанры") }
+        }
+        val total = report.totalPlayedMs.coerceAtLeast(1L)
+        val covered = report.genreCoveredMs.coerceAtLeast(1L)
+        // ещё не спрошено заметное время — картина пока неполная
+        val pending = report.genrePendingMs * 5 > total
+        if (report.genresEnabled && genres.isEmpty()) {
+            Text(
+                if (report.genrePendingMs > 0) "Жанры ещё определяются: это идёт понемногу в фоне." else "Жанры ваших артистов в каталоге Apple не нашлись.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (genres.isNotEmpty()) {
+            if (pending) Text("Жанры ещё определяются.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val top = genres.first().playedMs.coerceAtLeast(1L)
             genres.take(6).forEachIndexed { i, g ->
                 val f = staggered(reveal.value, i, genres.take(6).size, 0.5f)
                 Column(Modifier.graphicsLayer { alpha = f }) {
                     Row {
                         Text(g.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(formatListening(g.playedMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "${percent(g.playedMs, covered)} · ${formatListening(g.playedMs)}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Spacer(Modifier.height(5.dp))
                     Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(faintLine(0.07f))) {
@@ -394,8 +423,14 @@ fun GenresCard(genres: List<TagStat>, moods: List<TagStat>, reveal: State<Float>
                 }
             }
         }
+        if (genres.isNotEmpty()) {
+            Text(
+                "Учтено ${percent(report.genreCoveredMs, total)} времени · жанры по данным Apple Music (iTunes Search)",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (moods.isNotEmpty()) {
-            if (genres.isNotEmpty()) Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(4.dp))
             Text("Настроение", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val sum = moods.sumOf { it.playedMs }.coerceAtLeast(1L).toFloat()
             Canvas(Modifier.fillMaxWidth().height(14.dp).clip(CircleShape)) {

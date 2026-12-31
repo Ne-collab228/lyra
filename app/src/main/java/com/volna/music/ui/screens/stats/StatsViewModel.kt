@@ -29,6 +29,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
+import com.volna.music.domain.GenreConsent
+import com.volna.music.domain.SettingsRepository
 
 @Immutable
 data class StatsUi(
@@ -77,7 +79,7 @@ internal fun currentDateFlow(today: () -> LocalDate = { LocalDate.now() }, check
 }
 
 @HiltViewModel
-class StatsViewModel @Inject constructor(private val repo: StatsRepository) : ViewModel() {
+class StatsViewModel @Inject constructor(private val repo: StatsRepository, private val settings: SettingsRepository) : ViewModel() {
     private val zone = ZoneId.systemDefault()
     private val period = MutableStateFlow(StatsPeriod.current(PeriodKind.MONTH))
     private val today = currentDateFlow({ LocalDate.now(zone) })
@@ -110,6 +112,10 @@ class StatsViewModel @Inject constructor(private val repo: StatsRepository) : Vi
     fun step(by: Int) { period.update { it.shifted(by) } }
 
     fun pick(p: StatsPeriod) { period.value = p }
+
+    fun enableGenres() {
+        viewModelScope.launch { runCatching { settings.update { it.copy(genreConsent = GenreConsent.YES) } } }
+    }
 }
 
 /** Настройки статистики: экспорт и сброс. */

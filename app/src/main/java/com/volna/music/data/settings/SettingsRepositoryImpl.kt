@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.volna.music.domain.AppSettings
 import com.volna.music.domain.ClipMode
+import com.volna.music.domain.GenreConsent
 import com.volna.music.domain.model.AudioQuality
 import com.volna.music.domain.SettingsRepository
 import com.volna.music.domain.ThemeMode
@@ -81,6 +82,8 @@ class SettingsRepositoryImpl(
         val NewYear = booleanPreferencesKey("new_year")
         val NewYearAsked = booleanPreferencesKey("new_year_asked")
         val NewYearOffSeason = intPreferencesKey("new_year_off_season")
+        val GenreConsentKey = stringPreferencesKey("genre_consent")
+        val GenreAsks = intPreferencesKey("genre_asks")
         const val ASK = "ASK"
     }
 }
@@ -119,6 +122,8 @@ internal fun Preferences.toSettings(): AppSettings {
         newYear = this[SettingsRepositoryImpl.NewYear] ?: d.newYear,
         newYearAsked = this[SettingsRepositoryImpl.NewYearAsked] ?: d.newYearAsked,
         newYearOffSeason = this[SettingsRepositoryImpl.NewYearOffSeason] ?: d.newYearOffSeason,
+        genreConsent = this[SettingsRepositoryImpl.GenreConsentKey].toEnumOrNull<GenreConsent>() ?: d.genreConsent,
+        genreAsks = this[SettingsRepositoryImpl.GenreAsks] ?: d.genreAsks,
     )
 }
 
@@ -150,4 +155,6 @@ internal fun androidx.datastore.preferences.core.MutablePreferences.write(s: App
     this[SettingsRepositoryImpl.NewYear] = s.newYear
     this[SettingsRepositoryImpl.NewYearAsked] = s.newYearAsked
     this[SettingsRepositoryImpl.NewYearOffSeason] = s.newYearOffSeason
+    this[SettingsRepositoryImpl.GenreConsentKey] = s.genreConsent.name
+    this[SettingsRepositoryImpl.GenreAsks] = s.genreAsks
 }

@@ -55,7 +55,19 @@ class StatsRecorderTest {
             db.dao(), object : TrackTagsProvider { override suspend fun tagsFor(videoId: String) = tagsByTrack[videoId].orEmpty() },
             PlaybackEventBusImpl(), FakeDownloads(), scope,
         )
-        repo = StatsRepository(db.dao(), recorder, context)
+        val noNetwork = object : com.volna.music.domain.NetworkMonitor {
+            override val isOnline = kotlinx.coroutines.flow.MutableStateFlow(false)
+            override val isWifi = kotlinx.coroutines.flow.MutableStateFlow(false)
+        }
+        val noSettings = object : com.volna.music.domain.SettingsRepository {
+            override val settings = kotlinx.coroutines.flow.MutableStateFlow(com.volna.music.domain.AppSettings())
+            override suspend fun update(transform: (com.volna.music.domain.AppSettings) -> com.volna.music.domain.AppSettings) = Unit
+        }
+        val genres = GenreService(
+            { emptyList() }, kotlinx.coroutines.flow.emptyFlow(), noSettings, noNetwork, { _, _ -> GenreAnswer.Unknown },
+            GenreCache(java.io.File(context.cacheDir, "genres-test.json")), kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+        )
+        repo = StatsRepository(db.dao(), recorder, context, genres)
     }
 
     @After fun tearDown() { scope.cancel(); db.close() }

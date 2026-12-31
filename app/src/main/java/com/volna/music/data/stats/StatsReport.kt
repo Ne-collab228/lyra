@@ -48,6 +48,10 @@ data class StatsReport(
     val topTracks: List<TrackStat> = emptyList(),
     val topGenres: List<TagStat> = emptyList(),
     val topMoods: List<TagStat> = emptyList(),
+    /** Есть согласие на жанры; [topGenres] считаются по [genreCoveredMs], [genrePendingMs] — ещё не спрашивали. */
+    val genresEnabled: Boolean = false,
+    val genreCoveredMs: Long = 0,
+    val genrePendingMs: Long = 0,
     val wave: WaveStats = WaveStats(),
 ) {
     val isEmpty: Boolean get() = totalPlayedMs <= 0L && plays == 0

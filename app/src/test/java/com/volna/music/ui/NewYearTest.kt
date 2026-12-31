@@ -1,6 +1,7 @@
 package com.volna.music.ui
 
 import com.volna.music.domain.AppSettings
+import com.volna.music.domain.GenreConsent
 import com.volna.music.domain.ThemeMode
 import com.volna.music.ui.season.LaunchPrompt
 import com.volna.music.ui.season.answerNewYear
@@ -27,7 +28,7 @@ class NewYearTest {
     private val feb1 = LocalDate.of(2027, 2, 1)
 
     private val fresh = AppSettings()
-    private val updated = AppSettings(onboardingDone = true, tourDone = true)
+    private val updated = AppSettings(onboardingDone = true, tourDone = true, genreConsent = GenreConsent.NO)
 
     @Test fun dates() {
         val prompt = listOf(nov30, dec1, dec31, jan1, jan14, jan15, jan31, feb1).map(::newYearPromptSeason)
@@ -56,13 +57,16 @@ class NewYearTest {
     }
 
     @Test fun promptsGoOneByOne() {
-        var s = updated
+        var s = updated.copy(genreConsent = GenreConsent.NOT_ASKED)
         val asked = mutableListOf<LaunchPrompt>()
         while (true) {
             val next = nextLaunchPrompt(s, dec31) ?: break
             assertFalse("вопрос повторился: ответ не меняет настройки", next in asked)
             asked += next
-            s = when (next) { LaunchPrompt.NewYear -> answerNewYear(s, false) }
+            s = when (next) {
+                LaunchPrompt.NewYear -> answerNewYear(s, false)
+                LaunchPrompt.Genres -> com.volna.music.ui.season.answerGenres(s, false)
+            }
         }
         assertEquals(LaunchPrompt.entries.toList(), asked)
     }

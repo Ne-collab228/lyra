@@ -1,0 +1,67 @@
+{
+ "resultCount": 9,
+ "results": [
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Кино",
+   "artistId": 621768190,
+   "primaryGenreName": "Rock"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Чёрное кино",
+   "artistId": 1201290548,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "пошли в кино",
+   "artistId": 1469635757,
+   "primaryGenreName": "Rock"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "узор от кино",
+   "artistId": 1578956570,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Кино Фильм",
+   "artistId": 1867761279
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Кино после полуночи",
+   "artistId": 1567866531,
+   "primaryGenreName": "Rock"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "узор от кино",
+   "artistId": 1717605312,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Пост Кино на основе стихов Виктора Цоя",
+   "artistId": 6773995185,
+   "primaryGenreName": "Rock"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "ПЛОХОЕ КИНО",
+   "artistId": 1799228814,
+   "primaryGenreName": "Rock"
+  }
+ ]
+}

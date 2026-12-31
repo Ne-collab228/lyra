@@ -21,6 +21,7 @@ class StatsRepository @Inject constructor(
     private val dao: StatsDao,
     private val recorder: StatsRecorder,
     @ApplicationContext private val context: Context,
+    private val genres: GenreService,
 ) {
     init { cleanExports() }
 
@@ -29,7 +30,8 @@ class StatsRepository @Inject constructor(
         combine(
             dao.observeListens(period.fromMs(zone), period.toMs(zone)),
             dao.observeWaveEvents(period.fromMs(zone), period.toMs(zone)),
-        ) { l, e -> StatsAggregator.aggregate(period, l.map { it.toRecord() }, e.map { it.toRecord() }, zone, today()) }
+            genres.lookup,
+        ) { l, e, g -> StatsAggregator.aggregate(period, l.map { it.toRecord() }, e.map { it.toRecord() }, zone, today(), genres = g) }
             .flowOn(Dispatchers.Default)
 
     /** Время первого прослушивания (для выбора месяца/года); null — данных нет. */
@@ -37,7 +39,11 @@ class StatsRepository @Inject constructor(
 
     val hasData: Flow<Boolean> = dao.observeCount().map { it > 0 }.distinctUntilChanged()
 
-    suspend fun reset() = recorder.reset()
+    suspend fun reset() {
+        recorder.reset()
+        // в кэше жанров — имена слушанных артистов
+        genres.forget()
+    }
 
     /** Пишет выгрузку во временный файл (cache/exports) и возвращает его. */
     suspend fun export(format: StatsExportFormat): File = withContext(Dispatchers.IO) {

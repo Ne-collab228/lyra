@@ -1,0 +1,75 @@
+{
+ "resultCount": 10,
+ "results": [
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1116295799,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1175160995,
+   "primaryGenreName": "New Age"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1408882614,
+   "primaryGenreName": "Latin Urban"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi & Эндшпиль",
+   "artistId": 1408882613,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1463137815,
+   "primaryGenreName": "House"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1185317482,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1458794374,
+   "primaryGenreName": "Hip-Hop/Rap"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1175160997,
+   "primaryGenreName": "Alternative"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 1667318005,
+   "primaryGenreName": "Alternative"
+  },
+  {
+   "wrapperType": "artist",
+   "artistType": "Artist",
+   "artistName": "Miyagi",
+   "artistId": 194799959,
+   "primaryGenreName": "Electronic"
+  }
+ ]
+}

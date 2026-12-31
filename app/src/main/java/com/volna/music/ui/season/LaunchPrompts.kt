@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,6 +88,26 @@ class SeasonViewModel @Inject constructor(private val repo: SettingsRepository) 
         viewModelScope.launch { runCatching { repo.update { newYearAutoOff(it, SeasonClock.today()) ?: it } } }
     }
 
+    /** Счётчик показов вопроса о жанрах, каким он был до этого запуска: сам показ не убирает вопрос с экрана. */
+    var genreAsksBefore by mutableStateOf<Int?>(null)
+        private set
+
+    /** Вопрос о жанрах закрыли без ответа: в этот раз больше не спрашиваем. */
+    var genresDismissed by mutableStateOf(false)
+        private set
+
+    fun genresShown() {
+        if (genreAsksBefore != null) return
+        genreAsksBefore = repo.settings.value.genreAsks
+        viewModelScope.launch { runCatching { repo.update { it.copy(genreAsks = it.genreAsks + 1) } } }
+    }
+
+    fun dismissGenres() { genresDismissed = true }
+
+    fun answerGenres(enable: Boolean) {
+        viewModelScope.launch { runCatching { repo.update { answerGenres(it, enable) } } }
+    }
+
     fun answerNewYear(enable: Boolean) {
         viewModelScope.launch { runCatching { repo.update { answerNewYear(it, enable) } } }
     }
@@ -107,13 +128,17 @@ fun LaunchPrompts(busy: Boolean, deferred: Boolean = false, vm: SeasonViewModel 
             delay(3_600_000)
         }
     }
-    val prompt = nextLaunchPrompt(settings, today, deferred).takeUnless { busy }
+    val seen = settings.copy(genreAsks = vm.genreAsksBefore ?: settings.genreAsks)
+    val prompt = nextLaunchPrompt(seen, today, deferred)
+        .takeUnless { busy || (it == LaunchPrompt.Genres && vm.genresDismissed) }
+    LaunchedEffect(prompt) { if (prompt == LaunchPrompt.Genres) vm.genresShown() }
     DisposableEffect(prompt != null) {
         LaunchPromptState.visible = prompt != null
         onDispose { LaunchPromptState.visible = false }
     }
     when (prompt) {
         LaunchPrompt.NewYear -> NewYearPrompt(settings.theme, vm::answerNewYear)
+        LaunchPrompt.Genres -> GenrePrompt(vm::answerGenres, vm::dismissGenres)
         null -> {}
     }
 }
@@ -163,6 +188,60 @@ fun NewYearPrompt(theme: ThemeMode, onAnswer: (Boolean) -> Unit, modifier: Modif
                     // одинаковые кнопки: ни один ответ не навязывается
                     Choice("Не сейчас", Modifier.weight(1f)) { onAnswer(false) }
                     Choice("Включить", Modifier.weight(1f)) { onAnswer(true) }
+                }
+            }
+        }
+    }
+}
+
+/** Пояснение одно для вопроса при входе и настроек. */
+const val GENRE_NOTE = "Жанры берутся из каталога Apple (iTunes Search). Туда уходят только имена артистов, которых вы слушаете; Apple увидит и ваш IP-адрес."
+
+/** Согласие на жанры: в стиле знакомства, две равные кнопки, ничего не выбрано. Закрытие — не согласие. */
+@Composable
+fun GenrePrompt(onAnswer: (Boolean) -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    BackHandler { onDismiss() }
+    val light = !MaterialTheme.volna.isDark
+    Surface(
+        modifier.fillMaxSize().semantics { paneTitle = "Жанры в статистике" }.pointerInput(Unit) {},
+        color = MaterialTheme.colorScheme.background,
+    ) {
+        AuraBackground(
+            BrandAura, Modifier.fillMaxSize(), intensity = if (light) 0.25f else 1f,
+            base = if (light) MaterialTheme.colorScheme.background else null,
+        ) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val minHeight = maxHeight
+                    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+                        Column(
+                            Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = minHeight).padding(horizontal = 24.dp, vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                        ) {
+                            Box(Modifier.size(96.dp).clip(CircleShape).background(brandBrush()), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Insights, null, Modifier.size(48.dp), tint = Color(0xFF06141A))
+                            }
+                            Spacer(Modifier.height(28.dp))
+                            Text(
+                                "Жанры в статистике", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold),
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Lyra может показывать в статистике, какие жанры вы слушаете. $GENRE_NOTE\n\n" +
+                                    "Аккаунт, почта и история прослушиваний не отправляются. Передумать можно в настройках.",
+                                textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Choice("Не нужно", Modifier.weight(1f)) { onAnswer(false) }
+                    Choice("Определять жанры", Modifier.weight(1f)) { onAnswer(true) }
                 }
             }
         }

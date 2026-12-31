@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.settings
 
+import com.volna.music.domain.GenreConsent
 import com.volna.music.ui.components.faintLine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -185,6 +186,13 @@ fun SettingsContent(
                 if (com.volna.music.ui.season.newYearSwitchVisible(s, com.volna.music.ui.season.SeasonClock.today())) {
                     RowDivider()
                     SwitchRow("Новогоднее оформление", "Праздничные цвета, снег и гирлянда поверх темы", s.newYear) { onUpdate { a -> a.copy(newYear = it) } }
+                }
+            }
+        }
+        item {
+            SettingsGroup("Статистика") {
+                SwitchRow("Определять жанры", com.volna.music.ui.season.GENRE_NOTE, s.genreConsent == GenreConsent.YES) {
+                    onUpdate { a -> com.volna.music.ui.season.answerGenres(a, it) }
                 }
             }
         }

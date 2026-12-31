@@ -140,6 +140,11 @@ fun DesktopSettingsScreen() {
                     remote = v; prefs.minecraftRemote = v; container.remote.setEnabled(v)
                 }
             }
+            Group("Статистика") {
+                Switch2("Определять жанры", com.volna.music.ui.season.GENRE_NOTE, s.genreConsent == com.volna.music.domain.GenreConsent.YES) { v ->
+                    vm.update { com.volna.music.ui.season.answerGenres(it, v) }
+                }
+            }
             Group("Внешний вид") {
                 Row2("Тема", s.theme.label) { OutlinedButton(onClick = { dialog = "theme" }) { Text("Изменить") } }
                 if (com.volna.music.ui.season.newYearSwitchVisible(s, com.volna.music.ui.season.SeasonClock.today())) {
