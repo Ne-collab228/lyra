@@ -169,6 +169,7 @@ fun SearchContent(
 fun SearchField(
     value: String, onValue: (String) -> Unit, onSubmit: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
+    placeholder: String = "Треки, артисты, ссылка YouTube",
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -178,7 +179,7 @@ fun SearchField(
         Icon(Icons.Rounded.Search, null, tint = colors.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text("Треки, артисты, ссылка YouTube", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1)
+            if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1)
             BasicTextField(
                 value = value, onValueChange = onValue, singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),

@@ -4,10 +4,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -128,6 +134,47 @@ class ArtistPagesTest {
         }
         rule.onNodeWithText("3 трека. Загружено 200 выпусков из 1270").assertIsDisplayed()
         rule.onNodeWithText("Список неполный", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Загрузить ещё").performClick()
+        assertTrue(more)
+    }
+
+    @Test fun searchShowsOnlyMatchesAndSaysThatTheListIsPartial() {
+        var played: String? = null
+        var query by mutableStateOf("")
+        val target = DemoData.tracks[3]
+        show {
+            ArtistTracksContent(
+                ui = ArtistTracksUi("Артист", DemoData.tracks, loadedReleases = 14, totalReleases = 60, listing = false),
+                currentVideoId = null, isPlaying = false, downloads = emptyMap(),
+                onBack = {}, onSort = {}, onRetry = {}, onTrack = { played = it.videoId }, onPlayAll = {}, onShuffle = {}, onTrackMenu = {},
+                query = query, onQuery = { query = it },
+            )
+        }
+        rule.onNodeWithText("Название, альбом, гость").assertIsDisplayed()
+        query = "  ${target.title.uppercase()} "
+        rule.waitForIdle()
+        rule.onNodeWithText("Найдено:", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Список ещё неполный: загружено выпусков 14 из 60").assertIsDisplayed()
+        shot("artist-search-found")
+        rule.onAllNodesWithText(target.title, useUnmergedTree = true).onLast().performClick()
+        assertEquals(target.videoId, played)
+        rule.onNodeWithContentDescription("Очистить").performClick()
+        assertEquals("", query)
+    }
+
+    @Test fun nothingFoundOffersToLoadTheRest() {
+        var more = false
+        show {
+            ArtistTracksContent(
+                ui = ArtistTracksUi("Артист", DemoData.tracks.take(5), loadedReleases = 200, totalReleases = 1270, listing = false, finished = true),
+                currentVideoId = null, isPlaying = false, downloads = emptyMap(),
+                onBack = {}, onSort = {}, onRetry = {}, onTrack = {}, onPlayAll = {}, onShuffle = {}, onTrackMenu = {},
+                onLoadMore = { more = true }, query = "такого трека нет",
+            )
+        }
+        rule.onNodeWithText("Ничего не найдено").assertIsDisplayed()
+        rule.onNodeWithText("Список неполный: искали в 200 выпусках из 1270").assertIsDisplayed()
+        shot("artist-search-empty")
         rule.onNodeWithText("Загрузить ещё").performClick()
         assertTrue(more)
     }

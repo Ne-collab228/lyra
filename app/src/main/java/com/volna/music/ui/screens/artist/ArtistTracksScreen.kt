@@ -1,5 +1,6 @@
 package com.volna.music.ui.screens.artist
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,9 +41,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -53,6 +61,8 @@ import com.volna.music.domain.ArtistCatalogLoader
 import com.volna.music.domain.DownloadItem
 import com.volna.music.domain.MusicRepository
 import com.volna.music.domain.RELEASE_BATCH
+import com.volna.music.domain.TrackFilter
+import com.volna.music.domain.searchWords
 import com.volna.music.domain.TrackSort
 import com.volna.music.domain.model.Track
 import com.volna.music.domain.sortTracks
@@ -71,6 +81,7 @@ import com.volna.music.ui.components.pluralRu
 import com.volna.music.ui.components.tracksCountText
 import com.volna.music.ui.navigation.ActionsViewModel
 import com.volna.music.ui.navigation.LocalNavigator
+import com.volna.music.ui.screens.search.SearchField
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -131,6 +142,9 @@ class ArtistTracksViewModel @Inject constructor(
     private val music: MusicRepository,
     private val cache: ArtistCatalogCache,
 ) : ViewModel() {
+    /** Поиск по списку: живёт вместе с экраном, поэтому не теряется при переходе в альбом и обратно. */
+    var query by mutableStateOf("")
+
     private val artist = MutableStateFlow<String?>(null)
     private val sort = MutableStateFlow(TrackSort.NEWEST)
     private val _attempt = MutableStateFlow(0)
@@ -182,14 +196,23 @@ fun ArtistTracksScreen(
     val now by actions.now.collectAsStateWithLifecycle()
     val downloads by actions.downloads.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
+    // «Слушать», «Перемешать» и нажатие на трек играют то, что видно
+    val shown = rememberFiltered(ui.tracks, vm.query, ui.artistName)
     ArtistTracksContent(
         ui = ui, currentVideoId = now.videoId, isPlaying = now.isPlaying, downloads = downloads,
         onBack = nav.back, onSort = vm::setSort, onRetry = vm::retry, onLoadMore = vm::loadMore,
-        onTrack = { actions.play(it, ui.tracks) },
-        onPlayAll = { actions.playAll(ui.tracks) },
-        onShuffle = { actions.playAll(ui.tracks, shuffle = true) },
+        onTrack = { actions.play(it, shown) },
+        onPlayAll = { actions.playAll(shown) },
+        onShuffle = { actions.playAll(shown, shuffle = true) },
         onTrackMenu = actions::menu,
+        query = vm.query, onQuery = { vm.query = it }, shown = shown,
     )
+}
+
+@Composable
+internal fun rememberFiltered(tracks: List<Track>, query: String, artistName: String): List<Track> {
+    val filter = remember(tracks, artistName) { TrackFilter(tracks, artistName) }
+    return remember(filter, query) { filter.filter(query) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -208,11 +231,20 @@ fun ArtistTracksContent(
     onTrackMenu: (Track) -> Unit,
     modifier: Modifier = Modifier,
     onLoadMore: () -> Unit = {},
+    query: String = "",
+    onQuery: (String) -> Unit = {},
+    shown: List<Track> = rememberFiltered(ui.tracks, query, ui.artistName),
 ) {
+    val searching = searchWords(query).isNotEmpty()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val list = rememberLazyListState()
     val bottom = LocalChromeBottomPadding.current
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val wide = com.volna.music.ui.LocalWideRows.current
+
+    // Esc и «назад» сначала очищают поиск
+    BackHandler(enabled = query.isNotEmpty()) { onQuery(""); focus.clearFocus() }
 
     Column(modifier.fillMaxSize().padding(top = top)) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -225,11 +257,18 @@ fun ArtistTracksContent(
                 )
             }
         }
+        SearchField(
+            query, { onQuery(it); list.requestScrollToItem(0) },
+            onSubmit = { keyboard?.hide(); focus.clearFocus() },
+            onClear = { onQuery(""); list.requestScrollToItem(0) },
+            modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp),
+            placeholder = "Название, альбом, гость",
+        )
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
             item(key = "controls") {
                 val buttons: @Composable () -> Unit = {
                     Button(
-                        onClick = onPlayAll, enabled = ui.tracks.isNotEmpty(), modifier = Modifier.height(44.dp),
+                        onClick = onPlayAll, enabled = shown.isNotEmpty(), modifier = Modifier.height(44.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0A0C)),
                         border = com.volna.music.ui.components.whiteButtonBorder,
                         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -240,7 +279,7 @@ fun ArtistTracksContent(
                     }
                     Row(
                         Modifier.height(44.dp).glass(CircleShape, density = 0.45f)
-                            .clickable(enabled = ui.tracks.isNotEmpty(), onClick = onShuffle).padding(horizontal = 18.dp),
+                            .clickable(enabled = shown.isNotEmpty(), onClick = onShuffle).padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Rounded.Shuffle, null, Modifier.size(20.dp), tint = glassContentColor)
@@ -272,9 +311,9 @@ fun ArtistTracksContent(
                     ) { items(TrackSort.entries) { chip(it) } }
                 }
             }
-            item(key = "status") { LoadStatus(ui, onLoadMore) }
-            if (wide && ui.tracks.isNotEmpty()) item(key = "cols") { TrackTableHeader(numbered = false) }
-            items(ui.tracks, key = { it.videoId }) { t ->
+            item(key = "status") { if (searching) SearchStatus(ui, shown.size, onLoadMore) else LoadStatus(ui, onLoadMore) }
+            if (wide && shown.isNotEmpty()) item(key = "cols") { TrackTableHeader(numbered = false) }
+            items(shown, key = { it.videoId }) { t ->
                 val d = downloads[t.videoId]
                 TrackRow(
                     t, onClick = { onTrack(t) }, onMore = { onTrackMenu(t) },
@@ -282,14 +321,15 @@ fun ArtistTracksContent(
                     downloadStatus = d?.status, downloadProgress = d?.progress ?: 0f,
                 )
             }
-            if (ui.tracks.isEmpty()) item(key = "empty") {
+            if (searching && shown.isEmpty()) item(key = "nothing") { NothingFound(ui, query, onRetry, onLoadMore) }
+            else if (ui.tracks.isEmpty()) item(key = "empty") {
                 when {
                     !ui.finished -> ListSkeleton(6)
                     ui.failedReleases > 0 || ui.listFailed || ui.songsFailed -> ErrorState("Не удалось загрузить треки", onRetry)
                     else -> EmptyState(Icons.Rounded.MusicNote, "Здесь пока нет треков")
                 }
             }
-            if (ui.tracks.isNotEmpty() && (ui.failedReleases > 0 || ui.listFailed || ui.songsFailed)) item(key = "errors") {
+            if (shown.isNotEmpty() && (ui.failedReleases > 0 || ui.listFailed || ui.songsFailed)) item(key = "errors") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                     val color = MaterialTheme.colorScheme.onSurfaceVariant
                     if (ui.failedReleases > 0) Text("Не удалось загрузить ${releasesText(ui.failedReleases)}", color = color)
@@ -322,11 +362,48 @@ private fun LoadStatus(ui: ArtistTracksUi, onLoadMore: () -> Unit) {
             )
         }
         if (ui.canLoadMore) TextButton(onClick = onLoadMore, contentPadding = PaddingValues(0.dp)) { Text("Загрузить ещё") }
-        if (!ui.finished) {
-            val m = Modifier.fillMaxWidth().padding(top = 8.dp).height(3.dp).background(Color.Transparent)
-            if (ui.listing || ui.targetReleases == 0) LinearProgressIndicator(m)
-            else LinearProgressIndicator({ ui.loadedReleases.toFloat() / ui.targetReleases }, m)
+        LoadProgress(ui)
+    }
+}
+
+@Composable
+private fun LoadProgress(ui: ArtistTracksUi) {
+    if (ui.finished) return
+    val m = Modifier.fillMaxWidth().padding(top = 8.dp).height(3.dp).background(Color.Transparent)
+    if (ui.listing || ui.targetReleases == 0) LinearProgressIndicator(m)
+    else LinearProgressIndicator({ ui.loadedReleases.toFloat() / ui.targetReleases }, m)
+}
+
+/** Что известно о неполноте списка, по которому идёт поиск; null — загружено всё. */
+internal fun searchIncomplete(ui: ArtistTracksUi): String? = when {
+    !ui.incomplete -> null
+    ui.listing && !ui.finished -> "Список ещё неполный: ищем выпуски"
+    ui.totalReleases == 0 -> "Список неполный: выпуски не загрузились"
+    ui.finished -> "Список неполный: искали в ${ui.loadedReleases} выпусках из ${ui.totalReleases}"
+    else -> "Список ещё неполный: загружено выпусков ${ui.loadedReleases} из ${ui.targetReleases}"
+}
+
+@Composable
+private fun SearchStatus(ui: ArtistTracksUi, found: Int, onLoadMore: () -> Unit) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+        if (found > 0) {
+            Text("Найдено: ${tracksCountText(found)}", style = MaterialTheme.typography.bodyMedium, color = color)
+            searchIncomplete(ui)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = color) }
+            if (ui.canLoadMore) TextButton(onClick = onLoadMore, contentPadding = PaddingValues(0.dp)) { Text("Загрузить ещё") }
         }
+        LoadProgress(ui)
+    }
+}
+
+@Composable
+private fun NothingFound(ui: ArtistTracksUi, query: String, onRetry: () -> Unit, onLoadMore: () -> Unit) {
+    val incomplete = searchIncomplete(ui)
+    when {
+        !ui.finished -> EmptyState(Icons.Rounded.SearchOff, "Пока не найдено", incomplete)
+        ui.canLoadMore -> EmptyState(Icons.Rounded.SearchOff, "Ничего не найдено", incomplete, actionLabel = "Загрузить ещё", onAction = onLoadMore)
+        incomplete != null -> EmptyState(Icons.Rounded.SearchOff, "Ничего не найдено", incomplete, actionLabel = "Повторить", onAction = onRetry)
+        else -> EmptyState(Icons.Rounded.SearchOff, "Ничего не найдено", "У артиста нет треков по запросу «${query.trim()}»")
     }
 }
 
