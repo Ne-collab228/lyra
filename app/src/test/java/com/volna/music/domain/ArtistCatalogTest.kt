@@ -69,6 +69,13 @@ class ArtistCatalogTest {
         assertEquals("песня другого выпуска клип не заменяет", listOf("clip"), other.map { it.track.videoId })
     }
 
+    @Test fun downloadedClipRowIsNotReplacedByTheSong() {
+        val clip = t("clip", "Песня", 180, album = "r0").copy(isVideo = true)
+        val list = listOf(DatedTrack(clip, 0.0, 0), DatedTrack(t("song", "Песня", 181, album = "r0"), 0.0, 1, fromSongs = true))
+        assertEquals(listOf("clip"), dedupeTracks(list, setOf("clip")).map { it.track.videoId })
+        assertEquals(listOf("song"), dedupeTracks(list, setOf("clip", "song")).map { it.track.videoId })
+    }
+
     @Test fun swappedSongShowsUpInTheShownList() = runTest {
         val cache = ArtistCatalogCache()
         val clip = t("clip", "Песня", 180, album = "r0").copy(isVideo = true)

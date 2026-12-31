@@ -118,7 +118,7 @@ private val oldestFirst = compareByDescending<DatedTrack> { it.age ?: -Double.MA
  * Убирает дубли: тот же videoId или тот же трек в другом выпуске (название без учёта регистра, артисты,
  * длительность ±2 с). Остаётся самый ранний. «Slowed», «Sped Up», «Remix» отличаются названием и не склеиваются.
  */
-fun dedupeTracks(tracks: List<DatedTrack>): List<DatedTrack> {
+fun dedupeTracks(tracks: List<DatedTrack>, downloaded: Set<String> = KeptDownloads.ids()): List<DatedTrack> {
     val ids = HashSet<String>()
     val seen = HashMap<Pair<String, Set<String>>, MutableList<DatedTrack>>()
     val out = ArrayList<DatedTrack>()
@@ -135,7 +135,8 @@ fun dedupeTracks(tracks: List<DatedTrack>): List<DatedTrack> {
             same += d
             out += d
         } else if (d.fromSongs && !original.fromSongs && original.track.isVideo && !d.track.isVideo &&
-            original.track.album?.id != null && original.track.album?.id == d.track.album?.id
+            original.track.album?.id != null && original.track.album?.id == d.track.album?.id &&
+            !keepsDownloadedClip(original.track.videoId, d.track.videoId, downloaded)
         ) {
             // в выпуске стоит клип, а в «Песнях» сама песня того же альбома: берём её без лишних запросов
             val song = original.copy(track = original.track.playingSong(d.track))

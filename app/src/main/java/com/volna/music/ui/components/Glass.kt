@@ -221,6 +221,8 @@ fun AuraBackground(
     base: Color? = null,
     /** Насколько фон уступает клипу под ним (см. [LocalClipReveal]): 1 — не рисуется совсем. */
     reveal: () -> Float = NoClipReveal,
+    /** false — фон целиком закрыт (клипом или раскрытым плеером): снег не считаем и не рисуем. */
+    snow: Boolean = true,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val volnaColors = LocalVolnaColors.current
@@ -269,7 +271,7 @@ fun AuraBackground(
         },
         content = {
             // снег — часть фона: всё содержимое (обложка, кнопки) рисуется поверх
-            if (festive) com.volna.music.ui.season.SeasonSnow(Modifier.matchParentSize(), clip = clipShown)
+            if (festive && snow) com.volna.music.ui.season.SeasonSnow(Modifier.matchParentSize(), clip = clipShown)
             content()
         },
     )

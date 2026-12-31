@@ -218,6 +218,7 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
 
     val motion = LocalMotionEnabled.current
     val expanded by remember { derivedStateOf { expansion.value > 0.001f } }
+    val coveredByPlayer by remember { derivedStateOf { expansion.value >= 0.999f } }
     fun expand(velocity: Float = 0f) {
         scope.launch { if (motion) expansion.animateTo(1f, Motion.playerOpen(), velocity) else expansion.snapTo(1f) }
     }
@@ -279,8 +280,8 @@ fun AppScaffold(vm: RootViewModel, showOnboarding: Boolean) {
             // Источник для размытия под стеклом навигации и мини-плеера: фон + контент экрана.
             // Стекло внутри самого контента слой не читает (иначе слой рисовался бы сам в себя).
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = screensAlpha(clip.value(), expansion.value) }.backdropSource(backdrop)) {
-                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize(), reveal = clip.value)
-                if (!isDark) com.volna.music.ui.season.SeasonSnow()
+                if (isDark) AuraBackground(auraColors, Modifier.fillMaxSize(), reveal = clip.value, snow = !coveredByPlayer)
+                if (!isDark && !coveredByPlayer) com.volna.music.ui.season.SeasonSnow()
                 NavContent(nav, Modifier.fillMaxSize())
                 if (chromeVisible) BottomChromeScrim(bottomPadding)
             }

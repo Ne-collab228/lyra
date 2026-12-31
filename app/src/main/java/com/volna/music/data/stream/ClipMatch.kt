@@ -45,12 +45,14 @@ object ClipTypes {
 /**
  * Найденный клип: какое видео брать и как его время соотносится со временем трека ([loose] — только примерно).
  * [otherVersion] — в названии другая пометка версии: годится, только если звук уверенно совпал.
+ * [plain] — клип той же длины, вместо которого играет песня: без совпадения звука идёт как пара без карты времени.
  */
 data class ClipCandidate(
     val videoId: String,
     val segments: List<ClipSegment> = emptyList(),
     val loose: Boolean = false,
     val otherVersion: Boolean = false,
+    val plain: Boolean = false,
 )
 
 /** Что известно о треке из ответа `next`: его тип и официальная пара (приходит не всем, гостю обычно нет). */

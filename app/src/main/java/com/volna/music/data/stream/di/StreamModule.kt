@@ -92,8 +92,10 @@ object StreamModule {
     @Provides @Singleton
     fun clips(
         http: OkHttpClient, json: Json, auth: AuthRepository, config: InnertubeConfig,
-        api: PlayerApi, js: JsPlayer, streams: StreamResolverImpl,
-    ): ClipResolver = createClipResolver(innerTubeClient(http), json, auth, config, api, js, streams, MediaCodecPcmDecoder())
+        api: PlayerApi, js: JsPlayer, streams: StreamResolverImpl, network: com.volna.music.domain.NetworkMonitor,
+    ): ClipResolver = createClipResolver(
+        innerTubeClient(http), json, auth, config, api, js, streams, MediaCodecPcmDecoder(), metered = { !network.isWifi.value },
+    )
 
     @Provides @Singleton
     fun resolverExtras(impl: StreamResolverImpl): StreamResolverExtras = impl

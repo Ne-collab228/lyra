@@ -77,6 +77,10 @@ class DownloadRepositoryImpl @Inject constructor(
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     init {
+        // скачанные строки-клипы альбомы не подменяют песнями
+        com.volna.music.domain.KeptDownloads.ids = {
+            downloads.value.filter { it.status != DownloadStatus.FAILED }.mapTo(HashSet()) { it.track.videoId }
+        }
         scope.launch(Dispatchers.IO) { reconcile() }
         // Автоскачивание лайкнутых.
         scope.launch {

@@ -12,6 +12,7 @@ import com.volna.music.domain.AuthState
 import com.volna.music.domain.ClipCheck
 import com.volna.music.domain.ClipResolver
 import com.volna.music.domain.ClipStream
+import com.volna.music.domain.ReplacedClips
 import com.volna.music.domain.model.SearchFilter
 import com.volna.music.domain.model.Track
 import com.volna.music.player.source.HttpStatusException
@@ -117,6 +118,8 @@ class ClipResolverImpl(
     private val aligner: ClipAligner? = null,
     /** Уже полученная ссылка на звук песни (та, по которой она играет); null — придётся спросить плеер. */
     private val songAudio: (videoId: String) -> RangeSource? = { null },
+    /** Лимитная сеть (телефон): сверка качает лишние мегабайты, её пропускаем. */
+    private val metered: () -> Boolean = { false },
 ) : ClipResolver {
 
     private class Entry(
@@ -271,9 +274,17 @@ class ClipResolverImpl(
         val stream = e.stream!!
         val source = e.source!!
         if (!stream.loose) return stream
-        val found = trusted(source, memo(trackId, stream.clipVideoId))
-        return if (found != null) synced(stream, found) else stream.copy(needsCheck = source.otherVersion || e.other != null)
+        val known = memo(trackId, stream.clipVideoId)
+        val found = trusted(source, known)
+        return when {
+            found != null -> synced(stream, found)
+            source.plain && known != null -> unshifted(stream) // уже сверяли: другая запись
+            else -> stream.copy(needsCheck = source.otherVersion || e.other != null)
+        }
     }
+
+    /** Как официальная пара без карты времени: позиция клипа — это позиция трека. */
+    private fun unshifted(stream: ClipStream) = stream.copy(loose = false, needsCheck = false)
 
     override suspend fun align(track: Track, stream: ClipStream): ClipCheck {
         if (!stream.loose) return ClipCheck.Show(stream)
@@ -287,6 +298,7 @@ class ClipResolverImpl(
             // звук найденного клипа точно другой — может, совпадёт клип с другой пометкой версии
             if (own != null) e?.other?.let { useOther(track, it) }?.let { return@withLock ClipCheck.Show(it) }
             val note = if (own == null) NOT_COMPARED else DIFFERENT
+            if (source?.plain == true) return@withLock ClipCheck.Show(unshifted(stream), note)
             // чужая пометка без подтверждения не показывается; свой клип остаётся фоном
             if (source?.otherVersion == true) ClipCheck.Hide(note) else ClipCheck.Show(stream.copy(needsCheck = false), note)
         }
@@ -298,6 +310,7 @@ class ClipResolverImpl(
         val known = memo(id, other.videoId)
         // уже сравнивали и не совпал — плеер не спрашиваем
         if (known != null && trusted(other, known) == null) return null
+        if (known == null && metered()) return null
         val ok = try {
             withTimeout(timeoutMs) { resolve(Budget(), track, other) }
         } catch (e: TimeoutCancellationException) {
@@ -316,6 +329,7 @@ class ClipResolverImpl(
     private suspend fun compare(trackId: String, clipVideoId: String, sound: Sound?): Compared? {
         memo(trackId, clipVideoId)?.let { return it }
         val aligner = aligner ?: return null
+        if (metered()) return null // не запоминаем: по Wi-Fi сверим
         val key = alignKey(trackId, clipVideoId)
         // дважды не вышло (сеть, формат) — больше не качаем
         if (sound == null || sound.videoId != clipVideoId || (alignFailures[key] ?: 0) >= ALIGN_TRIES || paused()) return null
@@ -371,6 +385,17 @@ class ClipResolverImpl(
             val self = ClipCandidate(id)
             resolve(budget, track, self)?.let { return remember(id, self, it, logged) }
         } else {
+            // песня играет вместо клипа из выпуска: он известен, спрашивать next и искать незачем.
+            // Сдвинут ли он, решит сверка звука
+            ReplacedClips.clipOf(id)?.let { clipId ->
+                val c = ClipCandidate(clipId, loose = true)
+                resolve(budget, track, c)?.let { ok ->
+                    val song = track.durationMs
+                    val clip = ok.stream.durationMs
+                    val same = song != null && clip != null && abs(song - clip) <= ClipTypes.DURATION_TOLERANCE_MS
+                    return remember(id, c.copy(plain = same), ok, logged)
+                }
+            }
             val info = ClipPairs.parse(catalogCall { catalog.watch(id) }, id)
             // в выдаче и на полках длительность бывает не указана — берём из ответа next
             val timed = if (track.durationMs != null) track else track.copy(durationMs = info.selfDurationMs)
@@ -393,7 +418,7 @@ class ClipResolverImpl(
             val approximate = listOfNotNull(info.pair?.takeIf { it.loose }) +
                 ClipSearch.pickLoose(timed, hits).take(LOOSE_TRIES).map { ClipCandidate(it.videoId, loose = true) }
             // другая пометка версии: только если есть чем проверить звук; одна попытка
-            val other = if (aligner == null) null else ClipSearch.pickOtherVersion(timed, hits).firstOrNull()
+            val other = if (aligner == null || metered()) null else ClipSearch.pickOtherVersion(timed, hits).firstOrNull()
                 ?.let { ClipCandidate(it.videoId, loose = true, otherVersion = true) }
             for (c in approximate.distinctBy { it.videoId }) resolve(budget, timed, c)?.let { return remember(id, c, it, logged, other) }
             if (other != null) resolve(budget, timed, other)?.let { return remember(id, other, it, logged) }
@@ -634,6 +659,8 @@ fun createClipResolver(
     streams: StreamResolverImpl?,
     /** null — по звуку не сравниваем. */
     decoder: PcmDecoder? = null,
+    /** На лимитной сети по звуку не сверяем. На Windows клипы там и так выключены. */
+    metered: () -> Boolean = { false },
 ): ClipResolver = ClipResolverImpl(
     // свои клиенты без повторов: на 429 запрос не повторяется
     catalog = config.copy(maxAttempts = 1).let { once ->
@@ -653,4 +680,5 @@ fun createClipResolver(
     awaitAudio = { id -> streams?.let { ClipResolverImpl.awaitAudio(it, id) } },
     aligner = decoder?.let { SoundClipAligner(http, it) },
     songAudio = { id -> streams?.cachedInfo(id)?.let { RangeSource(it.url, it.requestHeaders, it.contentLength, expiresAtMs = it.expiresAtMs) } },
+    metered = metered,
 )

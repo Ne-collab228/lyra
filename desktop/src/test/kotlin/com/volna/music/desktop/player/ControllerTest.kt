@@ -409,6 +409,22 @@ class ControllerTest {
         wait("play song-b") { engine.plays.any { it.id == "song-b" } }
     }
 
+    @Test fun previousTrackStopsWhileTheSongOfAClipIsBeingAsked() {
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        songs = { t -> if (t.isVideo) { answer.await(); t.copy(videoId = "song-" + t.videoId, isVideo = false) } else t }
+        engine.ticking = true
+        val c = make()
+        c.playQueue(queue("x"), 0, QueueSource.Other)
+        playing(c)
+        val stops = engine.stops.get()
+        c.playQueue(listOf(clip("a")), 0, QueueSource.Other)
+        wait("прежний трек остановлен") { engine.stops.get() > stops }
+        wait("новый грузится") { c.state.value.let { it.current?.videoId == "a" && it.isBuffering && it.positionMs == 0L } }
+        answer.complete(Unit)
+        wait("play song-a") { engine.plays.any { it.id == "song-a" } }
+        assertTrue("клип не открывался", engine.plays.none { it.id == "a" })
+    }
+
     @Test fun longerStreamReplacesTheDurationFromMetadata() {
         resolver.length = { 329_000 }
         engine.durationMs = 329_000

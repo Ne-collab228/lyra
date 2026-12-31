@@ -179,6 +179,10 @@ class PlayerControllerImpl @Inject constructor(
     private val songAsked = HashSet<String>()
     /** Явный запуск клипа из выпуска, ждущий его песню. */
     private var songJob: Job? = null
+    /** videoId этого клипа, пока песня не узнана: он уже текущий и «грузится», поток не открыт. */
+    private var songWaiting: String? = null
+    /** Начать играть, когда песня узнается (нажатие «пауза» за это время отменяет). */
+    private var songAutoPlay = true
     private var swapJob: Job? = null
     private var tickerJob: Job? = null
     private var restoreJob: Job? = null
@@ -277,29 +281,57 @@ class PlayerControllerImpl @Inject constructor(
     override fun playQueue(tracks: List<Track>, startIndex: Int, source: QueueSource) = onMain {
         if (tracks.isEmpty()) return@onMain
         userTouched = true
-        songJob?.cancel()
+        dropSongWait()
         songAsked.clear() // запуск пользователем: про клипы можно спросить заново
         val at = startIndex.coerceIn(0, tracks.size - 1)
-        val start = tracks[at]
-        if (!needsSong(start)) {
+        if (!needsSong(tracks[at])) {
             replaceQueue(tracks, at, source, waveSettings = null)
             startPlayback()
             return@onMain
         }
-        // первым стоит клип из выпуска: сначала узнаём песню, чтобы не начинать с клипа
+        // первым стоит клип из выпуска: прежний трек замолкает сразу, новый уже показан и грузится, пока ищется песня
+        silence()
+        replaceQueue(tracks, at, source, waveSettings = null)
+        ensureService()
+        awaitSong(at)
+    }
+
+    /** Остановить играющее, не открывая ничего взамен (позиция для статистики сохраняется). */
+    private fun silence() {
+        crossfade.cancel("клип вместо песни")
+        player.pause()
+        player.stop()
+    }
+
+    private fun dropSongWait() {
+        songJob?.cancel()
+        songWaiting = null
+    }
+
+    /** Текущим стоит клип из выпуска, плеер молчит: узнать песню и начать с неё. */
+    private fun awaitSong(index: Int) {
+        val clip = tracks[index]
+        songWaiting = clip.videoId
+        songAutoPlay = true
         songJob = scope.launch {
-            val song = clipSongs.songFor(start)
-            songAsked += start.videoId
-            val list = if (song.videoId == start.videoId) tracks
-            else tracks.map { if (it.videoId == start.videoId) it.playingSong(song) else it }
-            replaceQueue(list, at, source, waveSettings = null)
-            startPlayback()
+            val song = clipSongs.songFor(clip)
+            songAsked += clip.videoId
+            songWaiting = null // до замены: переход на песню — не уход пользователя
+            val i = player.currentMediaItemIndex
+            if (song.videoId != clip.videoId && tracks.getOrNull(i)?.videoId == clip.videoId) {
+                val replaced = tracks[i].playingSong(song)
+                tracks[i] = replaced
+                player.replaceKeepingOrder(i, TrackMapper.toMediaItem(replaced))
+            }
+            if (songAutoPlay) startPlayback() else { player.prepare(); persist() }
+            publish()
         }
+        publish()
     }
 
     override fun playWave(seed: WaveSeed, settings: WaveSettings?) = onMain {
         userTouched = true
-        songJob?.cancel()
+        dropSongWait()
         waveStartJob?.cancel()
         nextJob?.cancel()
         waveLoading = true
@@ -329,6 +361,7 @@ class PlayerControllerImpl @Inject constructor(
         ensureService()
         val st = player.playbackState
         if (player.mediaItemCount == 0) return@onMain
+        if (songWaiting != null) { songAutoPlay = !songAutoPlay; return@onMain } // клип не открываем
         if (player.playWhenReady && st != Player.STATE_ENDED && st != Player.STATE_IDLE) {
             player.pause()
         } else {
@@ -357,13 +390,13 @@ class PlayerControllerImpl @Inject constructor(
         if (index !in tracks.indices) return@onMain
         userTouched = true
         errorMessage = null
-        songJob?.cancel()
-        val target = tracks[index]
-        if (index != player.currentMediaItemIndex && needsSong(target)) {
-            songJob = scope.launch {
-                val id = swapClip(target).videoId
-                QueueLogic.resolveIndex(tracks.map { it.videoId }, id, index)?.let { skipToIndex(it) }
-            }
+        if (songWaiting != null && index == player.currentMediaItemIndex) return@onMain
+        dropSongWait()
+        if (index != player.currentMediaItemIndex && needsSong(tracks[index])) {
+            crossfade.cancel("клип вместо песни")
+            leaving(LeaveKind.SKIPPED) { player.pause(); player.stop(); player.seekTo(index, 0) }
+            ensureService()
+            awaitSong(index)
             return@onMain
         }
         if (index == player.currentMediaItemIndex) leaving(LeaveKind.SKIPPED) { player.seekTo(index, 0) } // рестарт того же трека — не кроссфейд
@@ -481,7 +514,7 @@ class PlayerControllerImpl @Inject constructor(
     private fun replaceQueue(newTracks: List<Track>, startIndex: Int, newSource: QueueSource, waveSettings: WaveSettings?, keepFeeder: Boolean = false) {
         // Текущий трек покидается вручную: Skipped/Completed считаем ДО замены (позиция ещё актуальна).
         tracker.left(LeaveKind.SKIPPED, player.currentPosition, effectiveDuration())
-        songJob?.cancel()
+        dropSongWait()
         cancelCrossfade()
         nextJob?.cancel()
         extraWaveSkips = 0
@@ -620,6 +653,12 @@ class PlayerControllerImpl @Inject constructor(
     private fun skipForward(kind: LeaveKind, instant: Boolean = false) {
         if (tracks.isEmpty()) return
         errorMessage = null
+        // «следующий» раньше, чем узнали песню для стоящего следом клипа: так же, как нажатие на него
+        val upcoming = player.nextMediaItemIndex
+        if (!waveMode && !instant && upcoming != C.INDEX_UNSET && tracks.getOrNull(upcoming)?.let(::needsSong) == true) {
+            skipToIndex(upcoming)
+            return
+        }
         if (hasNextNow()) {
             if (instant) {
                 crossfade.cancel("быстрый пропуск")
@@ -752,6 +791,13 @@ class PlayerControllerImpl @Inject constructor(
             lastDurationMs = 0L
             crossfade.onForeignTransition() // новый трек не из кроссфейда: сбросить прогрев/громкость
             val t = currentTrack()
+            if (songWaiting != null && t?.videoId != songWaiting) {
+                // пользователь ушёл с ждущего клипа (вперёд, назад, убрал из очереди)
+                val play = songAutoPlay
+                dropSongWait()
+                player.prepare()
+                if (play) player.play()
+            }
             if (t != null && mediaItem != null) {
                 tracker.trackSelected(t, source)
                 if (player.isPlaying) tracker.playing()
@@ -875,7 +921,7 @@ class PlayerControllerImpl @Inject constructor(
         _state.value = PlayerState(
             current = current,
             isPlaying = player.playWhenReady && (st == Player.STATE_READY || st == Player.STATE_BUFFERING),
-            isBuffering = st == Player.STATE_BUFFERING || waveLoading,
+            isBuffering = st == Player.STATE_BUFFERING || waveLoading || songWaiting != null,
             positionMs = player.currentPosition.coerceAtLeast(0),
             bufferedMs = player.bufferedPosition.coerceAtLeast(0),
             durationMs = dur,

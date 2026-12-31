@@ -340,10 +340,11 @@ private fun Scaffold(vm: DesktopRootViewModel, showOnboarding: Boolean, onBareBo
         ) {
             Box(Modifier.fillMaxSize()) {
                 if (isDark) {
-                    AuraBackground(auraColors, Modifier.fillMaxSize())
+                    // под клипом и под раскрытым плеером (у него свой снег) снег не нужен
+                    AuraBackground(auraColors, Modifier.fillMaxSize(), snow = !playerOpen && !clips.surface.visible)
                     ClipBackdrop(clips.surface, ClipShadeMain, Modifier.fillMaxSize(), clean = { cleanAmount.value })
                 }
-                if (!isDark) com.volna.music.ui.season.SeasonSnow()
+                if (!isDark && !playerOpen) com.volna.music.ui.season.SeasonSnow()
                 run {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.weight(1f).fillMaxWidth()) {

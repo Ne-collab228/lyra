@@ -14,6 +14,7 @@ import com.volna.music.domain.WaveSeed
 import com.volna.music.domain.model.Album
 import com.volna.music.domain.model.displayNames
 import com.volna.music.domain.model.LikeStatus
+import com.volna.music.domain.model.Track
 import com.volna.music.ui.components.Load
 import com.volna.music.ui.components.OverflowAction
 import com.volna.music.ui.components.TracksDetailScreen
@@ -23,7 +24,9 @@ import com.volna.music.ui.components.tracksCountText
 import com.volna.music.ui.components.userMessage
 import com.volna.music.ui.navigation.ActionsViewModel
 import com.volna.music.ui.navigation.LocalNavigator
+import com.volna.music.util.runCatchingCancellable
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -37,13 +40,28 @@ class AlbumViewModel @Inject constructor(
     private val _state = MutableStateFlow<Load<Album>>(Load.Loading)
     val state: StateFlow<Load<Album>> = _state
     private var loadedId: String? = null
+    private var loading: Job? = null
 
     fun load(id: String, force: Boolean = false) {
         if (!force && loadedId == id && _state.value is Load.Ready) return
         loadedId = id
         _state.value = Load.Loading
+        loading?.cancel()
+        loading = viewModelScope.launch {
+            val album = runCatchingCancellable { music.album(id) }.getOrElse { _state.value = Load.Error(it.userMessage()); return@launch }
+            // альбом показываем сразу; песни вместо клипов — это второй запрос, строки подменятся, когда он придёт.
+            // Нажатый раньше клип всё равно заиграет песней: плеер спросит сам
+            _state.value = Load.Ready(album)
+            val tracks = runCatchingCancellable { music.withSongs(album).tracks }.getOrNull() ?: return@launch
+            (_state.value as? Load.Ready)?.data?.takeIf { it.id == album.id }?.let { _state.value = Load.Ready(it.copy(tracks = tracks)) }
+        }
+    }
+
+    /** «Скачать» до ответа о песнях ждёт его: иначе скачались бы клипы. */
+    fun whenSongs(action: (List<Track>) -> Unit) {
         viewModelScope.launch {
-            _state.value = runCatching { music.withSongs(music.album(id)) }.fold({ Load.Ready(it) }, { Load.Error(it.userMessage()) })
+            loading?.join()
+            (_state.value as? Load.Ready)?.data?.let { action(it.tracks) }
         }
     }
 
@@ -94,7 +112,7 @@ fun AlbumScreen(
         onBack = nav.back,
         onPlay = { t -> if (t == null) actions.playAll(tracks, source = source) else actions.play(t, tracks, source) },
         onShuffle = { actions.playAll(tracks, shuffle = true, source = source) },
-        onDownload = if (tracks.isEmpty() || !com.volna.music.ui.Features.downloads) null else ({ actions.download(tracks, album?.title ?: "") }),
+        onDownload = if (tracks.isEmpty() || !com.volna.music.ui.Features.downloads) null else ({ vm.whenSongs { actions.download(it, album?.title ?: "") } }),
         onTrackMenu = actions::menu,
         onRetry = { vm.load(id, force = true) },
         currentVideoId = now.videoId, isPlaying = now.isPlaying, downloads = downloads,
@@ -102,7 +120,7 @@ fun AlbumScreen(
             if (album != null) {
                 add(OverflowAction("Волна по альбому") { actions.playWave(WaveSeed.ByAlbum(album.id, album.title)) })
                 add(OverflowAction(if (album.isLiked) "Убрать из библиотеки" else "Добавить в библиотеку") { vm.toggleLibrary() })
-                if (com.volna.music.ui.Features.downloads) add(OverflowAction("Скачать альбом") { actions.download(tracks, album.title) })
+                if (com.volna.music.ui.Features.downloads) add(OverflowAction("Скачать альбом") { vm.whenSongs { actions.download(it, album.title) } })
                 add(OverflowAction("Поделиться") {
                     shareText(context, "${album.title} — ${album.artists.joinToString { it.name }}\nhttps://music.youtube.com/playlist?list=${album.playlistId ?: album.id}")
                 })

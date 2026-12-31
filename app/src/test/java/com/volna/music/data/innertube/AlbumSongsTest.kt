@@ -4,6 +4,8 @@ import com.volna.music.data.lyrics.LrcLib
 import com.volna.music.domain.AuthRepository
 import com.volna.music.domain.AuthState
 import com.volna.music.domain.CorrectedDurations
+import com.volna.music.domain.KeptDownloads
+import com.volna.music.domain.ReplacedClips
 import com.volna.music.domain.model.Account
 import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.Track
@@ -154,6 +156,32 @@ class AlbumSongsTest {
     @Test fun rows_without_clips_or_length_stay() {
         val rows = listOf(song("a", "Раз", 100), Track("c", "Два", isVideo = true))
         assertEquals(rows, songsInsteadOfClips(rows, listOf(song("s1", "Раз", 100), song("s2", "Два", 200))))
+    }
+
+    // ───────── скачанное и известный клип ─────────
+
+    @Test fun downloaded_clip_row_stays_until_the_song_is_downloaded_too() = runBlocking {
+        val repo = repo()
+        val raw = repo.album(albumId)
+        KeptDownloads.ids = { setOf(clipIds[2]) }
+        try {
+            val kept = repo.withSongs(raw).tracks
+            assertEquals(raw.tracks[2], kept[2])
+            assertEquals(songIds.toMutableList().also { it[2] = clipIds[2] }, kept.map { it.videoId })
+            assertEquals("плеер тоже берёт скачанный клип", raw.tracks[2], repo.songFor(raw.tracks[2]))
+
+            KeptDownloads.ids = { setOf(clipIds[2], songIds[2]) }
+            assertEquals(songIds, repo.withSongs(raw).tracks.map { it.videoId })
+        } finally {
+            KeptDownloads.ids = { emptySet() }
+        }
+    }
+
+    @Test fun replaced_clip_is_remembered_for_the_song() = runBlocking {
+        ReplacedClips.clear()
+        val repo = repo()
+        repo.withSongs(repo.album(albumId))
+        assertEquals(clipIds, songIds.map { ReplacedClips.clipOf(it) })
     }
 
     // ───────── «Все треки»: перед воспроизведением ─────────

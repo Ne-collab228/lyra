@@ -3,6 +3,7 @@ package com.volna.music.data.stream
 import com.volna.music.data.innertube.InnertubeHttpException
 import com.volna.music.domain.ClipCheck
 import com.volna.music.domain.ClipSegment
+import com.volna.music.domain.ReplacedClips
 import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.Track
 import com.volna.music.player.source.HttpStatusException
@@ -34,6 +35,7 @@ import java.io.IOException
 class ClipResolverImplTest {
     private var now = 1_000_000L
     private var logged = false
+    private var metered = false
     private val calls = mutableListOf<String>()
     private var watches = 0
     private var searches = 0
@@ -98,6 +100,7 @@ class ClipResolverImplTest {
         timeoutMs = timeoutMs,
         aligner = aligner,
         songAudio = { songAudio(it) },
+        metered = { metered },
     )
 
     private fun track(id: String = "song", video: Boolean = false) =
@@ -524,6 +527,56 @@ class ClipResolverImplTest {
 
     private fun aligning(result: () -> ClipAlignment?) {
         aligner = ClipAligner { song, clip -> aligned += song.url to clip.url; result() }
+    }
+
+    /** Песня [id] играет вместо известного клипа «omv» длиной [clipMs]. */
+    private fun replaced(id: String, clipMs: Long): Track {
+        ReplacedClips.note(id, "omv")
+        players = { _, _ -> ok(video(), sound(249, 50_000), durationMs = clipMs) }
+        return track(id)
+    }
+
+    @Test fun replacedClipIsTakenWithoutNextAndSearchAndShiftedBySound() = runTest {
+        val song = replaced("replaced-shift", 200_000)
+        aligning { found(8_000) }
+        val r = resolver()
+        val s = r.clip(song)!!
+        assertEquals("omv", s.clipVideoId)
+        assertEquals(8_000L, r.align(song, s).shown().clipPositionMs(0))
+        assertEquals(0, watches)
+        assertEquals(0, searches)
+    }
+
+    @Test fun replacedClipOfTheSameLengthButAnotherRecordingGoesAsAPairWithoutAMap() = runTest {
+        val song = replaced("replaced-other", 201_000)
+        aligning { null }
+        val r = resolver()
+        val shown = r.align(song, r.clip(song)!!).shown()
+        assertFalse(shown.loose || shown.needsCheck || shown.audioSync)
+        assertEquals(60_000L, shown.clipPositionMs(60_000))
+        assertNull("после конца клипа по кругу не идёт", shown.clipPositionMs(201_000))
+        assertEquals("из памяти — так же", shown, r.clip(song))
+    }
+
+    @Test fun replacedClipOfAnotherLengthStaysABackground() = runTest {
+        val song = replaced("replaced-long", 262_000)
+        aligning { null }
+        val r = resolver()
+        assertTrue(r.align(song, r.clip(song)!!).shown().loose)
+    }
+
+    @Test fun onMeteredNetworkSoundIsNotCompared() = runTest {
+        looseClip()
+        aligning { found(8_000) }
+        metered = true
+        val r = resolver()
+        val s = r.clip(track())!!
+        assertTrue(r.align(track(), s).shown().loose)
+        assertTrue(aligned.isEmpty())
+        // по Wi-Fi сверяется: отказ на лимитной сети не запоминается
+        metered = false
+        assertTrue(r.align(track(), s).shown().audioSync)
+        assertEquals(1, aligned.size)
     }
 
     @Test fun looseClipIsAlignedByItsLightestOpusAndRemembered() = runTest {

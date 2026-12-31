@@ -365,9 +365,18 @@ fun LyricsSheetContent(
     val overClip = LocalLyricsOverClip.current
     run {
         Column(modifier.fillMaxHeight(0.92f).navigationBarsPadding()) {
-            Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-                ScrollingText(ui.track?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold).overClip(), color = MaterialTheme.volna.onMedia)
-                Text(ui.track?.artistsText ?: "", style = MaterialTheme.typography.bodyMedium.overClip(), color = if (overClip) MaterialTheme.volna.onMedia else MaterialTheme.volna.onMediaVariant, maxLines = 1)
+            // поверх клипа часть отступа шапки отдана названию: его тени нужно место внутри бегущей строки
+            val room = if (overClip) 8.dp else 0.dp
+            Column(Modifier.padding(horizontal = 24.dp - room, vertical = if (overClip) 0.dp else 4.dp)) {
+                ScrollingText(
+                    ui.track?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold).overClip(),
+                    color = MaterialTheme.volna.onMedia, bleed = PaddingValues(horizontal = room, vertical = room / 2),
+                )
+                Text(
+                    ui.track?.artistsText ?: "", style = MaterialTheme.typography.bodyMedium.overClip(), maxLines = 1,
+                    color = if (overClip) MaterialTheme.volna.onMedia else MaterialTheme.volna.onMediaVariant,
+                    modifier = Modifier.padding(start = room, end = room, bottom = room / 2),
+                )
             }
             // загрузка, «текста нет» и ошибка поверх видео: тёмное пятно без краёв под значком и подписями
             val message = overClip && !(lyrics is LyricsUi.Ready && lyrics.videoId.let { it == null || it == ui.track?.videoId })

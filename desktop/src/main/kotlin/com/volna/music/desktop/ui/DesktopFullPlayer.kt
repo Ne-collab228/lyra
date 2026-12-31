@@ -145,7 +145,8 @@ private fun DarkFullPlayer(
 
     val palette = rememberCoverPalette(track?.thumbnailUrl, track?.title ?: "lyra")
     val auraColors = listOf(palette.dominant.aura(), palette.vibrant.aura(), palette.dominant.aura(0.26f, 0.5f))
-    AuraBackground(auraColors, soft = true, modifier = Modifier.fillMaxSize()) {
+    // под клипом снега не видно
+    AuraBackground(auraColors, soft = true, modifier = Modifier.fillMaxSize(), snow = !container.clips.surface.visible) {
       ClipBackdrop(container.clips.surface, ClipShadePlayer, Modifier.fillMaxSize(), clean = { cleanAmount.value }, fit = true)
       androidx.compose.runtime.CompositionLocalProvider(com.volna.music.ui.screens.player.LocalQueueStyle provides com.volna.music.ui.screens.player.QueueStyle(androidx.compose.ui.graphics.Color.Transparent, true)) {
         // погасшее содержимое не остаётся в композиции: его не нажать и фокус на нём не стоит

@@ -418,6 +418,13 @@ class DesktopPlayerController(
         if (!retry || tracker.currentTrack?.videoId != chosen.videoId) tracker.trackSelected(chosen, source)
         likeResolver?.ensure(chosen.videoId)
         publish()
+        // клип из выпуска: ждём песню, и прежний трек не должен всё это время играть как ни в чём не бывало
+        var fade = fadeMs
+        if (!retry && startMs == 0L && chosen.isVideo && chosen.album != null && chosen.videoId != engineId && engineId != null) {
+            engine.stop()
+            engineId = null
+            fade = 0
+        }
         val clickAt = System.nanoTime()
         startTrace = StartTrace(chosen.videoId, clickAt)
         startJob = scope.launch {
@@ -431,7 +438,7 @@ class DesktopPlayerController(
                 t = withRealDuration(t, et.durationMs)
                 loading = false
                 engineId = t.videoId
-                engine.play(et, startMs, fadeMs)
+                engine.play(et, startMs, fade)
                 if (!wantPlay) engine.pause()
                 publish()
                 armNext()
