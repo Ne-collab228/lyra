@@ -68,7 +68,7 @@
 
 | Телефон | Компьютер |
 | :---: | :---: |
-| **[⬇️ Скачать для Android](https://github.com/Ne-collab228/lyra/releases/download/v1.0.0/Lyra-1.0.0.apk)**<br>Lyra 1.0.0, файл `.apk`, 5 МБ | **[⬇️ Скачать для Windows](https://github.com/Ne-collab228/lyra/releases/download/v1.0.0/Lyra-Setup-1.0.0.exe)**<br>Lyra 1.0.0, файл `.exe`, 122 МБ |
+| **[⬇️ Скачать для Android](https://github.com/Ne-collab228/lyra/releases/download/v1.0.1/Lyra-1.0.1.apk)**<br>Lyra 1.0.1, файл `.apk`, 5 МБ | **[⬇️ Скачать для Windows](https://github.com/Ne-collab228/lyra/releases/download/v1.0.1/Lyra-Setup-1.0.1.exe)**<br>Lyra 1.0.1, файл `.exe`, 122 МБ |
 
 Все версии и список изменений: [страница релизов](https://github.com/Ne-collab228/lyra/releases).
 
