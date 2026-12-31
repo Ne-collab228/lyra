@@ -179,10 +179,14 @@ class PlayerControllerImpl @Inject constructor(
     private val songAsked = HashSet<String>()
     /** Явный запуск клипа из выпуска, ждущий его песню. */
     private var songJob: Job? = null
-    /** videoId этого клипа, пока песня не узнана: он уже текущий и «грузится», поток не открыт. */
+    /**
+     * videoId этого клипа, пока песня не узнана: он уже текущий и «грузится», поток не открыт (плеер в IDLE).
+     * Начинать ли играть, когда песня узнается, — это playWhenReady: любая пауза (гарнитура, отключение наушников,
+     * таймер сна, уведомление) сбрасывает его сама.
+     */
     private var songWaiting: String? = null
-    /** Начать играть, когда песня узнается (нажатие «пауза» за это время отменяет). */
-    private var songAutoPlay = true
+    /** Идёт замена клипа на песню под тем же номером: для слушателя это не переход и не смена режима. */
+    private var swappingCurrent = false
     private var swapJob: Job? = null
     private var tickerJob: Job? = null
     private var restoreJob: Job? = null
@@ -303,7 +307,6 @@ class PlayerControllerImpl @Inject constructor(
     /** Остановить играющее, не открывая ничего взамен (позиция для статистики сохраняется). */
     private fun silence() {
         crossfade.cancel("клип вместо песни")
-        player.pause()
         player.stop()
     }
 
@@ -316,7 +319,7 @@ class PlayerControllerImpl @Inject constructor(
     private fun awaitSong(index: Int) {
         val clip = tracks[index]
         songWaiting = clip.videoId
-        songAutoPlay = true
+        player.playWhenReady = true // намерение играть; в IDLE звука нет
         songJob = scope.launch {
             val song = clipSongs.songFor(clip)
             songAsked += clip.videoId
@@ -325,9 +328,15 @@ class PlayerControllerImpl @Inject constructor(
             if (song.videoId != clip.videoId && tracks.getOrNull(i)?.videoId == clip.videoId) {
                 val replaced = tracks[i].playingSong(song)
                 tracks[i] = replaced
-                player.replaceKeepingOrder(i, TrackMapper.toMediaItem(replaced))
+                swappingCurrent = true
+                try { player.replaceCurrent(TrackMapper.toMediaItem(replaced)) } finally { swappingCurrent = false }
+                lastDurationMs = 0L
+                lastCurrentId = replaced.videoId
+                tracker.trackSelected(replaced, source)
+                missingArtists.check(replaced)
+                prefetchNext()
             }
-            if (songAutoPlay) startPlayback() else { player.prepare(); persist() }
+            if (player.playWhenReady) startPlayback() else { player.prepare(); persist() }
             publish()
         }
         publish()
@@ -365,7 +374,7 @@ class PlayerControllerImpl @Inject constructor(
         ensureService()
         val st = player.playbackState
         if (player.mediaItemCount == 0) return@onMain
-        if (songWaiting != null) { songAutoPlay = !songAutoPlay; return@onMain } // клип не открываем
+        if (songWaiting != null) { player.playWhenReady = !player.playWhenReady; publish(); return@onMain } // клип не открываем
         if (player.playWhenReady && st != Player.STATE_ENDED && st != Player.STATE_IDLE) {
             player.pause()
         } else {
@@ -398,7 +407,7 @@ class PlayerControllerImpl @Inject constructor(
         dropSongWait()
         if (index != player.currentMediaItemIndex && needsSong(tracks[index])) {
             crossfade.cancel("клип вместо песни")
-            leaving(LeaveKind.SKIPPED) { player.pause(); player.stop(); player.seekTo(index, 0) }
+            leaving(LeaveKind.SKIPPED) { player.stop(); player.seekTo(index, 0) }
             ensureService()
             awaitSong(index)
             return@onMain
@@ -510,6 +519,16 @@ class PlayerControllerImpl @Inject constructor(
     }
 
     internal fun isPlayingOrWillPlay(): Boolean = player.playWhenReady
+
+    /**
+     * Клавиша-переключатель гарнитуры, пока ищется песня: media3 для плеера в IDLE поняла бы её как «играть»,
+     * а для пользователя это «стоп». @return true — обработано.
+     */
+    internal fun toggleWhileWaiting(): Boolean {
+        if (songWaiting == null) return false
+        togglePlayPause()
+        return true
+    }
 
     internal fun pauseForServiceStop() = onMain { player.pause(); persist() }
 
@@ -809,15 +828,14 @@ class PlayerControllerImpl @Inject constructor(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (swappingCurrent) return
             lastDurationMs = 0L
             crossfade.onForeignTransition() // новый трек не из кроссфейда: сбросить прогрев/громкость
             val t = currentTrack()
             if (songWaiting != null && t?.videoId != songWaiting) {
                 // пользователь ушёл с ждущего клипа (вперёд, назад, убрал из очереди)
-                val play = songAutoPlay
                 dropSongWait()
                 player.prepare()
-                if (play) player.play()
             }
             if (t != null && mediaItem != null) {
                 tracker.trackSelected(t, source)
@@ -842,6 +860,7 @@ class PlayerControllerImpl @Inject constructor(
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (swappingCurrent) return
             crossfade.onDiscontinuity(reason) // перемотка/ручной переход отменяют кроссфейд
             val itemChanged = oldPosition.mediaItemIndex != newPosition.mediaItemIndex ||
                 reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
@@ -872,8 +891,8 @@ class PlayerControllerImpl @Inject constructor(
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) sleepTimer.onTrackEnded()
         }
 
-        override fun onRepeatModeChanged(repeatMode: Int) = persist()
-        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = persist()
+        override fun onRepeatModeChanged(repeatMode: Int) { if (!swappingCurrent) persist() }
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { if (!swappingCurrent) persist() }
 
         override fun onPlayerError(error: PlaybackException) { crossfade.onMainError(); handlePlayerError(error) }
     }
@@ -1060,6 +1079,9 @@ class PlayerControllerImpl @Inject constructor(
 
     /** ForwardingPlayer: перехватывает «следующий/предыдущий» от внешних контроллеров и защищает зеркало очереди. */
     private inner class SessionPlayer(p: Player) : ForwardingPlayer(p) {
+        /** Пока ищется песня, сессия не открывает клип: по кнопке «играть» media3 сначала зовёт prepare. */
+        override fun prepare() { if (songWaiting == null) super.prepare() }
+
         override fun seekToNext() = next()
         override fun seekToNextMediaItem() = next()
         override fun seekToPrevious() = previous()
@@ -1078,7 +1100,7 @@ class PlayerControllerImpl @Inject constructor(
             val sameQueue = mediaItems.size == tracks.size && mediaItems.indices.all { mediaItems[it].mediaId == tracks[it].videoId }
             if (sameQueue && mediaItems.isNotEmpty()) {
                 if (startIndex in tracks.indices) player.seekTo(startIndex, if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs)
-                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                if (player.playbackState == Player.STATE_IDLE) prepare()
             }
             // Чужие очереди игнорируем: очередь меняют только методы PlayerController.
         }

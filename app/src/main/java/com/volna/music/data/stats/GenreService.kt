@@ -5,6 +5,7 @@ import com.volna.music.domain.NetworkMonitor
 import com.volna.music.domain.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -72,7 +73,16 @@ class GenreService(
         }
     }
 
-    suspend fun forget() = cache.clear()
+    /**
+     * Статистику сбросили: идущая очередь собрана по удалённым прослушиваниям. Сначала дожидаемся её остановки (чтобы
+     * ни один ответ не попал в кэш после очистки), потом очищаем и начинаем заново по тому, что осталось.
+     */
+    suspend fun forget() {
+        val old = synchronized(this) { job.also { job = null } }
+        old?.cancelAndJoin()
+        cache.clear()
+        if (old != null) start()
+    }
 
     /** Есть связь, а на мобильной сети не включена экономия трафика. */
     private suspend fun awaitNetwork() {

@@ -340,7 +340,10 @@ internal object SearchRanking {
                 { (title, _) -> youtubeOrder.indexOf(title).let { if (it < 0) youtubeOrder.size else it } },
             ))
             .forEach { (title, rows) ->
-                out += Section(title, null, rows.sortedWith(compareBy({ ranker.tier(it.item) }, { it.index })).map { it.item })
+                val items = rows.sortedWith(compareBy({ ranker.tier(it.item) }, { it.index })).map { it.item }
+                // полка с таким названием уже есть (YouTube прислал её сам): второй такой же заголовок не нужен
+                val same = out.indexOfFirst { it.title == title }
+                if (same < 0) out += Section(title, null, items) else out[same] = out[same].copy(items = out[same].items + items)
             }
 
         if (artistSection != null && card == null) {

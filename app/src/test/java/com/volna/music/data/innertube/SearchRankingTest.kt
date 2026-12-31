@@ -166,6 +166,25 @@ class SearchRankingTest {
         assertEquals(listOf("UCp", "MPSPPL1"), out.keys(SearchRanking.JUNK_TITLE))
     }
 
+    @Test fun shelfThatBecameTheTopCardHasNoRowsLeft() {
+        val only = listOf<BrowseItem>(track("a", "Песня", ArtistRef("UCx", "Кто-то")))
+        assertEquals(emptyList<BrowseItem>(), com.volna.music.ui.screens.search.shelfRows(0, true, only))
+        assertEquals(only, com.volna.music.ui.screens.search.shelfRows(0, false, only))
+        assertEquals(only, com.volna.music.ui.screens.search.shelfRows(1, true, only))
+    }
+
+    @Test fun namedAndUnnamedVideosGoUnderOneTitle() {
+        val a = ArtistRef("UCa", "Артист")
+        val sections = listOf(
+            Section("Видео", null, listOf(track("v1", "Трек", a, video = true))),
+            Section("", null, listOf(track("v2", "Трек два", a, video = true))),
+        )
+        val kinds = mapOf("v1" to "MUSIC_VIDEO_TYPE_OMV", "v2" to "MUSIC_VIDEO_TYPE_OMV")
+        val out = SearchRanking.arrange("трек", sections, kinds, hasCard = false)
+        assertEquals(1, out.count { it.title == "Видео" })
+        assertEquals(listOf("v1", "v2"), out.keys("Видео"))
+    }
+
     @Test fun cyrillicMatchesLatinAndOneTypoIsForgiven() {
         assertEquals(SearchRanking.canon("моргенштерн"), SearchRanking.canon("morgenshtern"))
         assertEquals(SearchRanking.canon("элджей"), SearchRanking.canon("eldzhey"))
