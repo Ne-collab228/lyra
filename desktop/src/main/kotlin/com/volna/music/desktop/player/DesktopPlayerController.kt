@@ -95,6 +95,8 @@ class DesktopPlayerController(
     private val onVolumeChanged: (Float) -> Unit = {},
     private val tuning: Tuning = Tuning(),
     /** Проверка «есть ли сеть прямо сейчас» (монитор сети отстаёт после сна ПК); в тестах подменяется. */
+    /** Ответ `next` для трека без артиста; null — не спрашивать. */
+    private val lookupTrack: (suspend (String) -> Track)? = null,
     private val connectivityProbe: suspend () -> Boolean = { withContext(Dispatchers.IO) { tcpProbe() } },
 ) : PlayerController, AutoCloseable {
     /** Пороги сторожа и прогрева; в тестах уменьшаются. */
@@ -163,6 +165,17 @@ class DesktopPlayerController(
         scope = appScope, listens = listens,
         offline = { !network.isOnline.value },
     )
+
+    private val missingArtists = lookupTrack?.let { lookup ->
+        com.volna.music.domain.MissingArtists(scope, lookup) { id, artists ->
+            scope.launch {
+                if (!queue.update(id) { if (it.artists.isEmpty()) it.copy(artists = artists) else it }) return@launch
+                queue.current?.let { tracker.trackUpdated(it) }
+                publish()
+                persist()
+            }
+        }
+    }
 
     private val feeder = WaveFeeder(
         engine = waveEngine, scope = scope,
@@ -412,6 +425,7 @@ class DesktopPlayerController(
         streamTech = null
         restoredPositionMs = startMs
         if (!retry || tracker.currentTrack?.videoId != t.videoId) tracker.trackSelected(t, source)
+        missingArtists?.check(t)
         likeResolver?.ensure(t.videoId)
         publish()
         val clickAt = System.nanoTime()
@@ -649,6 +663,7 @@ class DesktopPlayerController(
             armedNextId = null
             retriedFor = null
             tracker.trackSelected(now, source)
+            missingArtists?.check(now)
             tracker.playing()
             likeResolver?.ensure(now.videoId)
             if (sleepTimer.onTrackEnded()) pauseNow()

@@ -12,7 +12,7 @@ import kotlin.random.Random
  * (текущий трек в нём всегда первый среди ещё не сыгранных).
  */
 class PlayQueue(private val random: Random = Random.Default) {
-    private class Entry(val track: Track)
+    private class Entry(var track: Track)
 
     /** Список с доступом к счётчику структурных изменений: копия для показа строится только после них. */
     private class Items : ArrayList<Entry>() { val mods: Int get() = modCount }
@@ -34,6 +34,18 @@ class PlayQueue(private val random: Random = Random.Default) {
     val isEmpty: Boolean get() = items.isEmpty()
     val current: Track? get() = currentEntry?.track
     val currentIndex: Int get() = currentEntry?.let { items.indexOf(it) } ?: -1
+
+    /** Уточнить данные треков [videoId] на месте (нашёлся артист). true — что-то изменилось. */
+    fun update(videoId: String, change: (Track) -> Track): Boolean {
+        var changed = false
+        for (e in items) {
+            if (e.track.videoId != videoId) continue
+            val t = change(e.track)
+            if (t != e.track) { e.track = t; changed = true }
+        }
+        if (changed) cachedMods = -1
+        return changed
+    }
 
     fun replace(newTracks: List<Track>, startIndex: Int) {
         items.clear()

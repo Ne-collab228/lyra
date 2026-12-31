@@ -5,6 +5,7 @@ import com.volna.music.domain.model.Album
 import com.volna.music.domain.model.AlbumRef
 import com.volna.music.domain.model.AlbumSummary
 import com.volna.music.domain.model.Artist
+import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.BrowseItem
 import com.volna.music.domain.model.Track
 import kotlinx.coroutines.CancellationException
@@ -299,7 +300,9 @@ class ArtistCatalogLoader(private val music: MusicRepository) {
             out += p.tracks
             token = p.continuation
         } while (token != null && ++pages < MAX_PAGES)
-        return out.ifEmpty { shown }
+        // список «Песни» бывает без колонки артиста: это треки самого артиста
+        val me = listOf(ArtistRef(artist.id, artist.name))
+        return out.ifEmpty { shown }.map { if (it.artists.isEmpty()) it.copy(artists = me) else it }
     }
 
     /** Песни с чужих выпусков: узнаём их год, чтобы они стояли на своём месте по дате. */

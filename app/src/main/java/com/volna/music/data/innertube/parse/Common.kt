@@ -127,15 +127,31 @@ internal fun splitPlainArtistNames(text: String): List<String> {
     val strong = Regex("""\s*,\s*|\s*;\s*|\s+(?:feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)
     return if (strong.containsMatchIn(t) || leadingFeatRe.containsMatchIn(t)) splitArtistNames(t) else listOf(t).filter { it.isNotEmpty() }
 }
-private val statsRe = Regex("""(просмотр|прослуш|подписчик|views|plays|subscribers|listeners|слушател)""", RegexOption.IGNORE_CASE)
+private val statsRe = Regex("""(просмотр|прослуш|воспроизведен|подписчик|нравится|views|plays|likes|subscribers|listeners|слушател)""", RegexOption.IGNORE_CASE)
 private val typeLabels = setOf(
-    "песня", "видео", "клип", "трек", "эпизод", "подкаст", "альбом", "сингл", "ep", "плейлист", "исполнитель", "артист",
+    "песня", "видео", "клип", "трек", "композиция", "эпизод", "выпуск", "подкаст", "альбом", "сингл", "ep", "плейлист", "исполнитель", "артист",
     "song", "video", "track", "episode", "podcast", "album", "single", "playlist", "artist", "profile", "профиль",
 )
 
 internal fun isTypeLabel(text: String) = text.trim().lowercase() in typeLabels
-internal fun isStats(text: String) = statsRe.containsMatchIn(text)
+/** Счётчик («12 млн просмотров»): без числа это имя («The Plays», «Просмотр»), а не счётчик. */
+internal fun isStats(text: String) = statsRe.containsMatchIn(text) && (text.any { it.isDigit() } || text.trim().lowercase().startsWith("нет ") || text.trim().lowercase().startsWith("no "))
 internal fun isYear(text: String) = Regex("""^\d{4}$""").matches(text.trim())
+
+private const val MONTHS = "(янв|фев|мар|апр|мая|май|июн|июл|авг|сен|окт|ноя|дек|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\p{L}*\\.?"
+private val dateRes = listOf(
+    Regex("""^\d{1,2} $MONTHS( \d{4}( г\.?)?)?$"""),
+    Regex("""^$MONTHS \d{1,2}(, \d{4})?$"""),
+    Regex("""^\d+ (секунд|минут|час|дн|ден|недел|месяц|год|лет)\p{L}* назад$"""),
+    Regex("""^\d+ (second|minute|hour|day|week|month|year)s? ago$"""),
+    Regex("""^(сегодня|вчера|today|yesterday)$"""),
+)
+
+/** Дата выпуска подкаста или видео («3 февр. 2025 г.», «2 дня назад»): артистом не становится. */
+internal fun isDate(text: String): Boolean {
+    val t = text.replace('\u00a0', ' ').replace('\u202f', ' ').trim().lowercase()
+    return dateRes.any { it.matches(t) }
+}
 
 /** Результат разбора строки подзаголовка «тип • исполнители • альбом • год • длительность». */
 internal data class Subtitle(
@@ -179,8 +195,9 @@ internal fun parseSubtitle(runs: List<JsonElement>, typeFirst: Boolean = false):
             }
             looksLikeDuration(gtext) -> duration = gtext
             isYear(gtext) -> year = gtext
+            isDate(gtext) -> {}
             isStats(gtext) -> plain += gtext
-            gi == 0 && groups.size > 1 && links.isEmpty() && (typeFirst || isTypeLabel(gtext) || groups.size >= 3) -> type = gtext
+            gi == 0 && groups.size > 1 && links.isEmpty() && (typeFirst || isTypeLabel(gtext) || (groups.size >= 3 && looksLikeName(groups[1]))) -> type = gtext
             else -> plain += gtext
         }
     }
@@ -192,6 +209,18 @@ internal fun parseSubtitle(runs: List<JsonElement>, typeFirst: Boolean = false):
         }
     }
     return Subtitle(type, artists, album, year, duration, plain)
+}
+
+/**
+ * Вторая группа похожа на имя исполнителя: тогда незнакомое слово перед ней — это тип («Аудиокнига • Имя • …»).
+ * Если дальше альбом, счётчик, год или длительность, то первая группа и есть исполнитель без ссылки
+ * («MC ETERNA • Альбом • 2026» в очереди и радио).
+ */
+private fun looksLikeName(group: List<JsonElement>): Boolean {
+    val text = group.joinToString("") { it["text"].str.orEmpty() }.trim()
+    val links = group.mapNotNull { it.runBrowseLink() }
+    if (links.any { it.isArtist() }) return true
+    return links.none { it.isAlbum() } && !looksLikeDuration(text) && !isYear(text) && !isDate(text) && !isStats(text)
 }
 
 internal fun mapLikeStatus(s: String?): LikeStatus? = when (s) {

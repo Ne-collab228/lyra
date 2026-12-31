@@ -1,5 +1,6 @@
 package com.volna.music.data.innertube.parse
 
+import com.volna.music.domain.model.ArtistRef
 import com.volna.music.domain.model.BrowseEndpoint
 import com.volna.music.domain.model.BrowseItem
 import com.volna.music.domain.model.Section
@@ -56,7 +57,14 @@ internal object ShelfParser {
         val title = node["title"].text()
         val nav = node["title"].runs().firstOrNull()?.get("navigationEndpoint") ?: node["onTap"]
         val top = ItemParser.parseNav(nav, title, node["subtitle"].runs(), node["thumbnail"].bestThumbnail(), node, d)
-        val items = listOfNotNull(top) + parseItems(node["contents"].list(), d)
+        // Под карточкой артиста его песни идут без артиста («Композиция • 2:58»): берём его из карточки; у альбома — так же.
+        val rows = when {
+            d.artists.isNotEmpty() -> d
+            top is BrowseItem.ArtistItem -> d.copy(artists = listOf(ArtistRef(top.artist.id, top.artist.name)))
+            top is BrowseItem.AlbumItem -> d.copy(artists = top.album.artists)
+            else -> d
+        }
+        val items = listOfNotNull(top) + parseItems(node["contents"].list(), rows)
         if (items.isEmpty()) return null
         return Section(hdr["title"].text().ifBlank { TOP_RESULT_TITLE }, null, items)
     }

@@ -190,6 +190,10 @@ class PlayerControllerImpl @Inject constructor(
         offline = { currentTrack()?.videoId.let { it != null && it in downloadedIds } || !network.isOnline.value },
     )
 
+    private val missingArtists = com.volna.music.domain.MissingArtists(scope, { music.track(it) }) { id, artists ->
+        mainHandler.post { safely(TAG) { setArtists(id, artists) } }
+    }
+
     private val feeder = WaveFeeder(
         engine = waveEngine,
         scope = scope,
@@ -465,6 +469,23 @@ class PlayerControllerImpl @Inject constructor(
         player.setMediaItems(newTracks.map(TrackMapper::toMediaItem), startIndex, 0L)
     }
 
+    /** Артист нашёлся уже после запуска: очередь, уведомление и статистика получают его без перезапуска трека. */
+    private fun setArtists(videoId: String, artists: List<com.volna.music.domain.model.ArtistRef>) {
+        var changed = false
+        for (i in tracks.indices) {
+            if (tracks[i].videoId != videoId || tracks[i].artists.isNotEmpty()) continue
+            val t = tracks[i].copy(artists = artists)
+            tracks[i] = t
+            changed = true
+            // тот же адрес: ExoPlayer меняет только описание, буфер и позиция остаются
+            if (i < player.mediaItemCount && player.getMediaItemAt(i).mediaId == videoId) player.replaceMediaItem(i, TrackMapper.toMediaItem(t))
+        }
+        if (!changed) return
+        currentTrack()?.let { tracker.trackUpdated(it) }
+        publish()
+        persist()
+    }
+
     private fun startPlayback() {
         ensureService()
         player.prepare()
@@ -671,6 +692,7 @@ class PlayerControllerImpl @Inject constructor(
             if (t != null && mediaItem != null) {
                 tracker.trackSelected(t, source)
                 if (player.isPlaying) tracker.playing()
+                missingArtists.check(t)
             }
             val prevIdx = lastCurrentId?.let { id -> tracks.indexOfFirst { it.videoId == id } } ?: -1
             val forward = prevIdx < 0 || player.currentMediaItemIndex > prevIdx

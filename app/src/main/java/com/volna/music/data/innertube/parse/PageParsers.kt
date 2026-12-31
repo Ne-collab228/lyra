@@ -226,7 +226,8 @@ internal object PageParsers {
         val sub = parseSubtitle(h["subtitle"].runs(), typeFirst = true)
         // «Исполнитель» в новой разметке — straplineTextOne; в старой — в subtitle.
         val strap = parseSubtitle(h["straplineTextOne"].runs())
-        val artists = strap.artists.ifEmpty { sub.artists }
+        // Без подписи-исполнителя остаётся стопка аватаров (facepile) с именем — как у плейлистов.
+        val artists = strap.artists.ifEmpty { sub.artists }.ifEmpty { facepileArtists(h) }
         val thumb = h["thumbnail"].bestThumbnail() ?: root["background"].bestThumbnail()
         val albumRef = AlbumRef(id, title)
         val defaults = ItemParser.Defaults(artists = artists, album = albumRef, thumbnailUrl = thumb)
@@ -244,6 +245,12 @@ internal object PageParsers {
             tracks = tracks,
             isLiked = h.findFirst("likeStatus").str == "LIKE",
         )
+    }
+
+    private fun facepileArtists(header: JsonElement?): List<ArtistRef> {
+        val text = header["facepile"].findFirst("text")
+        val name = (text["content"].str ?: text.text()).trim()
+        return if (name.isEmpty()) emptyList() else splitPlainArtistNames(name).map { ArtistRef(null, it) }
     }
 
     /** Идентификатор аудиоплейлиста альбома (OLAK5uy…): из строк или из «Включить микс» (RDAMPL<id>). */
@@ -271,7 +278,13 @@ internal object PageParsers {
         val thumb = h["thumbnail"].bestThumbnail() ?: root["background"].bestThumbnail()
         val count = h["secondSubtitle"].runs().firstOrNull()["text"].str
         val shelf = root.findFirst("musicPlaylistShelfRenderer") ?: root.findFirst("musicShelfRenderer")
-        val tracks = trackRows(root, ItemParser.Defaults())
+        // Плейлист альбома (OLAK…): строки без артиста берут его из шапки, но только настоящего (со страницей артиста).
+        val headerArtists = if (ItemParser.playlistIdOf(id).startsWith("OLAK")) {
+            h["straplineTextOne"].runs().mapNotNull { r ->
+                r.runBrowseLink()?.takeIf { it.pageType == PageType.ARTIST }?.let { ArtistRef(it.browseId, r["text"].str.orEmpty()) }
+            }
+        } else emptyList()
+        val tracks = trackRows(root, ItemParser.Defaults(artists = headerArtists))
         return Playlist(
             id = ItemParser.playlistIdOf(id),
             title = title,

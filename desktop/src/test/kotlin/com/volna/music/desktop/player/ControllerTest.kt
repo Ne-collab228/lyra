@@ -48,13 +48,16 @@ class ControllerTest {
     private lateinit var sleep: SleepTimer
     private var controller: DesktopPlayerController? = null
 
-    private fun make(store: QueueSnapshotStore? = null, tuning: DesktopPlayerController.Tuning = fast): DesktopPlayerController {
+    private fun make(
+        store: QueueSnapshotStore? = null, tuning: DesktopPlayerController.Tuning = fast,
+        lookup: (suspend (String) -> com.volna.music.domain.model.Track)? = null,
+    ): DesktopPlayerController {
         sleep = SleepTimer(scope)
         return DesktopPlayerController(
             engine = engine, resolver = resolver, settings = settings, bus = bus, waveEngine = wave, network = network,
             reporter = null, listens = null, likeResolver = null, http = OkHttpClient(), sleepTimer = sleep, snapshots = store,
             appScope = scope, log = { logs += it }, likes = likes, onVolumeChanged = { volumes += it }, tuning = tuning,
-            connectivityProbe = { probe() },
+            connectivityProbe = { probe() }, lookupTrack = lookup,
         ).also { controller = it }
     }
 
@@ -79,6 +82,16 @@ class ControllerTest {
     }
 
     private fun queue(vararg ids: String) = ids.map { tr(it) }
+
+    @Test fun missingArtistIsTakenFromNextWhenTheTrackStarts() {
+        val asked = CopyOnWriteArrayList<String>()
+        val artist = com.volna.music.domain.model.ArtistRef("UC1", "Артист")
+        val c = make(lookup = { id -> asked += id; com.volna.music.domain.model.Track(id, id, listOf(artist)) })
+        c.playQueue(listOf(com.volna.music.domain.model.Track("x", "Без артиста"), tr("b")), 0, QueueSource.Other)
+        wait("артист подставлен") { c.state.value.current?.artists == listOf(artist) }
+        assertEquals(listOf(artist), c.state.value.queue.first().artists)
+        assertEquals(listOf("x"), asked.toList())
+    }
 
     @Test fun coldStartPlaysFirstArmsNextAndResolvesAhead() {
         engine.ticking = true

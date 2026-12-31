@@ -209,6 +209,7 @@ class AppContainer(
                 reporter = get(), listens = get(), likeResolver = get(), http = http, sleepTimer = get(),
                 snapshots = queueStore(),
                 appScope = appScope, log = log,
+                lookupTrack = { id -> get<MusicRepository>().track(id) },
                 likes = get(), onVolumeChanged = { v -> DesktopPrefs(context).volumePercent = Math.round(v * 100) },
             )
         }
