@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.volna.music.ui.theme.volna
@@ -59,12 +61,15 @@ import com.volna.music.ui.navigation.LocalNavigator
 import com.volna.music.ui.screens.player.PlayerViewModel
 import com.volna.music.ui.screens.player.SeekBar
 
+/** Ширина четырёх кнопок справа без подписей: «Очередь», «Текст», звук и плеер. */
+private val BUTTONS_WIDTH = 184.dp
+
 /** Нижняя панель плеера: трек слева, управление и перемотка по центру, громкость справа. */
 @Composable
 fun PlayerBar(
     vm: PlayerViewModel, playerOpen: Boolean, onTogglePlayer: () -> Unit, modifier: Modifier = Modifier,
-    /** Плеер в чистом виде: кнопки «Очередь» и «Текст» открывают панель поверх клипа. */
-    panelButtons: Boolean = false, panel: PlayerPanel? = null, onPanel: (PlayerPanel) -> Unit = {},
+    /** Что из «Очереди» и «Текста» сейчас на экране; [clean] — клип во весь плеер: есть и «Очередь», повторное нажатие закрывает. */
+    selected: PlayerPanel? = null, clean: Boolean = false, onPanel: (PlayerPanel) -> Unit = {},
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val controller = LocalServiceRegistry.current.get<DesktopPlayerController>()
@@ -134,16 +139,18 @@ fun PlayerBar(
         BoxWithConstraints(Modifier.weight(1f)) {
             // в узком окне подписи прячутся, кнопки остаются, ползунок становится короче
             val labels = maxWidth >= 420.dp
+            val sliderWidth = (maxWidth - BUTTONS_WIDTH).coerceIn(40.dp, 110.dp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                if (panelButtons) {
-                    PanelButton(PlayerPanel.Queue, Icons.Rounded.QueueMusic, panel, labels, onPanel)
-                    PanelButton(PlayerPanel.Lyrics, Icons.Rounded.Lyrics, panel, labels, onPanel)
+                // «Текст» есть всегда, когда есть трек; «Очередь» появляется слева от него, и он не сдвигается
+                if (track != null) {
+                    if (clean) PanelButton(PlayerPanel.Queue, Icons.Rounded.QueueMusic, selected, clean, labels, onPanel)
+                    PanelButton(PlayerPanel.Lyrics, Icons.Rounded.Lyrics, selected, clean, labels, onPanel)
                 }
                 var lastVolume by remember { mutableStateOf(0.8f) }
                 TipButton("Выключить звук", onClick = { if (volume > 0f) { lastVolume = volume; controller.setVolume(0f) } else controller.setVolume(lastVolume) }) {
                     Icon(if (volume <= 0f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Громкость", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                VolumeSlider(volume, controller::setVolume, Modifier.weight(1f, fill = false).width(110.dp))
+                VolumeSlider(volume, controller::setVolume, Modifier.width(sliderWidth))
                 TipButton(if (playerOpen) "Свернуть плеер" else "Открыть плеер", onClick = onTogglePlayer, enabled = track != null) {
                     Icon(if (playerOpen) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp, if (playerOpen) "Свернуть плеер" else "Открыть плеер")
                 }
@@ -154,16 +161,17 @@ fun PlayerBar(
 
 @Composable
 private fun PanelButton(
-    target: PlayerPanel, icon: androidx.compose.ui.graphics.vector.ImageVector, open: PlayerPanel?, label: Boolean, onClick: (PlayerPanel) -> Unit,
+    target: PlayerPanel, icon: androidx.compose.ui.graphics.vector.ImageVector, open: PlayerPanel?, closable: Boolean, label: Boolean,
+    onClick: (PlayerPanel) -> Unit,
 ) {
     val selected = open == target
     // в светлой теме primary на своей же подложке читается плохо (как в боковом меню)
     val accent = if (MaterialTheme.volna.isDark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer
     val color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
-    Tip(if (selected) "${target.title}: закрыть (Esc)" else target.title) {
+    Tip(if (selected && closable) "${target.title}: закрыть (Esc)" else target.title) {
         Row(
             Modifier.height(40.dp).clip(CircleShape).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
-                .clickable { onClick(target) }.padding(horizontal = 10.dp),
+                .selectable(selected, role = Role.Tab) { onClick(target) }.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, target.title, Modifier.size(22.dp), tint = color)

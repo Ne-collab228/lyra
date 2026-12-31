@@ -28,7 +28,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.volna.music.domain.model.LyricLine
+import com.volna.music.domain.model.Lyrics
+import com.volna.music.ui.screens.player.LyricsSheet
+import com.volna.music.ui.screens.player.LyricsUi
+import com.volna.music.ui.screens.player.underLyrics
 import com.volna.music.domain.AudioOutput
 import com.volna.music.domain.AudioOutputKind
 import com.volna.music.domain.model.BrowseEndpoint
@@ -133,6 +142,42 @@ class ClipShotsTest {
     @Test fun playerOverWhiteClip() = player("clip_player_white", light = true)
     @Test fun playerOverDarkClip() = player("clip_player_dark", light = false)
     @Test fun playerOverWhiteClipLightTheme() = player("clip_player_white_light_theme", light = true, theme = ThemeMode.LIGHT)
+
+    private val lyricLines = listOf(
+        "Город засыпает, гаснут окна одно за одним", "Я иду по набережной, свет от фонарей такой тёплый",
+        "Ты говорила, что вернёшься до рассвета", "Но рассвет пришёл, а ты осталась где-то там",
+        "Тише, тише, ветер, не буди тишину", "Пусть она играет с нами в последнюю игру",
+        "Мы были как две стрелки на одном циферблате", "Но каждый шёл по кругу и не видел другого",
+    )
+    private val lyrics = LyricsUi.Ready(
+        Lyrics(lyricLines.joinToString("\n"), "Вымышленный текст для проверки", lyricLines.mapIndexed { i, t -> LyricLine(i * 30_000L, t) }),
+    )
+
+    /** Шторка текста поверх плеера с клипом: плеер под ней гаснет, клип виден. */
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun lyricsSheet(name: String, light: Boolean, theme: ThemeMode = ThemeMode.BLACK, seeks: MutableList<Long> = ArrayList()) {
+        content(theme) {
+            Box(Modifier.fillMaxSize()) {
+                ClipBackdrop({ 1f }, { 1f }, underScreens = MaterialTheme.volna.isDark) { FakeClip(light) }
+                CompositionLocalProvider(LocalClipReveal provides { 1f }) {
+                    FullPlayerContent(playerUi, PlayerCallbacks(), Modifier.underLyrics(true))
+                    LyricsSheet(playerUi, lyrics, onSeek = { seeks += it }, onRetry = {}, onDismiss = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        captureScreenRoboImage(File(dir, "$name.png").path)
+    }
+
+    @Test fun lyricsOverWhiteClip() {
+        val seeks = ArrayList<Long>()
+        lyricsSheet("clip_lyrics_white", light = true, seeks = seeks)
+        rule.onNodeWithText("Тише, тише, ветер, не буди тишину").performClick()
+        assertEquals(listOf(120_000L), seeks)
+    }
+
+    @Test fun lyricsOverDarkClip() = lyricsSheet("clip_lyrics_dark", light = false)
+    @Test fun lyricsOverWhiteClipLightTheme() = lyricsSheet("clip_lyrics_white_light_theme", light = true, theme = ThemeMode.LIGHT)
 
     /** Главная с мини-плеером и навигацией, как их складывает AppRoot: стекло без размытия. */
     @Composable

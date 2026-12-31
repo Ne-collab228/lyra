@@ -49,6 +49,8 @@ fun AppSheet(
     onDismissRequest: () -> Unit,
     skipPartiallyExpanded: Boolean = false,
     containerColor: Color = sheetContainerColor,
+    /** Затемнение позади окна задаёт сам Dialog: параметр — только чтобы совпадать с телефоном. */
+    scrimColor: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {

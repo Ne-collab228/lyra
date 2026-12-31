@@ -66,6 +66,7 @@ import com.volna.music.ui.components.formatDuration
 import com.volna.music.ui.components.icon
 import com.volna.music.ui.components.isLiked
 import com.volna.music.ui.components.rememberCoverPalette
+import com.volna.music.ui.screens.player.LocalLyricsOverClip
 import com.volna.music.ui.screens.player.LyricsSheetContent
 import com.volna.music.ui.screens.player.PlayerViewModel
 import com.volna.music.ui.screens.player.QueueSheetContent
@@ -243,7 +244,7 @@ private fun SleepChip(ui: PlayerUi, modifier: Modifier = Modifier, onClick: () -
 @Composable
 private fun DislikeButton(ui: PlayerUi, onClick: () -> Unit) {
     val disliked = ui.like == com.volna.music.domain.model.LikeStatus.DISLIKE
-    TipButton("Не нравится", onClick) {
+    TipButton("Не нравится", onClick, Modifier.onClip()) {
         Icon(
             if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDownOffAlt, "Не нравится", Modifier.size(28.dp),
             tint = if (disliked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
@@ -259,16 +260,24 @@ private fun CleanPanel(
 ) {
     var last by remember { mutableStateOf(panel ?: PlayerPanel.Queue) }
     if (panel != null) last = panel
+    // «Очередь» стоит на плотной подложке, «Текст» лежит прямо на клипе: кадр виден целиком и не сдвигается
+    val overClip = last == PlayerPanel.Lyrics
+    val surface = LocalDesktopContainer.current.clips.surface
     // вплотную к правому краю окна: ни полоски клипа сбоку, ни просвета под списком
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
         val width = minOf(420.dp, maxWidth)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = panel == PlayerPanel.Lyrics, modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(Motion.Medium)), exit = fadeOut(tween(Motion.Fast)),
+        ) { ClipTextShade(surface, width, Modifier.fillMaxSize()) }
         androidx.compose.animation.AnimatedVisibility(
             visible = panel != null,
             enter = fadeIn(tween(Motion.Short)) + slideInHorizontally(tween(Motion.Medium, easing = Motion.Emphasized)) { it / 4 },
             exit = fadeOut(tween(Motion.Fast)),
         ) {
-            Column(
-                Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)).background(PanelColor)
+            androidx.compose.runtime.CompositionLocalProvider(LocalLyricsOverClip provides overClip) { Column(
+                Modifier.width(width).fillMaxHeight()
+                    .then(if (overClip) Modifier else Modifier.clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)).background(PanelColor))
                     .pointerInput(Unit) {}.padding(top = 12.dp),
             ) {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -278,17 +287,23 @@ private fun CleanPanel(
                     }
                     Row {
                         if (ui.track != null) DislikeButton(ui, vm::dislike)
-                        TipButton("Закрыть (Esc)", onClose) { Icon(Icons.Rounded.Close, "Закрыть панель") }
+                        TipButton("Закрыть (Esc)", onClose, Modifier.onClip()) { Icon(Icons.Rounded.Close, "Закрыть панель") }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (last == PlayerPanel.Queue) QueueSheetContent(ui, vm::playQueueItem, vm::removeFromQueue, vm::moveInQueue, vm::shake, Modifier.fillMaxSize())
                     else LyricsSheetContent(ui, lyrics, vm::seekTo, { vm.loadLyrics(force = true) }, Modifier.fillMaxSize())
                 }
-            }
+            } }
         }
     }
 }
+
+/** Своя тёмная подложка кнопки, лежащей прямо на клипе: видна и на белом кадре, сплошной полосы нет. */
+@Composable
+private fun Modifier.onClip(): Modifier = if (LocalLyricsOverClip.current) clip(CircleShape).background(ON_CLIP) else this
+
+private val ON_CLIP = Color.Black.copy(alpha = 0.62f)
 
 /** Подложка панели непрозрачная: надписи клипа под списком и текстом песни не читаются. */
 private val PanelColor = Color(0xFF0B0C10)
@@ -302,9 +317,10 @@ private fun selectOutput(container: com.volna.music.desktop.di.AppContainer, id:
 /** Небольшая кнопка-«таблетка» с иконкой и подписью (устройство вывода, таймер сна). */
 @Composable
 private fun InfoChip(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, active: Boolean = false, onClick: () -> Unit) {
-    val c = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val onClip = LocalLyricsOverClip.current
+    val c = if (active) MaterialTheme.colorScheme.primary else if (onClip) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        Modifier.height(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)).clickable(onClick = onClick).padding(horizontal = 14.dp),
+        Modifier.height(40.dp).clip(CircleShape).background(if (onClip) ON_CLIP else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)).clickable(onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = c)
