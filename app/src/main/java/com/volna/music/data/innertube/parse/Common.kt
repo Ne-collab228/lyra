@@ -127,7 +127,8 @@ internal fun splitPlainArtistNames(text: String): List<String> {
     val strong = Regex("""\s*,\s*|\s*;\s*|\s+(?:feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)
     return if (strong.containsMatchIn(t) || leadingFeatRe.containsMatchIn(t)) splitArtistNames(t) else listOf(t).filter { it.isNotEmpty() }
 }
-private val statsRe = Regex("""(просмотр|прослуш|воспроизведен|подписчик|нравится|views|plays|likes|subscribers|listeners|слушател)""", RegexOption.IGNORE_CASE)
+// английские слова — только целиком: «Interviews» и «Displays» не счётчики
+private val statsRe = Regex("""(просмотр|прослуш|воспроизведен|подписчик|нравится|слушател|(?<![a-z])(views|plays|likes|subscribers|listeners)(?![a-z]))""", RegexOption.IGNORE_CASE)
 private val typeLabels = setOf(
     "песня", "видео", "клип", "трек", "композиция", "эпизод", "выпуск", "подкаст", "альбом", "сингл", "ep", "плейлист", "исполнитель", "артист",
     "song", "video", "track", "episode", "podcast", "album", "single", "playlist", "artist", "profile", "профиль",

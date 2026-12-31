@@ -93,6 +93,7 @@ class SearchArtistsTest {
         for (d in listOf("Май", "25/17", "4 позиции Бруно", "Сентябрь")) assertFalse(d, isDate(d))
         // счётчик всегда с числом: имя со словом «plays» остаётся артистом
         assertFalse(isStats("The Plays"))
+        assertFalse(isStats("Interviews, Top 10 Picks"))
         assertTrue(isStats("12 млн прослушиваний"))
         assertEquals(listOf("The Plays"), names(run("Песня"), dot, run("The Plays")))
     }

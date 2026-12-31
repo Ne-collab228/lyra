@@ -82,6 +82,15 @@ internal object PageParsers {
         return SearchResults(if (firstPage) regroupFlat(sections) else sections, ShelfParser.responseContinuation(root))
     }
 
+    /** Первая страница поиска без фильтра: группировка по типам и порядок по запросу ([SearchRanking]). */
+    fun parseSearchAll(query: String, root: JsonElement?): SearchResults {
+        val sections = SearchRanking.arrange(
+            query, pageSections(root), SearchRanking.videoKinds(root), hasCard = root.findFirst("musicCardShelfRenderer") != null,
+            rare = SearchRanking.rarelyPlayed(root),
+        )
+        return SearchResults(sections, ShelfParser.responseContinuation(root))
+    }
+
     /** Безымянные полки (itemSectionRenderer по одной строке) → полки «Песни», «Видео», «Альбомы»… в порядке появления. */
     internal fun regroupFlat(sections: List<Section>): List<Section> {
         if (sections.none { it.title.isBlank() }) return sections

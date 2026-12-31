@@ -109,7 +109,7 @@ class InnertubeMusicRepository @Inject constructor(
         if (filter == SearchFilter.ALL) {
             val resp = client.post("search", body { put("query", q) })
             rememberChips(resp)
-            return PageParsers.parseSearch(resp)
+            return PageParsers.parseSearchAll(q, resp)
         }
         var all: JsonElement? = null
         var params = freshChips()?.get(filter)
