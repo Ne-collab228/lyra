@@ -98,6 +98,13 @@ interface MusicRepository {
 
     suspend fun artist(id: String): Artist
     suspend fun album(id: String): Album
+    /**
+     * Тот же альбом, где вместо строк-клипов стоят песни из его плейлиста. Без клипов запросов нет;
+     * сбой запроса оставляет альбом как был.
+     */
+    suspend fun withSongs(album: Album): Album = album
+    /** Песня вместо клипа из уже открытого выпуска; запрос только тогда, когда он нужен. Нет пары — тот же трек. */
+    suspend fun songFor(track: Track): Track = track
     suspend fun playlist(id: String, continuation: String? = null): Playlist
     /** Страница «Ещё» у полки. */
     suspend fun browse(endpoint: BrowseEndpoint): List<Section>

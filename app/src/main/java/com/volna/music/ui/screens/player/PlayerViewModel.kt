@@ -13,6 +13,7 @@ import com.volna.music.domain.QueueSource
 import com.volna.music.domain.RepeatMode
 import com.volna.music.domain.WaveEngine
 import com.volna.music.domain.WaveSeed
+import com.volna.music.domain.differentDuration
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.domain.model.Lyrics
 import com.volna.music.domain.model.Track
@@ -124,6 +125,20 @@ class PlayerViewModel @Inject constructor(
     private var lyricsJob: Job? = null
     /** Тайминги не удалось узнать из-за временного сбоя: при следующем открытии спросить снова. */
     private var lyricsRetry = false
+    private var lyricsVideoId: String? = null
+    private var lyricsDurationMs = 0L
+
+    init {
+        // поток оказался другой длины, чем обещали метаданные: текст, подобранный по прежней, не годится
+        viewModelScope.launch {
+            player.state.collect { p ->
+                val t = p.current ?: return@collect
+                if (t.videoId == lyricsVideoId && lyricsDurationMs > 0 && differentDuration(lyricsDurationMs, p.durationMs)) {
+                    loadLyrics(t, p.durationMs, force = false)
+                }
+            }
+        }
+    }
 
     fun playPause() = player.togglePlayPause()
     fun next() = player.next()
@@ -167,14 +182,22 @@ class PlayerViewModel @Inject constructor(
     fun loadLyrics(force: Boolean = false) {
         val u = ui.value
         val t = u.track ?: return
-        // Тайминги сверяются по длительности того, что реально играет.
-        val duration = u.durationMs.takeIf { it > 0 } ?: t.durationMs
+        // Тайминги сверяются по длительности того, что реально играет (ui может отставать от плеера).
+        val playing = player.state.value.takeIf { it.current?.videoId == t.videoId }
+        val duration = playing?.durationMs?.takeIf { it > 0 } ?: u.durationMs.takeIf { it > 0 } ?: t.durationMs
+        loadLyrics(t, duration, force)
+    }
+
+    private fun loadLyrics(t: Track, duration: Long?, force: Boolean) {
         val key = "${t.videoId}|${duration != null}"
         val current = _lyrics.value
-        if (!force && lyricsFor == key && current !is LyricsUi.Error && !lyricsRetry) return
+        val resized = lyricsFor == key && differentDuration(lyricsDurationMs, duration)
+        if (!force && !resized && lyricsFor == key && current !is LyricsUi.Error && !lyricsRetry) return
         // Повтор для того же трека: уже показанный текст не заменяем заглушкой.
-        val keep = !force && lyricsFor == key && current is LyricsUi.Ready
+        val keep = !force && !resized && lyricsFor == key && current is LyricsUi.Ready
         lyricsFor = key
+        lyricsVideoId = t.videoId
+        lyricsDurationMs = duration ?: 0L
         lyricsRetry = false
         lyricsJob?.cancel() // ответ на прежний трек не должен попасть в новый
         if (!keep) _lyrics.value = LyricsUi.Loading

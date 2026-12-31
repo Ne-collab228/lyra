@@ -90,4 +90,32 @@ class LyricsViewModelTest {
         runCurrent()
         assertEquals(2, calls)
     }
+
+    @Test fun asksAgainWhenTheRealLengthTurnsOutDifferent() = runTest {
+        val asked = mutableListOf<Long?>()
+        val music = object : MusicRepository by DemoMusicRepository() {
+            override fun lyrics(track: Track): Flow<Lyrics?> = flow {
+                asked += track.durationMs
+                emit(Lyrics("текст ${track.durationMs}"))
+            }
+        }
+        val track = Track("a", "A", durationMs = 141_000)
+        val player = FakePlayer().also { it.set(PlayerState(current = track, durationMs = 141_000)) }
+        val coordinator = UiCoordinator(music, FakeDownloads(), FakeSettings(), player, RecordingBus(), backgroundScope)
+        val vm = PlayerViewModel(player, FakeWave(), music, FakeDownloads(), coordinator, SleepTimer(backgroundScope))
+        vm.ui.onEach { }.launchIn(backgroundScope)
+        runCurrent()
+        vm.loadLyrics()
+        runCurrent()
+        player.set(PlayerState(current = track, durationMs = 143_000)) // в пределах трёх секунд
+        runCurrent()
+        assertEquals(listOf<Long?>(141_000L), asked)
+        player.set(PlayerState(current = track.copy(durationMs = 329_000), durationMs = 329_000))
+        runCurrent()
+        assertEquals(listOf<Long?>(141_000L, 329_000L), asked)
+        assertEquals(LyricsUi.Ready(Lyrics("текст 329000"), "a"), vm.lyrics.value)
+        vm.loadLyrics() // повторное открытие ничего не спрашивает
+        runCurrent()
+        assertEquals(2, asked.size)
+    }
 }

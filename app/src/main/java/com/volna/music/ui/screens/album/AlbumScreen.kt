@@ -43,7 +43,7 @@ class AlbumViewModel @Inject constructor(
         loadedId = id
         _state.value = Load.Loading
         viewModelScope.launch {
-            _state.value = runCatching { music.album(id) }.fold({ Load.Ready(it) }, { Load.Error(it.userMessage()) })
+            _state.value = runCatching { music.withSongs(music.album(id)) }.fold({ Load.Ready(it) }, { Load.Error(it.userMessage()) })
         }
     }
 

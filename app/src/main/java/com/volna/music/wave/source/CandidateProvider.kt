@@ -214,7 +214,7 @@ class CandidateProvider(
         }
         is com.volna.music.domain.WaveSeed.ByAlbum -> {
             val key = "alb:${seed.albumId}"
-            val album = music.album(seed.albumId)
+            val album = music.withSongs(music.album(seed.albumId))
             val own = build(album.tracks, CandSource.SEED, key, listOf(TagLabel(album.title, TagSource.KEYWORD)), year = album.year?.take(4)?.toIntOrNull())
             val first = album.tracks.firstOrNull()
             val radio = if (first == null) emptyList() else

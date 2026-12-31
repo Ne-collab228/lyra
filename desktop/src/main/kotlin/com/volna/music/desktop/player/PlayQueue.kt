@@ -12,7 +12,7 @@ import kotlin.random.Random
  * (текущий трек в нём всегда первый среди ещё не сыгранных).
  */
 class PlayQueue(private val random: Random = Random.Default) {
-    private class Entry(val track: Track)
+    private class Entry(var track: Track)
 
     /** Список с доступом к счётчику структурных изменений: копия для показа строится только после них. */
     private class Items : ArrayList<Entry>() { val mods: Int get() = modCount }
@@ -43,6 +43,11 @@ class PlayQueue(private val random: Random = Random.Default) {
     }
 
     fun clear() { items.clear(); playOrder.clear(); currentEntry = null }
+
+    /** Поправить данные трека во всех его вхождениях (настоящая длина, песня вместо клипа), не трогая порядок. */
+    fun update(videoId: String, transform: (Track) -> Track) {
+        for (e in items) if (e.track.videoId == videoId) { e.track = transform(e.track); cachedMods = -1 }
+    }
 
     private fun rebuildOrder() {
         val cur = currentEntry

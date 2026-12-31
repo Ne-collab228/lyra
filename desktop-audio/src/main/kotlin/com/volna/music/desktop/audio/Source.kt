@@ -2,6 +2,7 @@ package com.volna.music.desktop.audio
 
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
+import kotlin.math.abs
 import kotlin.math.pow
 
 /**
@@ -51,7 +52,12 @@ internal class Source(
     var normG = normGain(normalizationOn)
     var normT = normG
 
-    val durationMs: Long? get() = track.durationMs ?: decoderDurationMs
+    /** Обещанная длина, пока она сходится с длиной самого потока; иначе настоящая (клип вместо песни). */
+    val durationMs: Long? get() {
+        val promised = track.durationMs ?: return decoderDurationMs
+        val real = decoderDurationMs ?: return promised
+        return if (real > 0 && abs(real - promised) > DURATION_SLACK_MS) real else promised
+    }
 
     private fun normGain(on: Boolean): Float = if (on && track.gainDb != 0f && !track.gainDb.isNaN()) 10f.pow(track.gainDb / 20f) else 1f
 
@@ -180,5 +186,7 @@ internal class Source(
     companion object {
         const val RING_FRAMES = 48_000 * 20
         const val READY_FRAMES = 48_000 / 4
+        /** То же, что в общем коде приложения (DURATION_SLACK_MS): модуль звука от него не зависит. */
+        const val DURATION_SLACK_MS = 3_000L
     }
 }

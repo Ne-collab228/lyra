@@ -211,6 +211,7 @@ class AppContainer(
                 snapshots = queueStore(),
                 appScope = appScope, log = log,
                 likes = get(), onVolumeChanged = { v -> DesktopPrefs(context).volumePercent = Math.round(v * 100) },
+                songs = get<com.volna.music.domain.ClipSongs>()::songFor,
             )
         }
         bind<PlayerController> { get<DesktopPlayerController>() }

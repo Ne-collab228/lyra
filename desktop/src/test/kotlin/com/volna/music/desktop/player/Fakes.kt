@@ -90,6 +90,7 @@ class FakeResolver : StreamResolver {
     val prefetched = CopyOnWriteArrayList<String>()
     val invalidated = CopyOnWriteArrayList<String>()
     @Volatile var itag: (String) -> Int = { 251 }
+    @Volatile var length: (String) -> Long = { 200_000 }
     @Volatile var url: (String) -> String = { "http://127.0.0.1:1/$it" }
     /** Если задан — резолв этого трека не завершается, пока не будет выполнен deferred. */
     val blocked = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -100,7 +101,7 @@ class FakeResolver : StreamResolver {
         blocked[videoId]?.await()
         if (videoId in failFor) throw java.io.IOException("не удалось")
         return StreamInfo(
-            videoId, url(videoId), itag(videoId), "audio/webm", 130_000, 1_000_000L, 200_000, System.currentTimeMillis() + 3_600_000, "FAKE",
+            videoId, url(videoId), itag(videoId), "audio/webm", 130_000, 1_000_000L, length(videoId), System.currentTimeMillis() + 3_600_000, "FAKE",
             chunkSize = 1_000_000,
         )
     }

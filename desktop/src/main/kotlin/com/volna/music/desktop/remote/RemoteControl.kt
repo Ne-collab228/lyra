@@ -291,7 +291,7 @@ internal class RemoteControl(
             val source: QueueSource
             val entries: List<Listed> = when (kind) {
                 "ALBUM" -> {
-                    val album = deps.music.album(ref)
+                    val album = deps.music.withSongs(deps.music.album(ref))
                     title = album.title
                     source = QueueSource.Album(ref)
                     album.tracks.map { entry(BrowseItem.TrackItem(it), 0, album.thumbnailUrl) }
