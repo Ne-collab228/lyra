@@ -567,4 +567,29 @@ class EngineTest {
         assertEquals(EngineStatus.PLAYING, engine.state.value.status)
         assertEquals(440.0, zeroCrossFreq(factory.sinks[1].mono(), 10_000, 24_000), 3.0)
     }
+
+    // ---------------------------------------------------------------- обещанная длина расходится с потоком
+
+    @Test fun streamLongerThanPromisedPlaysToTheEndWithoutFreezingThePosition() {
+        engine.play(track("a", Media.sine(440, 8.0, "webm"), durationMs = 2_000))
+        waitUntil(what = "позиция дальше обещанной длины") { engine.state.value.positionMs > 3_000 }
+        assertEquals(8000.0, engine.state.value.durationMs!!.toDouble(), 100.0)
+        engine.seekTo(6_500)
+        waitUntil(what = "перемотка за обещанную длину") { engine.state.value.positionMs >= 6_500 }
+        waitEnded("a")
+    }
+
+    @Test fun streamShorterThanPromisedReportsItsOwnLength() {
+        engine.play(track("a", Media.sine(1000, 2.0, "m4a"), durationMs = 60_000))
+        waitEnded("a")
+        assertEquals(2000.0, engine.state.value.durationMs!!.toDouble(), 100.0)
+    }
+
+    @Test fun differenceWithinThreeSecondsKeepsThePromisedLength() {
+        engine.play(track("a", Media.sine(440, 5.0, "webm"), durationMs = 3_000))
+        waitEnded("a")
+        assertEquals(3_000L, engine.state.value.durationMs)
+        assertEquals(3_000L, engine.state.value.positionMs)
+        assertEquals(5000.0, ended("a").playedMs.toDouble(), 100.0)
+    }
 }

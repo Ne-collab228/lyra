@@ -73,6 +73,11 @@ class PlaybackTracker(
         lastCheckpointMs = 0L
     }
 
+    /** Те же данные трека стали точнее (настоящая длина): прослушивание продолжается. */
+    fun update(track: Track) {
+        if (this.track?.videoId == track.videoId) this.track = track
+    }
+
     /** Аудио остановилось (пауза/буферизация/перемотка): время звучания не копится. */
     fun paused() {
         meter.pause()

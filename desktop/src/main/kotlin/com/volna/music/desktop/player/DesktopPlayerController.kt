@@ -8,6 +8,8 @@ import com.volna.music.desktop.audio.EngineStatus
 import com.volna.music.desktop.audio.EngineTrack
 import com.volna.music.desktop.log.AppLog
 import com.volna.music.domain.AudioOutput
+import com.volna.music.domain.CorrectedDurations
+import com.volna.music.domain.differentDuration
 import com.volna.music.domain.NetworkMonitor
 import com.volna.music.domain.PlaybackEvent
 import com.volna.music.domain.PlaybackEventBus
@@ -96,6 +98,8 @@ class DesktopPlayerController(
     private val tuning: Tuning = Tuning(),
     /** Проверка «есть ли сеть прямо сейчас» (монитор сети отстаёт после сна ПК); в тестах подменяется. */
     private val connectivityProbe: suspend () -> Boolean = { withContext(Dispatchers.IO) { tcpProbe() } },
+    /** Песня вместо клипа из альбома ([com.volna.music.domain.ClipSongs]): спрашивается перед самым воспроизведением. */
+    private val songs: suspend (Track) -> Track = { it },
 ) : PlayerController, AutoCloseable {
     /** Пороги сторожа и прогрева; в тестах уменьшаются. */
     class Tuning(
@@ -399,7 +403,7 @@ class DesktopPlayerController(
 
     /** Запустить текущий трек очереди с [startMs]. */
     private fun startCurrent(startMs: Long, fadeMs: Int = 0, retry: Boolean = false) {
-        val t = queue.current ?: return
+        val chosen = queue.current ?: return
         startJob?.cancel(); nextJob?.cancel(); recoverJob?.cancel(); failJob?.cancel()
         startGen++
         if (!retry) { attemptsFor = null; attempts = 0 }
@@ -411,15 +415,20 @@ class DesktopPlayerController(
         loading = true
         streamTech = null
         restoredPositionMs = startMs
-        if (!retry || tracker.currentTrack?.videoId != t.videoId) tracker.trackSelected(t, source)
-        likeResolver?.ensure(t.videoId)
+        if (!retry || tracker.currentTrack?.videoId != chosen.videoId) tracker.trackSelected(chosen, source)
+        likeResolver?.ensure(chosen.videoId)
         publish()
         val clickAt = System.nanoTime()
-        startTrace = StartTrace(t.videoId, clickAt)
+        startTrace = StartTrace(chosen.videoId, clickAt)
         startJob = scope.launch {
+            var t = chosen
             try {
+                // повтор и продолжение с места не подменяем: позиция относится к тому, что играло
+                val song = if (retry || startMs > 0) t else asSong(t)
+                if (song.videoId != t.videoId) { t = song; startTrace = StartTrace(t.videoId, clickAt) }
                 val et = buildEngineTrack(t)
                 startTrace?.takeIf { it.id == t.videoId }?.resolvedAt = System.nanoTime()
+                t = withRealDuration(t, et.durationMs)
                 loading = false
                 engineId = t.videoId
                 engine.play(et, startMs, fadeMs)
@@ -458,7 +467,35 @@ class DesktopPlayerController(
             RangeSource(fresh.url, fresh.requestHeaders, fresh.contentLength, fresh.chunkSize, fresh.expiresAtMs)
         }
         val gain = info.loudnessDb?.let { minOf(0f, -it) } ?: 0f // YouTube только приглушает громкие треки
-        EngineTrack(id = id, durationMs = t.durationMs ?: info.durationMs, gainDb = gain) { RangeTrackBytes(http, info, refresher) }
+        // длина потока расходится с метаданными (клип вместо песни) — верим потоку
+        val duration = if (differentDuration(t.durationMs, info.durationMs)) info.durationMs else t.durationMs ?: info.durationMs
+        EngineTrack(id = id, durationMs = duration, gainDb = gain) { RangeTrackBytes(http, info, refresher) }
+    }
+
+    /** Клип из альбома заменяется песней во всей очереди. Играющий сейчас трек не трогаем. */
+    private suspend fun asSong(t: Track): Track {
+        if (t.videoId == engineId) return t
+        val song = songs(t)
+        if (song.videoId == t.videoId || t.videoId == engineId) return t
+        queue.update(t.videoId) { song }
+        if (tracker.currentTrack?.videoId == t.videoId) {
+            tracker.trackSelected(song, source)
+            likeResolver?.ensure(song.videoId)
+        }
+        publish()
+        return song
+    }
+
+    /** Поток оказался другой длины, чем в метаданных: дальше очередь, статистика и текст идут с настоящей. */
+    private fun withRealDuration(t: Track, realMs: Long?): Track {
+        val promised = t.durationMs
+        if (promised == null || realMs == null || !differentDuration(promised, realMs)) return t
+        log("длина «${t.videoId}»: в метаданных ${promised / 1000} с, у потока ${realMs / 1000} с")
+        CorrectedDurations.note(t.videoId, promised) // до публикации: по этой пометке переспрашивается текст
+        queue.update(t.videoId) { it.copy(durationMs = realMs) }
+        val fixed = t.copy(durationMs = realMs)
+        tracker.update(fixed)
+        return fixed
     }
 
     /** Подготовить движку следующий трек (после текущего в порядке воспроизведения). */
@@ -473,13 +510,14 @@ class DesktopPlayerController(
             if (isWave()) feeder.refill()
             return
         }
-        val fadeMs = crossfadeMs(cur, next)
         nextJob = scope.launch {
             try {
-                val et = buildEngineTrack(next)
+                var upcoming = if (next.videoId == cur.videoId) next else asSong(next)
+                val et = buildEngineTrack(upcoming)
                 if (queue.current?.videoId != cur.videoId) return@launch // за время загрузки трек сменился
-                armedNextId = next.videoId
-                engine.setNext(et, fadeMs.toInt())
+                upcoming = withRealDuration(upcoming, et.durationMs)
+                armedNextId = upcoming.videoId
+                engine.setNext(et, crossfadeMs(cur, upcoming).toInt())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -494,13 +532,16 @@ class DesktopPlayerController(
     private fun prefetchAhead() {
         if (tuning.prefetchAhead <= 0) return
         // ближайший (next) готовится движку отдельно и уже резолвится; здесь — те, что идут за ним
-        val ids = queue.upcoming(tuning.prefetchAhead + 1).drop(1).map { it.videoId }.distinct()
-        if (ids.isEmpty()) return
+        val later = queue.upcoming(tuning.prefetchAhead + 1).drop(1).distinctBy { it.videoId }
+        if (later.isEmpty()) return
         prefetchJob?.cancel()
-        prefetchJob = scope.launch(Dispatchers.IO) {
+        prefetchJob = scope.launch {
             val quality = StreamQualityPolicy.pick(settings.settings.value, network.isWifi.value)
-            for (id in ids) {
-                try { resolver.prefetch(id, quality) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            for (t in later) {
+                try {
+                    val id = (if (t.videoId == queue.current?.videoId) t else asSong(t)).videoId
+                    withContext(Dispatchers.IO) { resolver.prefetch(id, quality) }
+                } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
         }
     }
@@ -563,6 +604,8 @@ class DesktopPlayerController(
     private fun onEngineState() {
         val e = engine.state.value
         if (e.trackId != null && e.trackId == queue.current?.videoId) {
+            // длину из самого файла декодер узнаёт уже после старта
+            queue.current?.let { withRealDuration(it, e.durationMs) }
             val tech = StreamTech(e.codec, e.bitrateKbps, e.sampleRateHz)
             if (e.codec != null || e.bitrateKbps != null) streamTech = tech
             when (e.status) {

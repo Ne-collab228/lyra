@@ -10,6 +10,8 @@ import com.volna.music.domain.AppSettings
 import com.volna.music.domain.PlaybackEventBusImpl
 import com.volna.music.domain.QueueSource
 import com.volna.music.domain.WaveSeed
+import com.volna.music.domain.model.AlbumRef
+import com.volna.music.domain.model.Track
 import com.volna.music.domain.model.LikeStatus
 import com.volna.music.player.QueueSnapshot
 import com.volna.music.player.QueueSnapshotStore
@@ -54,11 +56,12 @@ class ControllerTest {
             engine = engine, resolver = resolver, settings = settings, bus = bus, waveEngine = wave, network = network,
             reporter = null, listens = null, likeResolver = null, http = OkHttpClient(), sleepTimer = sleep, snapshots = store,
             appScope = scope, log = { logs += it }, likes = likes, onVolumeChanged = { volumes += it }, tuning = tuning,
-            connectivityProbe = { probe() },
+            connectivityProbe = { probe() }, songs = { songs(it) },
         ).also { controller = it }
     }
 
     @Volatile private var probeOk: Boolean? = null
+    @Volatile private var songs: suspend (Track) -> Track = { it }
     private suspend fun probe() = probeOk ?: network.online.value
     private val fast = DesktopPlayerController.Tuning(tickMs = 40, stallMs = 3_000, resolveStallMs = 500, retryDelayMs = 20, prefetchAhead = 2)
     /** Для тестов зависаний: стоянка дольше 400 мс считается зависанием. */
@@ -383,5 +386,60 @@ class ControllerTest {
         job.cancel()
         assertTrue("обновлений ${seen.get()}", seen.get() in 3..14)
         assertEquals("один и тот же список очереди", 1, synchronized(queues) { queues.size })
+    }
+
+    // ───────── клип вместо песни и настоящая длина ─────────
+
+    private fun clip(id: String) = tr(id, 141_000).copy(isVideo = true, album = AlbumRef("al", "Альбом"))
+
+    @Test fun clipsFromReleasesAreSwappedForSongsBeforeTheyPlay() {
+        val asked = CopyOnWriteArrayList<String>()
+        songs = { t -> if (t.isVideo) { asked += t.videoId; t.copy(videoId = "song-" + t.videoId, isVideo = false) } else t }
+        engine.ticking = true
+        val c = make()
+        c.playQueue(listOf(clip("a"), clip("b"), clip("c"), clip("d"), clip("e")), 0, QueueSource.Other)
+        wait("play") { engine.plays.any { it.id == "song-a" } }
+        wait("следующий") { engine.nexts.contains("song-b") }
+        wait("заранее") { resolver.prefetched.containsAll(listOf("song-c", "song-d")) }
+        wait("очередь") { c.state.value.queue.map { it.videoId } == listOf("song-a", "song-b", "song-c", "song-d", "e") }
+        assertEquals("song-a", c.state.value.current?.videoId)
+        assertTrue("клипы не открывались: ${resolver.resolved}", resolver.resolved.none { it.length == 1 })
+        assertEquals("каждый спрошен один раз, дальше трёх не заглядываем", listOf("a", "b", "c", "d"), asked.sorted())
+        c.next()
+        wait("play song-b") { engine.plays.any { it.id == "song-b" } }
+    }
+
+    @Test fun longerStreamReplacesTheDurationFromMetadata() {
+        resolver.length = { 329_000 }
+        engine.durationMs = 329_000
+        val c = make()
+        c.playQueue(listOf(tr("long-a", 141_000), tr("long-b", 141_000)), 0, QueueSource.Other)
+        playing(c)
+        assertEquals(329_000L, engine.plays.first().track.durationMs)
+        wait("длина в очереди") { c.state.value.queue.map { it.durationMs } == listOf(329_000L, 329_000L) }
+        assertEquals(329_000L, c.state.value.current?.durationMs)
+        assertEquals(329_000L, c.state.value.durationMs)
+        assertEquals(141_000L, com.volna.music.domain.CorrectedDurations.metadataOf("long-a"))
+        engine.position("long-a", 200_000)
+        wait("позиция дальше прежней длины") { c.state.value.positionMs == 200_000L }
+    }
+
+    @Test fun differenceWithinThreeSecondsChangesNothing() {
+        resolver.length = { 202_900 }
+        engine.durationMs = 200_000
+        val c = make()
+        c.playQueue(queue("a", "b"), 0, QueueSource.Other)
+        playing(c)
+        wait("следующий") { engine.nexts.contains("b") }
+        assertEquals(200_000L, engine.plays.first().track.durationMs)
+        assertEquals(listOf(200_000L, 200_000L), c.state.value.queue.map { it.durationMs })
+    }
+
+    @Test fun lengthLearnedFromTheDecoderAlsoReachesTheQueue() {
+        engine.durationMs = 260_000
+        val c = make()
+        c.playQueue(queue("decoder-a"), 0, QueueSource.Other)
+        playing(c)
+        wait("длина от декодера") { c.state.value.current?.durationMs == 260_000L }
     }
 }
